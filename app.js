@@ -1601,7 +1601,16 @@ async function renderDashboard() {
                 <div class="card">
                     <h2>📂 Administrativo</h2>
                     <div style="font-size: 24px; font-weight: bold; color: #2563c9;">
-                        ${registros.filter(r => !r.arquivado).length} <span style="font-size:14px; color:#5f6b7f; font-weight:normal;">registros</span>
+                        ${registros.filter(r => {
+                            if (r.arquivado || !estudanteAtivoPorId(r.estudanteId)) return false;
+                            if (r.tipo === 'Atestado' && r.data) {
+                                const [a, m, d] = r.data.split('-');
+                                const fim = new Date(a, m - 1, d); fim.setDate(fim.getDate() + (parseInt(r.dias) || 1) - 1);
+                                const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+                                return hoje <= fim;
+                            }
+                            return true;
+                        }).length} <span style="font-size:14px; color:#5f6b7f; font-weight:normal;">registros</span>
                     </div>
                     <button class="btn btn-sm btn-secondary" onclick="showScreen('registrosGestor')" style="margin-top:10px;">Gerenciar</button>
                 </div>
@@ -1906,8 +1915,7 @@ async function renderDashboard() {
             if (r.arquivado) return false;
             // Verifica se o estudante ainda está ativo para exibir este alerta
             // Só estudante ATIVO e que ainda está na lista (registro de aluno que saiu não aparece).
-            const est = (data.estudantes || []).find(e => e.id == r.estudanteId);
-            if (!est || !statusEhAtivo(est.status)) return false;
+            if (!registroDeEstudanteAtivo(r, grupo.ids)) return false;
 
             if (r.tipo === 'Atestado') {
                 const parts = r.data.split('-');
@@ -2151,12 +2159,20 @@ function enriquecerRegistrosComNome(registros, estudantesGestor) {
     if (currentViewMode === 'professor' && typeof registrosComFaltososDoDia === 'function') registros = registrosComFaltososDoDia(registros);
     // Faltosos/atestados que professores lançaram pelo 📥 Aviso da gestão (avisos_ia.js).
     if (currentViewMode === 'professor' && typeof juntarRegistrosEquipeAviso === 'function') registros = juntarRegistrosEquipeAviso(registros);
+    const lista = estudantesGestor || [];
     return registros.map(r => {
-        if ((r.tipo === 'Faltoso' || r.tipo === 'Atestado') && !r.nomeEstudante) {
-            const est = (estudantesGestor || []).find(e => e.id == r.estudanteId);
-            if (est && est.nome_completo) return { ...r, nomeEstudante: est.nome_completo };
+        if (r.tipo !== 'Faltoso' && r.tipo !== 'Atestado') return r;
+        const est = lista.find(e => e.id == r.estudanteId);
+        let novo = r;
+        if (!r.nomeEstudante && est && est.nome_completo) novo = { ...novo, nomeEstudante: est.nome_completo };
+        // Situação do estudante NA GESTÃO (transferido, remanejado...): a lista do professor pode
+        // ainda dizer "Ativo" e o faltoso inativo aparecia no Dashboard. Só marca quando inativo.
+        if (lista.length) {
+            const inativo = !!(est && typeof estudanteAtivoNaLista === 'function' && !estudanteAtivoNaLista(est, lista));
+            if (inativo && !novo.estudanteInativo) novo = { ...novo, estudanteInativo: true };
+            if (!inativo && novo.estudanteInativo) { novo = { ...novo }; delete novo.estudanteInativo; }
         }
-        return r;
+        return novo;
     });
 }
 
@@ -2502,12 +2518,30 @@ function statusEhAtivo(status) {
     return !status || String(status).trim().toLowerCase() === 'ativo';
 }
 function estudanteAtivo(e) {
+    return estudanteAtivoNaLista(e, data.estudantes || []);
+}
+function estudanteAtivoNaLista(e, lista) {
     if (!e || !statusEhAtivo(e.status)) return false;
     if (e.id_estudante_origem != null) {
-        const origem = (data.estudantes || []).find(o => o.id == e.id_estudante_origem);
+        const origem = (lista || []).find(o => o.id == e.id_estudante_origem);
         if (origem && !statusEhAtivo(origem.status)) return false;
     }
     return true;
+}
+// Registro da gestão (Faltoso/Atestado) é de um estudante ATIVO? Usado nos Dashboards.
+// Esconde quando: a gestão marcou o estudante como inativo (estudanteInativo, gravado em
+// enriquecerRegistrosComNome); o estudante não está na lista; ou alguma cópia dele nas turmas
+// do grupo (mesmo id em turmas ligadas) está inativa. `idsTurmas` (opcional) = turmas do grupo.
+function registroDeEstudanteAtivo(r, idsTurmas) {
+    if (!r || r.estudanteInativo) return false;
+    const copias = (data.estudantes || []).filter(e => e.id == r.estudanteId);
+    let alvo = copias;
+    if (Array.isArray(idsTurmas) && idsTurmas.length) {
+        const ids = new Set(idsTurmas.map(String));
+        const doGrupo = copias.filter(e => ids.has(String(e.id_turma)));
+        if (doGrupo.length) alvo = doGrupo;
+    }
+    return alvo.length > 0 && alvo.every(estudanteAtivo);
 }
 // Nome do tipo de registro administrativo na tela: o faltoso que a gestão NÃO lançou à mão,
 // e sim a conta automática de presença (gestor.js, calcularFaltososAutomaticos), é "Faltoso A".
@@ -2558,7 +2592,7 @@ async function renderEstudantes() {
         if (!alunoNaTurma) return false;
 
         // [MODIFICADO] Se o estudante não estiver Ativo, o alerta administrativo não aparece nos vigentes
-        if (alunoNaTurma.status && alunoNaTurma.status !== 'Ativo') return false;
+        if (!estudanteAtivo(alunoNaTurma) || !registroDeEstudanteAtivo(r, [turmaAtual])) return false;
 
         // Lógica de validade (Atestados vencidos não aparecem, Faltosos e Observações aparecem sempre ou por um tempo)
         if (r.tipo === 'Atestado') {
