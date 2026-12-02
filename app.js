@@ -6954,6 +6954,7 @@ function renderTutoria() {
                 <button class="btn btn-secondary" onclick="imprimirAgendamentosTutorados()">🖨️ Cartões Agendamento</button>
                 <button class="btn btn-success" onclick="showModal('modalNovoEncontro')">Registrar Encontro</button>
                 <button class="btn btn-warning" onclick="abrirModalTutoriaColetiva()">👥 Tutoria Coletiva</button>
+                <button class="btn btn-primary" id="btnTutoriaLote" onclick="abrirTutoriaLote()" title="Cria de uma vez os registros que faltam (coletivos, individuais e faltas)">⚡ Preencher em lote</button>
                 <button class="btn btn-info" onclick="abrirModalFichaRapida()">📝 Ficha de Tutoria</button>
             </div>
         `;
@@ -7645,7 +7646,7 @@ function abrirFichaTutorado(id) {
             ? encontros.map(e => `
                 <div class="card" style="padding:15px; margin-bottom:10px; background:#f6f8fb; border:1px solid #e3e8ef; position:relative;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">
-                        <div style="font-weight:bold; color:#1c2536;">📅 ${formatDate(e.data)} - ${e.tema}${e.coletiva ? ' <span style="background:#edf3fd; color:#1f55ad; font-size:10px; padding:1px 6px; border-radius:4px; font-weight:bold;">COLETIVA</span>' : ''}</div>
+                        <div style="font-weight:bold; color:#1c2536;">📅 ${formatDate(e.data)} - ${e.tema}${e.coletiva ? ' <span style="background:#edf3fd; color:#1f55ad; font-size:10px; padding:1px 6px; border-radius:4px; font-weight:bold;">COLETIVA</span>' : ''}${e.faltou ? ' <span style="background:#fed7d7; color:#9b2c2c; font-size:10px; padding:1px 6px; border-radius:4px; font-weight:bold;">FALTOU</span>' : ''}</div>
                         <div class="no-print">
                             <button class="btn btn-xs btn-secondary" onclick="editarEncontro(${e.id})" style="padding:2px 6px; font-size:10px;">✏️</button>
                             <button class="btn btn-xs btn-danger" onclick="removerEncontro(${e.id})" style="padding:2px 6px; font-size:10px;">🗑️</button>
