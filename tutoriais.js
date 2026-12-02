@@ -307,7 +307,7 @@ const TOURS = {
             { alvo: porTexto('#tutoria', 'Novo Tutorado'), titulo: '+ Novo Tutorado', texto: 'Escolha a turma e o estudante para começar a acompanhar.' },
             { alvo: '#tutoria .btn-registrar-extra', titulo: '+ Registrar Encontro', texto: 'Anote um encontro: data, tema e resumo da conversa.' },
             { alvo: porTexto('#tutoria', 'Tutoria Coletiva'), titulo: '👥 Tutoria Coletiva', texto: 'Registra o mesmo encontro para todos os tutorados de uma vez.' },
-            { alvo: '#btnTutoriaLote', titulo: '⚡ Preencher em lote', texto: 'Cria de uma vez os registros que faltam num período: acha os dias de tutoria coletiva pelos registros dos outros tutores, monta os atendimentos individuais, marca quem faltou e a IA escreve os textos usando as ocorrências. Você revisa antes de salvar e pode desfazer.' },
+            { alvo: '#btnTutoriaLote', titulo: '⚡ Preencher em lote', texto: 'Cria de uma vez os registros que faltam num período: acha os dias de tutoria coletiva pelos registros do sistema (coletivas dos tutores, mesmo tema lançado para vários estudantes no dia e a agenda), monta os atendimentos individuais, marca quem faltou e a IA escreve os textos usando as ocorrências. Você revisa antes de salvar e pode desfazer.' },
             { alvo: porTexto('#tutoria', 'Reorganizar'), titulo: 'Agendamento automático', texto: 'Distribui os tutorados nos horários livres de tutoria da sua agenda.' },
             { alvo: '#listaEncontros', titulo: 'Agenda de Tutoria', texto: 'Os próximos encontros e os já feitos.' }
         ]
@@ -936,7 +936,7 @@ const PAGINAS = [
       passos: PASSOS_ABAS_TURMA.map(p => p.titulo + ': ' + p.texto) },
     { id: 'p-tutoria', icone: '🎓', titulo: 'Tutoria', tour: 'tutoria',
       praQue: 'Tutorados, encontros e agenda de tutoria.',
-      passos: ['"+ Novo Tutorado" escolhe os estudantes.', '"+ Registrar Encontro" anota cada conversa.', '"👥 Tutoria Coletiva" registra para todos.', '"⚡ Preencher em lote" cria de uma vez os registros que faltam: coletivas descobertas pelos registros dos outros tutores, individuais nos dias de tutoria da grade, faltas marcadas e texto escrito pela IA com as ocorrências. Revise, salve e, se precisar, use "↩ Desfazer último lote".', 'Toque no nome do tutorado para ver a ficha com o histórico.', 'O agendamento automático usa os horários de tutoria da sua agenda.'] },
+      passos: ['"+ Novo Tutorado" escolhe os estudantes.', '"+ Registrar Encontro" anota cada conversa.', '"👥 Tutoria Coletiva" registra para todos.', '"⚡ Preencher em lote" cria de uma vez os registros que faltam: coletivas descobertas pelos registros do sistema (tutores e agenda), individuais nos dias de tutoria da grade, faltas marcadas e texto escrito pela IA com as ocorrências. Revise, salve e, se precisar, use "↩ Desfazer último lote".', 'Toque no nome do tutorado para ver a ficha com o histórico.', 'O agendamento automático usa os horários de tutoria da sua agenda.'] },
     { id: 'p-documentos', icone: '📁', titulo: 'Documentos', tour: 'documentos',
       praQue: 'Agenda e os documentos gerados pelo Estagiário.',
       passos: ['📅 Minha Agenda: a grade da semana.', '📝 Planos de Aula: os planos salvos (PDF, reimprimir).', '📘 Anexo IV - PEI: os PEIs dos estudantes.', '🗂️ Histórico: tudo o que foi gerado.', '"✨ Estagiário" no alto da página.'] },

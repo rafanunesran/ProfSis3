@@ -1,9 +1,10 @@
 // tutoria_lote.js — "⚡ Preencher em lote" na tela Tutoria (visão do professor).
 //
 // Cria, de uma vez e para datas passadas, os registros de tutoria (data.encontros) que faltam:
-//  - COLETIVOS: as datas vêm dos lançamentos de TODOS os tutores da escola. Quando colegas
-//    registraram "Tutoria Coletiva" num dia, aquele dia foi coletiva na escola; o registro vai
-//    para todos os tutorados e o texto parte do que os colegas escreveram.
+//  - COLETIVOS: as datas vêm dos registros do sistema (tlDiasColetivos): coletivas lançadas por
+//    qualquer tutor, o mesmo tema lançado para 3+ estudantes no mesmo dia, as minhas coletivas e
+//    a agenda ("tutoria coletiva" em compromisso/evento). O registro vai para todos os tutorados
+//    sem registro no dia e o texto parte do que foi escrito nesses registros.
 //  - INDIVIDUAIS: nos outros dias de tutoria da grade (e nos agendamentos que já existiam),
 //    atendendo primeiro quem tem menos registros.
 //  - FALTAS: quem faltou na escola naquele dia (chamada própria ou dos colegas) fica marcado
@@ -78,25 +79,88 @@ function tlDatasDoPeriodo(de, ate, diasSemana, calCtx) {
     return lista;
 }
 
-// Dias em que OUTROS tutores registraram tutoria coletiva: { 'AAAA-MM-DD': { tutores, registros:[{tema,resumo}] } }.
-// Cada tutor conta uma vez por dia (o mesmo coletivo vira um registro por tutorado).
-function tlColetivasDaEscola(historico, meuUid, de, ate) {
+// Mínimo de estudantes com o MESMO tema no MESMO dia, pelo mesmo tutor, para entender que foi
+// um encontro coletivo lançado um a um (antes do botão "Tutoria Coletiva", ou sem usá-lo).
+const TL_MIN_MESMO_TEMA = 3;
+const TL_RE_COLETIVA = /tutoria[s]?\s+(coletiva|em\s+grupo|geral|com\s+todos)|(coletiva|encontro\s+coletivo)\s+(de|da|das)\s+tutoria/i;
+
+// Dias de tutoria coletiva segundo os registros do sistema:
+//  1. histórico de tutoria da escola: o que os outros tutores marcaram como coletiva;
+//  2. o mesmo histórico: um tutor lançou o mesmo tema no mesmo dia para 3+ estudantes;
+//  3. os meus próprios encontros (coletiva marcada, ou mesmo tema para 3+ tutorados no dia);
+//  4. agenda: compromissos/eventos (meus, da equipe e da gestão) que falam de "tutoria coletiva".
+// Devolve { 'AAAA-MM-DD': { tutores, registros:[{tema,resumo}], fontes:[texto] } }.
+function tlDiasColetivos(o) {
+    const de = o.de, ate = o.ate, meuUid = String(o.meuUid == null ? '' : o.meuUid);
+    const dentro = (d) => d && d >= de && d <= ate;
+    const norm = (t) => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
     const porDia = {};
-    (historico || []).forEach(h => {
-        if (!h || !h.coletiva || !h.data || h.data < de || h.data > ate) return;
-        if (String(h.autorUid) === String(meuUid)) return;
-        const dia = porDia[h.data] || (porDia[h.data] = { autores: new Set(), registros: [] });
-        dia.autores.add(String(h.autorUid));
-        const chave = String(h.tema || '').trim().toLowerCase() + '|' + String(h.resumo || '').trim().toLowerCase();
-        const ja = dia.registros.find(r => r.chave === chave);
-        if (ja) ja.vezes++;
-        else dia.registros.push({ chave, tema: h.tema || '', resumo: h.resumo || '', vezes: 1 });
+    const dia = (d) => porDia[d] || (porDia[d] = { autores: new Set(), registros: [], fontes: new Set() });
+    const addReg = (d, tema, resumo, peso) => {
+        const chave = norm(tema) + '|' + norm(resumo);
+        const ja = d.registros.find(r => r.chave === chave);
+        if (ja) ja.vezes += peso || 1; else d.registros.push({ chave, tema: tema || '', resumo: resumo || '', vezes: peso || 1 });
+    };
+
+    // Agrupa por autor + dia + tema para achar coletivas lançadas uma a uma.
+    const grupos = {};
+    (o.historico || []).forEach(h => {
+        if (!h || !dentro(h.data)) return;
+        const autor = String(h.autorUid);
+        if (autor === meuUid) return; // os meus vêm de data.encontros (mais novos)
+        if (h.coletiva) {
+            const d = dia(h.data); d.autores.add(autor); d.fontes.add('coletiva lançada por tutores da escola');
+            addReg(d, h.tema, h.resumo);
+            return;
+        }
+        if (!norm(h.tema)) return;
+        const k = autor + '|' + h.data + '|' + norm(h.tema);
+        const g = grupos[k] || (grupos[k] = { autor, data: h.data, tema: h.tema, resumo: h.resumo, alunos: new Set() });
+        g.alunos.add(String(h.id_estudante_origem));
     });
+    Object.values(grupos).forEach(g => {
+        if (g.alunos.size < TL_MIN_MESMO_TEMA) return;
+        const d = dia(g.data); d.autores.add(g.autor); d.fontes.add('mesmo tema lançado para vários estudantes por um tutor');
+        addReg(d, g.tema, g.resumo, g.alunos.size);
+    });
+
+    // Meus encontros.
+    const meus = {};
+    (o.meusEncontros || []).forEach(e => {
+        if (!e || !dentro(e.data) || e.faltou) return;
+        if (e.coletiva) { const d = dia(e.data); d.fontes.add('sua tutoria coletiva'); addReg(d, e.tema, e.resumo); return; }
+        if (!norm(e.tema)) return;
+        const k = e.data + '|' + norm(e.tema);
+        const g = meus[k] || (meus[k] = { data: e.data, tema: e.tema, resumo: e.resumo, alunos: new Set() });
+        g.alunos.add(String(e.tutoradoId));
+    });
+    Object.values(meus).forEach(g => {
+        if (g.alunos.size < TL_MIN_MESMO_TEMA) return;
+        const d = dia(g.data); d.fontes.add('sua tutoria com o mesmo tema para vários tutorados'); addReg(d, g.tema, g.resumo, g.alunos.size);
+    });
+
+    // Agenda (compromissos, eventos da gestão, compromissos que colegas compartilharam).
+    (o.compromissos || []).forEach(c => {
+        if (!c || !dentro(c.data)) return;
+        const texto = (c.titulo || '') + ' ' + (c.descricao || '');
+        if (!TL_RE_COLETIVA.test(texto)) return;
+        const d = dia(c.data); d.fontes.add('agenda: "' + String(c.titulo || 'Tutoria coletiva').trim() + '"');
+        d.agenda = d.agenda || { tema: String(c.titulo || '').trim(), resumo: String(c.descricao || '').trim() };
+    });
+
     const saida = {};
-    Object.keys(porDia).sort().forEach(d => {
-        saida[d] = { tutores: porDia[d].autores.size, registros: porDia[d].registros.slice().sort((a, b) => b.vezes - a.vezes).map(r => ({ tema: r.tema, resumo: r.resumo })) };
+    Object.keys(porDia).sort().forEach(k => {
+        const d = porDia[k];
+        let registros = d.registros.slice().sort((a, b) => b.vezes - a.vezes).map(r => ({ tema: r.tema, resumo: r.resumo }));
+        if (!registros.length && d.agenda && d.agenda.resumo) registros = [{ tema: d.agenda.tema.replace(TL_RE_COLETIVA, '').replace(/^[\s:–-]+|[\s:–-]+$/g, '') || 'Tutoria coletiva', resumo: d.agenda.resumo }];
+        saida[k] = { tutores: d.autores.size, registros, fontes: Array.from(d.fontes) };
     });
     return saida;
+}
+
+// Mantido para quem chamava pelo nome antigo (só o histórico da escola).
+function tlColetivasDaEscola(historico, meuUid, de, ate) {
+    return tlDiasColetivos({ historico, meuUid, de, ate });
 }
 
 // Faltou na escola no dia? Falta em alguma chamada (minha ou de colega) e nenhuma presença.
@@ -339,7 +403,7 @@ function tlGarantirModal() {
                 #modalTutoriaLote .tl-resumo { font-size:13px; color:#1f55ad; margin:8px 0; }
                 #modalTutoriaLote .tl-acoes { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
             </style>
-            <p style="font-size:13px; color:#5f6b7f; margin-top:0;">Cria os registros de tutoria que faltam no período. Os dias de <strong>tutoria coletiva</strong> são descobertos pelos registros dos outros tutores da escola; os outros dias de tutoria viram <strong>atendimentos individuais</strong>. Quem faltou na escola no dia fica marcado como ausente. Você revisa tudo antes de salvar.</p>
+            <p style="font-size:13px; color:#5f6b7f; margin-top:0;">Cria os registros de tutoria que faltam no período. Os dias de <strong>tutoria coletiva</strong> são descobertos pelos registros do sistema (coletivas dos outros tutores, mesmo tema lançado para vários estudantes no dia, suas coletivas e a agenda); os outros dias de tutoria viram <strong>atendimentos individuais</strong>. Quem faltou na escola no dia fica marcado como ausente. Você revisa tudo antes de salvar.</p>
             <div class="tl-linha">
                 <label>De:<input type="date" id="tlDe"></label>
                 <label>Até:<input type="date" id="tlAte"></label>
@@ -429,7 +493,9 @@ async function tlMontar() {
             }
         } catch (e) { console.warn('[Tutoria em lote] histórico da escola:', e); }
         const meuUid = typeof getAutorUidAtual === 'function' ? getAutorUidAtual() : '';
-        const coletivas = tlColetivasDaEscola(historico, meuUid, de, ate);
+        // Compromissos da agenda: meus, os que compartilhei, os da gestão e os dos colegas.
+        const compromissos = [].concat(data.compromissos || [], data.compromissosEquipe || [], data.eventosEscola || []);
+        const coletivasPre = { historico, meuUid, de, ate, meusEncontros: data.encontros || [], compromissos };
 
         // 2. Chamadas e ocorrências dos colegas + lista da escola (turma de cada estudante, nomes).
         let contribuicoes = [], gestor = null;
@@ -445,6 +511,8 @@ async function tlMontar() {
         const masterDe = {};
         estEscola.forEach(e => { if (e && e.id != null && e.id_turma != null) masterDe[String(e.id)] = e.id_turma; });
         const fontes = { presencas: data.presencas || [], contribuicoes, masterDe };
+        contribuicoes.forEach(c => { if (String(c.autorId) !== String(currentUser && currentUser.id)) ((c.dados && c.dados.compromissosEquipe) || []).forEach(x => coletivasPre.compromissos.push(x)); });
+        const coletivas = tlDiasColetivos(coletivasPre);
         const marcarFaltas = document.getElementById('tlMarcarFaltas').checked;
 
         const listasOcorrencias = [data.ocorrencias || [], (gestor && gestor.ocorrencias) || []]
@@ -493,8 +561,8 @@ async function tlMontar() {
         const nCol = itens.filter(i => i.tipo === 'coletivo').length;
         const nInd = itens.length - nCol;
         aviso.textContent = itens.length
-            ? `${nCol} encontro(s) coletivo(s) encontrado(s) nos registros da escola e ${nInd} atendimento(s) individual(is). Os textos abaixo são prontos; use "✨ Escrever com IA" para personalizar com ocorrências e faltas.`
-            : 'Nada a criar: não achei coletivas dos colegas nem dias de tutoria sem registro neste período.';
+            ? `${nCol} encontro(s) coletivo(s) encontrado(s) nos registros do sistema e ${nInd} atendimento(s) individual(is). Os textos abaixo são prontos; use "✨ Escrever com IA" para personalizar com ocorrências e faltas.`
+            : 'Nada a criar: não achei tutoria coletiva nos registros do sistema nem dias de tutoria sem registro neste período.';
         tlRenderPrevia();
         if (itens.length) tlEscreverComIA(true);
     } finally {
@@ -525,7 +593,7 @@ function tlRenderPrevia() {
                 return `<button type="button" class="tl-chip${f ? ' faltou' : ''}" title="${f ? 'Faltou — toque para marcar presente' : 'Presente — toque para marcar falta'}" onclick="tlAlternarFalta(${n}, ${argTl(tid)})">${tlEsc(tlNome(tid))}${f ? ' · faltou' : ''}</button>`;
             }).join('');
             const ref = col && item.referencia
-                ? `<div class="tl-ref">👥 ${item.referencia.tutores} tutor(es) da escola registraram coletiva neste dia${item.referencia.registros[0] ? ': "' + tlEsc(item.referencia.registros[0].tema) + '"' : ''}</div>` : '';
+                ? `<div class="tl-ref">👥 Coletiva pelos registros do sistema: ${tlEsc((item.referencia.fontes || []).join('; '))}${item.referencia.tutores ? ' (' + item.referencia.tutores + ' tutor(es))' : ''}${item.referencia.registros[0] ? ' — tema: "' + tlEsc(item.referencia.registros[0].tema) + '"' : ''}</div>` : '';
             const ocs = !col && _tl.ocorrenciasDe ? _tl.ocorrenciasDe(item.tutoradoIds[0], item.data) : [];
             const refOc = ocs.length ? `<div class="tl-ref">⚠ ${ocs.length} ocorrência(s) no período até este dia</div>` : '';
             return `

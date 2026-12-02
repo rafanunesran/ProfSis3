@@ -58,7 +58,10 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
       ocorrencias: [ { id:9, id_turma:1, data:'2026-11-05', relato:'Manuela discutiu com Bruno Lima no intervalo.', ids_estudantes:[501,502], tipo:'disciplinar' } ],
       encontros: [ { id:77, tutoradoId:3, data:'2026-11-10', tema:'Já feito', resumo:'x' } ],
       agendamentos: [ { id:1, data:'2026-11-12', inicio:'10:00', fim:'10:20', tutoradoId:3 } ],
-      horariosAulas: []
+      horariosAulas: [],
+      // evento da gestão na agenda
+      eventosEscola: [ { id:'ev1', data:'2026-11-04', titulo:'Tutoria coletiva - Eleição de líderes', descricao:'Conversa com os tutorados sobre a eleição de líderes de turma.' },
+                       { id:'ev2', data:'2026-11-03', titulo:'Reunião de pais', descricao:'' } ]
     });
     getTodayString = () => '2026-11-13';
     const store = {
@@ -74,6 +77,13 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
          { encontroId:4, autorUid:'p2', id_estudante_origem:900, data:'2026-11-11', tema:'Conversa', resumo:'x', coletiva:false },
          // coletiva minha: não conta
          { encontroId:5, autorUid:'p1', id_estudante_origem:501, data:'2026-11-03', tema:'Minha', resumo:'x', coletiva:true },
+         // p4 lançou o mesmo tema, no mesmo dia, para 3 estudantes (coletiva lançada uma a uma)
+         { encontroId:7, autorUid:'p4', id_estudante_origem:910, data:'2026-11-06', tema:'Semana de provas', resumo:'Organização para as provas.', coletiva:false },
+         { encontroId:8, autorUid:'p4', id_estudante_origem:911, data:'2026-11-06', tema:'Semana de provas ', resumo:'Organização para as provas.', coletiva:false },
+         { encontroId:9, autorUid:'p4', id_estudante_origem:912, data:'2026-11-06', tema:'semana de provas', resumo:'Organização para as provas.', coletiva:false },
+         // só 2 estudantes com o mesmo tema: não é coletiva
+         { encontroId:10, autorUid:'p4', id_estudante_origem:910, data:'2026-11-09', tema:'Notas', resumo:'x', coletiva:false },
+         { encontroId:11, autorUid:'p4', id_estudante_origem:911, data:'2026-11-09', tema:'Notas', resumo:'x', coletiva:false },
          // fora do período
          { encontroId:6, autorUid:'p2', id_estudante_origem:900, data:'2026-10-01', tema:'Antigo', resumo:'x', coletiva:true } ] }
     };
@@ -113,9 +123,11 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
   ok('período padrão: início do bimestre até hoje', r2.de === '2026-11-02' && r2.ate === '2026-11-13', r2.de + ' ' + r2.ate);
   ok('dias de tutoria vêm da grade (quinta)', r2.dias.join() === '4', r2.dias.join());
   const col = r2.itens.filter(i => i.tipo === 'coletivo');
-  ok('uma coletiva, no dia que os colegas registraram (10/11)', col.length === 1 && col[0].data === '2026-11-10', JSON.stringify(col));
-  ok('coletiva só para quem ainda não tem registro no dia', col[0] && col[0].ids.join() === '1,2');
-  ok('Manuela marcada como ausente na coletiva (falta na chamada)', col[0] && col[0].faltas.join() === '1');
+  ok('coletivas nos dias que o sistema indica: agenda (04), mesmo tema p/ 3 (06), coletiva dos colegas (10)', col.map(i => i.data).join() === '2026-11-04,2026-11-06,2026-11-10', JSON.stringify(col.map(i => i.data)));
+  const c10 = col.find(i => i.data === '2026-11-10');
+  ok('coletiva só para quem ainda não tem registro no dia', c10 && c10.ids.join() === '1,2');
+  ok('Manuela marcada como ausente na coletiva (falta na chamada)', c10 && c10.faltas.join() === '1');
+  ok('dia 09 (mesmo tema só para 2) não virou coletiva; reunião de pais também não', !col.some(i => i.data === '2026-11-09' || i.data === '2026-11-03'));
   const ind = r2.itens.filter(i => i.tipo === 'individual');
   ok('individuais nas quintas (05 e 12/11), 2 por dia', ind.length === 4 && ind.every(i => i.data === '2026-11-05' || i.data === '2026-11-12'), JSON.stringify(ind.map(i => i.data + ':' + i.ids)));
   ok('no dia 12 a agendada (Carla) vem primeiro', ind.filter(i => i.data === '2026-11-12')[0].ids[0] === 3);
@@ -138,7 +150,9 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     tlTextosPadrao(itens, { anon: _tl.anon, ocorrenciasDe: _tl.ocorrenciasDe });
     return itens.map(i => ({ tipo: i.tipo, tema: i.tema, resumo: i.resumo, ids: i.tutoradoIds, data: i.data }));
   });
-  ok('sem IA, a coletiva usa o tema mais registrado pelos colegas', r4.find(i => i.tipo === 'coletivo').tema === 'Projeto de vida');
+  ok('sem IA, a coletiva usa o tema mais registrado pelos colegas', r4.find(i => i.data === '2026-11-10').tema === 'Projeto de vida');
+  ok('sem IA, coletiva lançada uma a uma usa o tema do colega', r4.find(i => i.data === '2026-11-06').tema === 'Semana de provas');
+  ok('sem IA, coletiva da agenda usa o título/descrição do evento', r4.find(i => i.data === '2026-11-04').tema === 'Eleição de líderes' && /eleição de líderes/.test(r4.find(i => i.data === '2026-11-04').resumo), JSON.stringify(r4.find(i => i.data === '2026-11-04')));
   ok('sem IA, individual depois de ocorrência fala dela', r4.filter(i => i.tipo === 'individual' && i.data === '2026-11-05').some(i => /ocorrência de 05\/11/.test(i.resumo)), JSON.stringify(r4));
 
   // ===== 5. salvar =====
@@ -151,13 +165,13 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     return { regs, shared: window.__store['app_data/app_data_school_77_tutoria'].historico.filter(h => h.autorUid === 'p1'),
              aberto: document.getElementById('modalTutoriaLote').style.display, badges: document.getElementById('listaTutorados').innerText };
   });
-  ok('salvou 5 registros (2 da coletiva + 3 individuais)', r5.regs.length === 5, JSON.stringify(r5.regs));
+  ok('salvou 11 registros (3+3+2 das coletivas + 3 individuais)', r5.regs.length === 11, JSON.stringify(r5.regs));
   const ausente = r5.regs.find(e => e.tutoradoId === 1 && e.data === '2026-11-10');
   ok('Manuela: registro de ausência na coletiva', ausente && ausente.faltou === true && ausente.coletiva === true && /ausente/.test(ausente.resumo));
   const presente = r5.regs.find(e => e.tutoradoId === 2 && e.data === '2026-11-10');
   ok('Bruno: registro coletivo com o texto da IA', presente && !presente.faltou && presente.coletiva && /^Resumo IA/.test(presente.resumo));
-  ok('ids numéricos e únicos', r5.regs.every(e => typeof e.id === 'number') && new Set(r5.regs.map(e => e.id)).size === 5);
-  ok('espelhado no histórico da escola (com faltou)', r5.shared.length === 6 && r5.shared.some(h => h.faltou));
+  ok('ids numéricos e únicos', r5.regs.every(e => typeof e.id === 'number') && new Set(r5.regs.map(e => e.id)).size === 11);
+  ok('espelhado no histórico da escola (com faltou)', r5.shared.length === 12 && r5.shared.some(h => h.faltou));
   ok('registro antigo não foi mexido', (await p.evaluate(() => data.encontros.find(e => e.id === 77).tema)) === 'Já feito');
 
   // ===== 6. desfazer =====
