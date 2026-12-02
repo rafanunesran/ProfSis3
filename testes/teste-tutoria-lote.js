@@ -8,6 +8,7 @@
 // Como rodar:
 //   python3 -m http.server 8877 --bind 127.0.0.1 &
 //   NODE_PATH=$(npm root -g) node testes/teste-tutoria-lote.js
+//   (PROFSIS_HTML2PDF=/caminho/html2pdf.bundle.min.js se o Chromium não alcança o cdnjs)
 const { chromium } = require('playwright');
 
 const URL = (process.env.PROFSIS_URL || 'http://localhost:8877') + '/index.html';
@@ -32,7 +33,9 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
 (async () => {
   const b = await chromium.launch({ executablePath: CHROME });
   const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-  await p.route(/gstatic\.com|googleapis\.com|accounts\.google\.com|jsdelivr|cdnjs/, r => r.abort());
+  await p.route(/gstatic\.com|googleapis\.com|accounts\.google\.com|jsdelivr/, r => r.abort());
+  // html2pdf: PROFSIS_HTML2PDF=arquivo local (baixado de cdnjs) evita depender da rede do Chromium.
+  if (process.env.PROFSIS_HTML2PDF) await p.route(/html2pdf/, r => r.fulfill({ path: process.env.PROFSIS_HTML2PDF, contentType: 'application/javascript' }));
   const avisos = [];
   p.on('dialog', async d => { avisos.push(d.message()); await d.accept(); });
   const erros = [];
@@ -57,7 +60,7 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
       presencas: [ { id:1, id_estudante:501, data:'2026-11-10', status:'falta' } ],
       ocorrencias: [ { id:9, id_turma:1, data:'2026-11-05', relato:'Manuela discutiu com Bruno Lima no intervalo.', ids_estudantes:[501,502], tipo:'disciplinar' } ],
       encontros: [ { id:77, tutoradoId:3, data:'2026-11-10', tema:'Já feito', resumo:'x' } ],
-      agendamentos: [ { id:1, data:'2026-11-12', inicio:'10:00', fim:'10:20', tutoradoId:3 } ],
+      agendamentos: [],
       horariosAulas: [],
       // evento da gestão na agenda
       eventosEscola: [ { id:'ev1', data:'2026-11-04', titulo:'Tutoria coletiva - Eleição de líderes', descricao:'Conversa com os tutorados sobre a eleição de líderes de turma.' },
@@ -66,7 +69,8 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     getTodayString = () => '2026-11-13';
     const store = {
       'app_data/app_data_school_77_gestor': { configBimestres: [ { bim:4, inicio:'2026-11-02', fim:'2026-12-20' } ],
-         gradeHoraria: [ { id:'g1', diaSemana:4, inicio:'10:00', fim:'10:50', tipo:'tutoria' } ],
+         gradeHoraria: [ { id:'g1', diaSemana:4, inicio:'10:00', fim:'10:50', tipo:'tutoria' }, { id:'g2', diaSemana:4, inicio:'10:50', fim:'11:40', tipo:'tutoria' },
+                        { id:'g3', diaSemana:2, inicio:'09:00', fim:'09:50', tipo:'tutoria' }, { id:'g4', diaSemana:2, inicio:'08:00', fim:'08:50', tipo:'aula' } ],
          estudantes: [ { id:501, id_turma:'T1', nome_completo:'Manuela Veronez' }, { id:502, id_turma:'T2', nome_completo:'Bruno Lima' }, { id:503, id_turma:'T2', nome_completo:'Carla Dias' }, { id:900, id_turma:'T9', nome_completo:'Joana Prado' } ] },
       'app_data/app_data_school_77_tutoria': { historico: [
          // dois colegas registraram coletiva no dia 10 (cada um para vários tutorados)
@@ -121,20 +125,50 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     return r;
   });
   ok('período padrão: início do bimestre até hoje', r2.de === '2026-11-02' && r2.ate === '2026-11-13', r2.de + ' ' + r2.ate);
-  ok('dias de tutoria vêm da grade (quinta)', r2.dias.join() === '4', r2.dias.join());
+  ok('dias de tutoria vêm da grade (terça e quinta)', r2.dias.join() === '2,4', r2.dias.join());
   const col = r2.itens.filter(i => i.tipo === 'coletivo');
-  ok('coletivas nos dias que o sistema indica: agenda (04), mesmo tema p/ 3 (06), coletiva dos colegas (10)', col.map(i => i.data).join() === '2026-11-04,2026-11-06,2026-11-10', JSON.stringify(col.map(i => i.data)));
+  ok('uma coletiva por mês: fica a mais forte (10/11, 2 tutores)', col.map(i => i.data).join() === '2026-11-10', JSON.stringify(col.map(i => i.data)));
+  const bruto = await p.evaluate(() => Object.keys(tlDiasColetivos({ historico: window.__store['app_data/app_data_school_77_tutoria'].historico, meuUid: 'p1', de: '2026-11-02', ate: '2026-11-13', meusEncontros: data.encontros, compromissos: data.eventosEscola })));
+  ok('registros do sistema apontam: agenda (04), mesmo tema p/ 3 (06), coletiva dos colegas (10)', bruto.join() === '2026-11-04,2026-11-06,2026-11-10', bruto.join());
   const c10 = col.find(i => i.data === '2026-11-10');
   ok('coletiva só para quem ainda não tem registro no dia', c10 && c10.ids.join() === '1,2');
   ok('Manuela marcada como ausente na coletiva (falta na chamada)', c10 && c10.faltas.join() === '1');
   ok('dia 09 (mesmo tema só para 2) não virou coletiva; reunião de pais também não', !col.some(i => i.data === '2026-11-09' || i.data === '2026-11-03'));
   const ind = r2.itens.filter(i => i.tipo === 'individual');
-  ok('individuais nas quintas (05 e 12/11), 2 por dia', ind.length === 4 && ind.every(i => i.data === '2026-11-05' || i.data === '2026-11-12'), JSON.stringify(ind.map(i => i.data + ':' + i.ids)));
-  ok('no dia 12 a agendada (Carla) vem primeiro', ind.filter(i => i.data === '2026-11-12')[0].ids[0] === 3);
+  const porData = {}; ind.forEach(i => { (porData[i.data] = porData[i.data] || []).push(i.ids[0]); });
+  ok('sem agenda: 1 estudante por horário da grade (ter 03: 1, qui 05: 2, qui 12: 2)', JSON.stringify(Object.keys(porData).map(d => d + ':' + porData[d].length)) === JSON.stringify(['2026-11-03:1', '2026-11-05:2', '2026-11-12:2']), JSON.stringify(porData));
+  ok('dia da coletiva (ter 10) sem individual', !porData['2026-11-10']);
+  ok('ninguém duas vezes no mesmo dia; todos atendidos', Object.values(porData).every(l => new Set(l).size === l.length) && new Set(ind.map(i => i.ids[0])).size === 3);
   const bruno12 = ind.find(i => i.data === '2026-11-12' && i.ids[0] === 2);
   ok('Bruno faltou no dia 12 (chamada de colega)', !bruno12 || bruno12.faltas.join() === '2', JSON.stringify(bruno12));
   ok('lista com cartões editáveis', r2.cards === r2.itens.length);
   ok('a IA escreveu os textos (automático)', r2.itens.every(i => /^Tema IA/.test(i.tema)) && /A IA escreveu/.test(r2.aviso), r2.aviso);
+
+  // ===== 2b. com agendamentos: segue a agenda =====
+  const r2b = await p.evaluate(async () => {
+    const guardaAg = data.agendamentos;
+    data.agendamentos = [
+      { id:11, data:'2026-11-05', inicio:'10:00', fim:'10:20', tutoradoId:2 },
+      { id:12, data:'2026-11-12', inicio:'10:20', fim:'10:40', tutoradoId:3 },
+      { id:13, data:'2026-11-12', inicio:'10:00', fim:'10:20', tutoradoId:1 },
+      { id:14, data:'2026-11-11', inicio:'10:00', fim:'10:20', tutoradoId:null },   // janela livre
+      { id:15, data:'2026-11-19', inicio:'10:00', fim:'10:20', tutoradoId:1 },     // fora do período
+      { id:16, data:'2026-11-10', inicio:'09:00', fim:'09:50', tutoradoId:2 } ];   // dia da coletiva: vale a coletiva
+    data.encontros.push({ id:78, tutoradoId:1, data:'2026-11-12', tema:'Feito à mão', resumo:'y' });
+    const guardaIA = chamarIAEstruturada; chamarIAEstruturada = null;
+    await tlMontar();
+    chamarIAEstruturada = guardaIA;
+    const r = { ind: _tl.itens.filter(i => i.tipo === 'individual').map(i => i.data + ' ' + i.horario + ':' + i.tutoradoIds[0]),
+                aviso: document.getElementById('tlAviso').textContent, hora: document.querySelector('#tlPrevia .tl-item:not(.coletivo) strong').textContent };
+    data.agendamentos = guardaAg; data.encontros = data.encontros.filter(e => e.id !== 78);
+    return r;
+  });
+  ok('com agenda: individuais exatamente como agendados (Bruno 05, Carla 12); livre, fora do período e dia de coletiva não entram',
+     r2b.ind.join('|') === '2026-11-05 10:00:2|2026-11-12 10:20:3', JSON.stringify(r2b.ind));
+  ok('com agenda: não sobrepõe o que o professor já registrou (Manuela 12 já tinha)', !r2b.ind.some(x => /:1$/.test(x)));
+  ok('aviso diz que seguiu a agenda e mostra o horário', /conforme a sua agenda/.test(r2b.aviso) && /10:00/.test(r2b.hora), r2b.aviso + ' / ' + r2b.hora);
+  // volta ao plano sem agenda para o resto do teste
+  await p.evaluate(async () => { await tlMontar(); await new Promise(res => setTimeout(res, 200)); });
 
   // ===== 3. pedido à IA =====
   const prompt = await p.evaluate(() => window.__prompts.join('\n'));
@@ -151,8 +185,14 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     return itens.map(i => ({ tipo: i.tipo, tema: i.tema, resumo: i.resumo, ids: i.tutoradoIds, data: i.data }));
   });
   ok('sem IA, a coletiva usa o tema mais registrado pelos colegas', r4.find(i => i.data === '2026-11-10').tema === 'Projeto de vida');
-  ok('sem IA, coletiva lançada uma a uma usa o tema do colega', r4.find(i => i.data === '2026-11-06').tema === 'Semana de provas');
-  ok('sem IA, coletiva da agenda usa o título/descrição do evento', r4.find(i => i.data === '2026-11-04').tema === 'Eleição de líderes' && /eleição de líderes/.test(r4.find(i => i.data === '2026-11-04').resumo), JSON.stringify(r4.find(i => i.data === '2026-11-04')));
+  const r4b = await p.evaluate(() => {
+    const col = tlDiasColetivos({ historico: window.__store['app_data/app_data_school_77_tutoria'].historico, meuUid: 'p1', de: '2026-11-02', ate: '2026-11-13', meusEncontros: [], compromissos: data.eventosEscola });
+    const itens = ['2026-11-04', '2026-11-06'].map(d => ({ data: d, tipo: 'coletivo', tutoradoIds: [1], faltas: [], referencia: col[d] }));
+    tlTextosPadrao(itens, { anon: (t) => t, ocorrenciasDe: () => [] });
+    return itens;
+  });
+  ok('sem IA, coletiva lançada uma a uma usa o tema do colega', r4b[1].tema === 'Semana de provas');
+  ok('sem IA, coletiva da agenda usa o título/descrição do evento', r4b[0].tema === 'Eleição de líderes' && /eleição de líderes/.test(r4b[0].resumo), JSON.stringify(r4b[0]));
   ok('sem IA, individual depois de ocorrência fala dela', r4.filter(i => i.tipo === 'individual' && i.data === '2026-11-05').some(i => /ocorrência de 05\/11/.test(i.resumo)), JSON.stringify(r4));
 
   // ===== 5. salvar =====
@@ -165,23 +205,79 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     return { regs, shared: window.__store['app_data/app_data_school_77_tutoria'].historico.filter(h => h.autorUid === 'p1'),
              aberto: document.getElementById('modalTutoriaLote').style.display, badges: document.getElementById('listaTutorados').innerText };
   });
-  ok('salvou 11 registros (3+3+2 das coletivas + 3 individuais)', r5.regs.length === 11, JSON.stringify(r5.regs));
+  ok('salvou 6 registros (2 da coletiva + 4 individuais)', r5.regs.length === 6, JSON.stringify(r5.regs));
   const ausente = r5.regs.find(e => e.tutoradoId === 1 && e.data === '2026-11-10');
   ok('Manuela: registro de ausência na coletiva', ausente && ausente.faltou === true && ausente.coletiva === true && /ausente/.test(ausente.resumo));
   const presente = r5.regs.find(e => e.tutoradoId === 2 && e.data === '2026-11-10');
   ok('Bruno: registro coletivo com o texto da IA', presente && !presente.faltou && presente.coletiva && /^Resumo IA/.test(presente.resumo));
-  ok('ids numéricos e únicos', r5.regs.every(e => typeof e.id === 'number') && new Set(r5.regs.map(e => e.id)).size === 11);
-  ok('espelhado no histórico da escola (com faltou)', r5.shared.length === 12 && r5.shared.some(h => h.faltou));
+  ok('ids numéricos e únicos', r5.regs.every(e => typeof e.id === 'number') && new Set(r5.regs.map(e => e.id)).size === 6);
+  ok('espelhado no histórico da escola (com faltou)', r5.shared.length === 7 && r5.shared.some(h => h.faltou));
   ok('registro antigo não foi mexido', (await p.evaluate(() => data.encontros.find(e => e.id === 77).tema)) === 'Já feito');
 
-  // ===== 6. desfazer =====
+  // ===== 6. desfazer (botão na tela, vários lotes, editado fica, não volta de outro aparelho) =====
   const r6 = await p.evaluate(async () => {
-    await abrirTutoriaLote();
-    const vis = document.getElementById('tlBtnDesfazer').style.display !== 'none';
-    await tlDesfazerUltimoLote();
-    return { vis, restam: data.encontros.length, shared: window.__store['app_data/app_data_school_77_tutoria'].historico.filter(h => h.autorUid === 'p1').length };
+    const lote1 = data.encontros.find(e => e.lote).lote;
+    // editar um registro do lote à mão: deixa de ser do lote
+    const ed = data.encontros.find(e => e.lote && !e.faltou);
+    editarEncontro(ed.id);
+    document.getElementById('encontroResumo').value = 'Editado pelo professor';
+    await salvarEncontro({ preventDefault(){} });
+    // um segundo lote
+    const reg2 = { id: 999001, tutoradoId: 3, data: '2026-11-06', tema: 'L2', resumo: 'L2', lote: 'lote_2000000000000' };
+    data.encontros.push(reg2);
+    showScreen('tutoria'); renderTutoria();
+    const botao = !!document.getElementById('btnDesfazerLoteTutoria');
+    abrirDesfazerLotesTutoria();
+    const lotes = document.querySelectorAll('#listaLotesTutoria input[type=checkbox]').length;
+    await tlDesfazerLotesMarcados();
+    const restam = data.encontros.map(e => e.id);
+    // outro aparelho que ainda tinha o lote traz os registros de volta: somem de novo
+    data.encontros.push(Object.assign({}, reg2));
+    renderTutoria();
+    return { botao, lotes, editadoFica: restam.indexOf(ed.id) !== -1, restam: restam.length, desfeitos: data.lotesTutoriaDesfeitos,
+             voltou: data.encontros.some(e => e.id === 999001), botaoDepois: !!document.getElementById('btnDesfazerLoteTutoria'),
+             shared: window.__store['app_data/app_data_school_77_tutoria'].historico.filter(h => h.autorUid === 'p1').length, lote1 };
   });
-  ok('"Desfazer último lote" aparece e apaga só o lote', r6.vis && r6.restam === 1 && r6.shared === 1, JSON.stringify(r6));
+  ok('botão "↩ Desfazer lote" aparece na tela Tutoria', r6.botao);
+  ok('a janela lista os 2 lotes', r6.lotes === 2, String(r6.lotes));
+  ok('desfazer apaga os lotes, mas o registro editado à mão fica', r6.editadoFica && r6.restam === 2, JSON.stringify(r6));
+  ok('lotes desfeitos ficam guardados', r6.desfeitos.length === 2 && r6.desfeitos.indexOf(r6.lote1) !== -1);
+  ok('registro de lote desfeito que volta de outro aparelho some de novo', !r6.voltou);
+  ok('sem lote, o botão some', !r6.botaoDepois);
+  ok('histórico da escola só com o antigo e o editado', r6.shared === 2, String(r6.shared));
+
+  // ===== 7. fichas em PDF, cada tutorado em página nova =====
+  const r7 = await p.evaluate(async () => {
+    data.encontros = [];
+    data.encontros.push(
+      { id: 5001, tutoradoId: 1, data: '2026-08-10', tema: 'Metas', resumo: 'Texto longo. '.repeat(120) },
+      { id: 5002, tutoradoId: 1, data: '2026-09-10', tema: 'Rotina', resumo: 'Outro texto. '.repeat(120) },
+      { id: 5003, tutoradoId: 2, data: '2026-08-12', tema: 'Convivência', resumo: 'Curto.' });
+    renderTutoria();
+    const botao = !!document.getElementById('btnFichasTutoriaPdf');
+    abrirFichasTutoriaLote();
+    const info = document.getElementById('fichasLoteInfo').textContent;
+    const fichas = tlFichasDoLote();
+    const html = tlHtmlFichasLote(fichas, 'x');
+    let impresso = '';
+    window.open = () => ({ document: { open(){}, write(h){ impresso += h; }, close(){} } });
+    await tlGerarFichasLote('imprimir');
+    document.getElementById('fichasLoteVazios').checked = true;
+    const comVazios = tlFichasDoLote().length;
+    document.getElementById('fichasLoteVazios').checked = false;
+    let erro = '';
+    try { await tlGerarFichasLote('pdf'); } catch (e) { erro = String(e); }
+    const blob = window.__ultimoPdfFichasTutoria;
+    const texto = blob ? await blob.text() : '';
+    return { botao, info, nomes: fichas.map(f => f.t.nome_estudante), secoes: (html.match(/class="ficha-tutorado"/g) || []).length,
+             quebra: /\.ficha-tutorado \{ page-break-before: always/.test(html), impresso: (impresso.match(/class="ficha-tutorado"/g) || []).length, comVazios,
+             paginas: (texto.match(/\/Type\s*\/Page[^s]/g) || []).length, erro, temPdf: !!blob };
+  });
+  ok('botão "📄 Fichas em PDF" na tela Tutoria', r7.botao);
+  ok('2º semestre: 2 fichas (só quem tem registro), por turma e nome', r7.nomes.join('|') === 'Manuela Veronez|Bruno Lima' && /2 ficha/.test(r7.info), JSON.stringify(r7));
+  ok('opção inclui tutorados sem registro', r7.comVazios === 3);
+  ok('impressão: uma seção por tutorado com quebra de página antes', r7.secoes === 2 && r7.quebra && r7.impresso === 2);
+  ok('PDF gerado (html2pdf real) com mais páginas que tutorados: Manuela ocupa 2+, Bruno começa em página nova', r7.temPdf && r7.paginas >= 3, JSON.stringify({ paginas: r7.paginas, erro: r7.erro }));
 
   if (process.env.PROFSIS_PRINTS) {
     await p.evaluate(async () => { closeModal('modalTutoriaLote'); await abrirTutoriaLote(); await tlMontar(); });
@@ -190,6 +286,11 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     await p.setViewportSize({ width: 390, height: 844 });
     await p.waitForTimeout(300);
     await p.screenshot({ path: process.env.PROFSIS_PRINTS + '/tutoria-lote-celular.png' });
+  }
+
+  if (process.env.PROFSIS_PRINTS) {
+    const bytes = await p.evaluate(async () => Array.from(new Uint8Array(await window.__ultimoPdfFichasTutoria.arrayBuffer())));
+    require('fs').writeFileSync(process.env.PROFSIS_PRINTS + '/fichas-tutoria.pdf', Buffer.from(bytes));
   }
 
   ok('sem erros na página', erros.length === 0, erros.join(' | '));

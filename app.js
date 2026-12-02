@@ -6862,6 +6862,8 @@ function getTutoradosValidos() {
 }
 
 function renderTutoria() {
+    // Registros de lote de tutoria desfeito que voltaram de outro aparelho saem de novo (tutoria_lote.js).
+    if (typeof tlAplicarLotesDesfeitos === 'function') tlAplicarLotesDesfeitos();
     const screen = document.getElementById('tutoria');
     const title = screen ? screen.querySelector('h2') : null;
     const leftPanel = document.getElementById('listaTutorados');
@@ -6952,9 +6954,11 @@ function renderTutoria() {
                 <button class="btn btn-primary" onclick="abrirModalNovoTutorado()">+ Novo Tutorado</button>
                 <button class="btn btn-secondary" onclick="imprimirListaTutorados()">🖨️ Lista por Turma</button>
                 <button class="btn btn-secondary" onclick="imprimirAgendamentosTutorados()">🖨️ Cartões Agendamento</button>
+                <button class="btn btn-secondary" id="btnFichasTutoriaPdf" onclick="abrirFichasTutoriaLote()" title="Um PDF com a ficha de todos os tutorados, cada um em página nova">📄 Fichas em PDF</button>
                 <button class="btn btn-success" onclick="showModal('modalNovoEncontro')">Registrar Encontro</button>
                 <button class="btn btn-warning" onclick="abrirModalTutoriaColetiva()">👥 Tutoria Coletiva</button>
                 <button class="btn btn-primary" id="btnTutoriaLote" onclick="abrirTutoriaLote()" title="Cria de uma vez os registros que faltam (coletivos, individuais e faltas)">⚡ Preencher em lote</button>
+                ${(data.encontros || []).some(e => e && e.lote) ? '<button class="btn btn-danger" id="btnDesfazerLoteTutoria" onclick="abrirDesfazerLotesTutoria()" title="Apaga registros criados pelo Preencher em lote">↩ Desfazer lote</button>' : ''}
                 <button class="btn btn-info" onclick="abrirModalFichaRapida()">📝 Ficha de Tutoria</button>
             </div>
         `;
@@ -7389,6 +7393,7 @@ function salvarTutorado(e) {
 }
 
 function abrirFichaTutorado(id) {
+    if (typeof tlAplicarLotesDesfeitos === 'function') tlAplicarLotesDesfeitos();
     const t = data.tutorados.find(x => x.id == id);
     if (!t) return;
     
@@ -7956,8 +7961,61 @@ async function imprimirRelatorioTutorado(id, nome) {
         return alert('Semestre deve ser 1 ou 2, e Ano deve ser válido.');
     }
 
-    // Busca dados completos do tutorado para o relatório
     const t = data.tutorados.find(x => x.id == id);
+    const encontros = encontrosDoSemestreTutorado(id, semestre, ano);
+    if (encontros.length === 0) return alert('Nenhum registro encontrado para este período.');
+
+    // A janela abre já (antes de qualquer espera), senão o navegador a bloqueia como pop-up.
+    const win = window.open('', '', 'width=900,height=800');
+    if (!win) return alert('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.');
+    win.document.write('<p style="font-family:Arial; padding:40px;">Montando o relatório...</p>');
+
+    // O boletim (mapão) fica só na ficha de tutoria da TELA: o relatório impresso não leva notas.
+    const html = `
+        <html>
+        <head>
+            <title>Relatório de Tutoria - ${nome}</title>
+            <style>${CSS_RELATORIO_TUTORIA}</style>
+        </head>
+        <body>
+            ${htmlRelatorioTutoriaTutorado(t, nome, encontros, semestre, ano)}
+            <script>window.print();</script>
+        </body>
+        </html>
+    `;
+
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+}
+
+// Encontros de um tutorado num semestre (1 ou 2) do ano, em ordem de data. semestre 0 = ano todo.
+function encontrosDoSemestreTutorado(id, semestre, ano) {
+    return (data.encontros || []).filter(e => {
+        if (e.tutoradoId != id || !e.data) return false;
+        const anoEnc = parseInt(String(e.data).slice(0, 4), 10);
+        const mes = parseInt(String(e.data).slice(5, 7), 10) - 1;
+        if (anoEnc !== ano) return false;
+        if (semestre === 1) return mes <= 5;
+        if (semestre === 2) return mes >= 6;
+        return true;
+    }).sort((a, b) => String(a.data).localeCompare(String(b.data)));
+}
+
+const CSS_RELATORIO_TUTORIA = `
+    body { font-family: Arial, sans-serif; padding: 40px; color: #000; line-height: 1.5; }
+    h1 { text-align: center; font-size: 22px; margin: 0 0 5px 0; text-transform: uppercase; }
+    .header { text-align: center; margin-bottom: 40px; border-bottom: 2px solid #000; padding-bottom: 20px; }
+    .sub-header { font-size: 16px; margin-top: 5px; }
+    .info { margin-bottom: 30px; font-size: 14px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; }
+    .registro { margin-bottom: 25px; }
+    .registro-titulo { font-weight: bold; font-size: 15px; margin-bottom: 5px; text-decoration: underline; }
+    .registro-texto { white-space: pre-wrap; text-align: justify; }
+`;
+
+// O relatório (ficha) de UM tutorado: usado no relatório semestral e nas fichas em lote.
+function htmlRelatorioTutoriaTutorado(t, nome, encontros, semestre, ano) {
+    t = t || {};
     const calcIdade = (dn) => {
         if(!dn) return '';
         const today = new Date();
@@ -7967,51 +8025,13 @@ async function imprimirRelatorioTutorado(id, nome) {
         if (m < 0 || (m === 0 && today.getDate() < bd.getDate())) age--;
         return age;
     };
-
-    // Filtra Encontros
-    const encontros = (data.encontros || []).filter(e => {
-        if (e.tutoradoId != id) return false;
-        const d = new Date(e.data);
-        const mes = d.getMonth();
-        const anoEnc = d.getFullYear();
-        
-        if (anoEnc !== ano) return false;
-        if (semestre === 1) return mes <= 5;
-        if (semestre === 2) return mes >= 6;
-        return false;
-    }).sort((a,b) => new Date(a.data) - new Date(b.data)); // Crescente para leitura
-
-    if (encontros.length === 0) return alert('Nenhum registro encontrado para este período.');
-
     // Nome da Escola (Pega do cabeçalho)
     const nomeEscola = document.querySelector('header h1') ? document.querySelector('header h1').textContent.replace('EdiProf - ', '') : 'Escola';
-
-    // A janela abre já (antes de qualquer espera), senão o navegador a bloqueia como pop-up.
-    const win = window.open('', '', 'width=900,height=800');
-    if (!win) return alert('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.');
-    win.document.write('<p style="font-family:Arial; padding:40px;">Montando o relatório...</p>');
-
-    // O boletim (mapão) fica só na ficha de tutoria da TELA: o relatório impresso não leva notas.
-
-    const html = `
-        <html>
-        <head>
-            <title>Relatório de Tutoria - ${nome}</title>
-            <style>
-                body { font-family: Arial, sans-serif; padding: 40px; color: #000; line-height: 1.5; }
-                h1 { text-align: center; font-size: 22px; margin: 0 0 5px 0; text-transform: uppercase; }
-                .header { text-align: center; margin-bottom: 40px; border-bottom: 2px solid #000; padding-bottom: 20px; }
-                .sub-header { font-size: 16px; margin-top: 5px; }
-                .info { margin-bottom: 30px; font-size: 14px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; }
-                .registro { margin-bottom: 25px; }
-                .registro-titulo { font-weight: bold; font-size: 15px; margin-bottom: 5px; text-decoration: underline; }
-                .registro-texto { white-space: pre-wrap; text-align: justify; }
-            </style>
-        </head>
-        <body>
+    const periodo = semestre ? `${semestre}º Semestre de ${ano}` : `Ano de ${ano}`;
+    return `
             <div class="header">
                 <h1>${nomeEscola}</h1>
-                <div class="sub-header">Relatório de Tutoria - ${semestre}º Semestre de ${ano}</div>
+                <div class="sub-header">Relatório de Tutoria - ${periodo}</div>
             </div>
             
             <div class="info">
@@ -8034,21 +8054,13 @@ async function imprimirRelatorioTutorado(id, nome) {
                 </div>
             </div>
 
-            ${encontros.map(e => `
+            ${encontros.length ? encontros.map(e => `
                 <div class="registro">
                     <div class="registro-titulo">${e.tema || 'Sem Título'}</div>
                     <div class="registro-texto">${e.resumo || ''}</div>
                 </div>
-            `).join('')}
-
-            <script>window.print();</script>
-        </body>
-        </html>
+            `).join('') : '<p><em>Nenhum encontro registrado no período.</em></p>'}
     `;
-
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
 }
 
 function desvincularTutorado(id) {
@@ -8918,6 +8930,8 @@ async function salvarEncontro(e) {
         const idx = data.encontros.findIndex(x => x.id == id);
         if (idx !== -1) {
             data.encontros[idx] = { ...data.encontros[idx], tutoradoId, data: dataEncontro, tema, resumo };
+            // Editado à mão: deixa de ser do lote (tutoria_lote.js), e "Desfazer lote" não o apaga.
+            delete data.encontros[idx].lote;
             encontroSalvo = data.encontros[idx];
         }
     } else {

@@ -79,6 +79,41 @@ function tlDatasDoPeriodo(de, ate, diasSemana, calCtx) {
     return lista;
 }
 
+// Horários de atendimento individual do período: um por bloco de tutoria da grade naquele dia da
+// semana (ex.: 3 dias x 2 horários = 6 atendimentos por semana, 1 estudante por horário). Dia com
+// exceção de grade usa os blocos de tutoria da exceção. Sem grade, `porDiaSemGrade` por dia marcado.
+function tlHorariosDoPeriodo(de, ate, diasSemana, calCtx, blocosTutoria, excecoes, porDiaSemGrade) {
+    const blocos = blocosTutoria || [];
+    const exc = {};
+    (excecoes || []).forEach(e => { if (e && e.data) exc[e.data] = e; });
+    const usarGrade = blocos.length > 0;
+    const slots = [];
+    tlDatasDoPeriodo(de, ate, [1, 2, 3, 4, 5], calCtx).forEach(d => {
+        const ds = tlDiaSemana(d);
+        if ((diasSemana || []).map(Number).indexOf(ds) === -1) return;
+        let doDia;
+        if (exc[d]) doDia = (exc[d].blocos || []).filter(b => b && b.tipo === 'tutoria').map(b => b.inicio || '');
+        else if (usarGrade) doDia = blocos.filter(b => Number(b.diaSemana) === ds).map(b => b.inicio || '');
+        else doDia = Array.from({ length: Math.max(1, parseInt(porDiaSemGrade, 10) || 1) }, () => '');
+        doDia.sort().forEach(h => slots.push({ data: d, inicio: h }));
+    });
+    return slots;
+}
+
+// A tutoria coletiva é UM dia por mês: se os registros apontarem mais de um dia no mesmo mês, fica
+// o mais forte (mais tutores, depois mais registros; no empate, o primeiro).
+function tlUmaColetivaPorMes(coletivas) {
+    const melhor = {};
+    const nota = (c) => (c.tutores || 0) * 1000 + (c.registros || []).length * 10 + (c.fontes || []).length;
+    Object.keys(coletivas || {}).sort().forEach(d => {
+        const mes = d.slice(0, 7);
+        if (!melhor[mes] || nota(coletivas[d]) > nota(coletivas[melhor[mes]])) melhor[mes] = d;
+    });
+    const saida = {};
+    Object.values(melhor).sort().forEach(d => { saida[d] = coletivas[d]; });
+    return saida;
+}
+
 // Mínimo de estudantes com o MESMO tema no MESMO dia, pelo mesmo tutor, para entender que foi
 // um encontro coletivo lançado um a um (antes do botão "Tutoria Coletiva", ou sem usá-lo).
 const TL_MIN_MESMO_TEMA = 3;
@@ -201,8 +236,8 @@ function tlOcorrenciasDoEstudante(idEst, de, ate, listas) {
 }
 
 // Monta a lista de encontros a criar.
-// opts: { datasColetivas:{dia:{...}}, datasIndividuais:[dia], tutorados:[t], encontros (existentes),
-//         agendamentos, usarAgendamentos, porDia, faltou(t, dia) }
+// opts: { datasColetivas:{dia:{...}}, horariosIndividuais:[{data,inicio}], tutorados:[t], encontros (existentes),
+//         agendamentos, usarAgendamentos, de, ate, faltou(t, dia) }
 function tlMontarPlano(opts) {
     const tutorados = opts.tutorados || [];
     const ja = new Set((opts.encontros || []).map(e => String(e.tutoradoId) + '|' + e.data));
@@ -221,27 +256,40 @@ function tlMontarPlano(opts) {
                      faltas: alvo.filter(t => faltou(t, dia)).map(t => t.id), referencia: coletivas[dia], incluir: true, tema: '', resumo: '' });
     });
 
-    const porDia = Math.max(1, parseInt(opts.porDia, 10) || 1);
     const ordemNome = (a, b) => String(a.nome_estudante || '').localeCompare(String(b.nome_estudante || ''), 'pt-BR');
-    (opts.datasIndividuais || []).filter(d => !coletivas[d]).sort().forEach(dia => {
-        const escolhidos = [];
-        if (opts.usarAgendamentos) {
-            (opts.agendamentos || []).filter(a => a.data === dia && a.tutoradoId != null)
-                .sort((a, b) => String(a.inicio || '').localeCompare(String(b.inicio || '')))
-                .forEach(a => {
-                    const t = tutorados.find(x => x.id == a.tutoradoId);
-                    if (t && !escolhidos.includes(t) && !temRegistro(t, dia)) escolhidos.push(t);
-                });
-        }
-        const resto = tutorados.filter(t => !escolhidos.includes(t) && !temRegistro(t, dia))
-            .sort((a, b) => (conta[a.id] - conta[b.id]) || ordemNome(a, b));
-        while (escolhidos.length < porDia && resto.length) escolhidos.push(resto.shift());
-        escolhidos.forEach(t => {
-            conta[t.id]++;
-            itens.push({ data: dia, tipo: 'individual', tutoradoIds: [t.id], faltas: faltou(t, dia) ? [t.id] : [], incluir: true, tema: '', resumo: '' });
+    const novoIndividual = (t, dia, horario) => {
+        conta[t.id]++;
+        itens.push({ data: dia, tipo: 'individual', tutoradoIds: [t.id], faltas: faltou(t, dia) ? [t.id] : [], incluir: true, tema: '', resumo: '', horario: horario || '' });
+    };
+    const ordenar = () => itens.sort((a, b) => a.data.localeCompare(b.data) || (a.tipo === 'coletivo' ? -1 : 1) || String(a.horario || '').localeCompare(String(b.horario || '')));
+
+    // COM AGENDAMENTO no período: os individuais seguem a agenda (pedido do professor) — o mesmo
+    // dia e o mesmo tutorado de cada agendamento; janela livre não vira registro; dia de coletiva
+    // não tem individual. Sem nenhum agendamento no período, usa os horários da grade.
+    const naAgenda = (opts.agendamentos || []).filter(a => a && a.data && (!opts.de || a.data >= opts.de) && (!opts.ate || a.data <= opts.ate));
+    if (opts.usarAgendamentos && naAgenda.length) {
+        naAgenda.filter(a => a.tutoradoId != null && a.tutoradoId !== '' && !coletivas[a.data])
+            .sort((a, b) => a.data.localeCompare(b.data) || String(a.inicio || '').localeCompare(String(b.inicio || '')))
+            .forEach(a => {
+                const t = tutorados.find(x => x.id == a.tutoradoId);
+                if (!t || temRegistro(t, a.data)) return;
+                if (itens.some(i => i.tipo === 'individual' && i.data === a.data && i.tutoradoIds[0] == t.id)) return;
+                novoIndividual(t, a.data, a.inicio);
+            });
+        opts.seguiuAgenda = true;
+        return ordenar();
+    }
+
+    // Um estudante por horário, primeiro quem tem menos registros (como o agendamento automático).
+    (opts.horariosIndividuais || []).filter(h => !coletivas[h.data])
+        .sort((a, b) => a.data.localeCompare(b.data) || String(a.inicio).localeCompare(String(b.inicio)))
+        .forEach(h => {
+            const t = tutorados.filter(x => !temRegistro(x, h.data) && !itens.some(i => i.data === h.data && i.tutoradoIds[0] == x.id))
+                .sort((a, b) => (conta[a.id] - conta[b.id]) || ordemNome(a, b))[0];
+            if (t) novoIndividual(t, h.data, h.inicio);
         });
-    });
-    return itens.sort((a, b) => a.data.localeCompare(b.data) || (a.tipo === 'coletivo' ? -1 : 1));
+    return ordenar();
+
 }
 
 // Textos prontos (sem IA): coletivo usa o que os colegas escreveram; individual usa as ocorrências.
@@ -407,13 +455,13 @@ function tlGarantirModal() {
             <div class="tl-linha">
                 <label>De:<input type="date" id="tlDe"></label>
                 <label>Até:<input type="date" id="tlAte"></label>
-                <label>Individuais por dia:<input type="number" id="tlPorDia" min="1" max="10" value="2"></label>
+                <label id="tlPorDiaCaixa">Atendimentos por dia:<input type="number" id="tlPorDia" min="1" max="10" value="2"></label>
             </div>
             <div style="margin-top:8px; font-size:13px;"><strong>Dias de tutoria (individuais):</strong>
                 <span class="tl-dias" id="tlDias">${[1, 2, 3, 4, 5].map(d => `<label><input type="checkbox" value="${d}"> ${TL_DIAS[d]}</label>`).join('')}</span>
                 <div id="tlDiasDica" style="font-size:12px; color:#5f6b7f;"></div>
             </div>
-            <label class="tl-op"><input type="checkbox" id="tlUsarAgend" checked> Nos dias com agendamento, atender quem estava agendado</label>
+            <label class="tl-op"><input type="checkbox" id="tlUsarAgend" checked> Se houver agendamentos no período, os individuais seguem a agenda (mesmo dia e mesmo tutorado)</label>
             <label class="tl-op"><input type="checkbox" id="tlMarcarFaltas" checked> Marcar como ausente quem faltou na escola no dia</label>
             <div class="tl-acoes">
                 <button type="button" class="btn btn-primary" id="tlBtnMontar" onclick="tlMontar()">📋 Montar lista</button>
@@ -438,7 +486,9 @@ async function tlCarregarCalendario() {
         ? CalendarioEscolar.montarContextoCalendario({ configBimestres: g.configBimestres || data.configBimestres || [], feriadosEscolares: g.feriadosEscolares || [],
             gradeHorariaExcecoes: g.gradeHorariaExcecoes || [], uf: g.escolaUF || '', cidade: g.escolaCidade || '' })
         : null;
-    return { calCtx, grade: g.gradeHoraria || [] };
+    const meus = data.horariosAulas || [];
+    const blocosTutoria = (g.gradeHoraria || []).filter(b => b && (b.tipo === 'tutoria' || ((!b.tipo || b.tipo === '') && meus.some(a => a.id_bloco == b.id && a.tipo === 'tutoria'))));
+    return { calCtx, grade: g.gradeHoraria || [], blocosTutoria, excecoes: g.gradeHorariaExcecoes || [] };
 }
 
 async function abrirTutoriaLote() {
@@ -458,13 +508,13 @@ async function abrirTutoriaLote() {
     showModal('modalTutoriaLote');
 
     // Dias da semana da tutoria pela grade (o que o gestor marcou ou o professor escolheu).
-    const { grade } = await tlCarregarCalendario();
-    const meus = data.horariosAulas || [];
-    const blocos = grade.filter(g => g.tipo === 'tutoria' || ((!g.tipo || g.tipo === '') && meus.some(a => a.id_bloco == g.id && a.tipo === 'tutoria')));
+    const { blocosTutoria: blocos } = await tlCarregarCalendario();
     const dias = new Set(blocos.map(b => Number(b.diaSemana)));
+    const porSemana = blocos.filter(b => Number(b.diaSemana) >= 1 && Number(b.diaSemana) <= 5).length;
+    document.getElementById('tlPorDiaCaixa').style.display = dias.size ? 'none' : '';
     document.querySelectorAll('#tlDias input').forEach(cb => { cb.checked = dias.has(Number(cb.value)); });
     document.getElementById('tlDiasDica').textContent = dias.size
-        ? 'Marcados pela sua grade de horários.'
+        ? `Pela sua grade: ${porSemana} horário(s) de tutoria por semana, 1 estudante por horário. A coletiva (1 dia por mês) vale para todos.`
         : 'Sua grade não tem horário de tutoria: marque os dias em que você faz atendimento individual.';
 }
 
@@ -482,7 +532,7 @@ async function tlMontar() {
 
     try {
         const tutorados = getTutoradosValidos();
-        const { calCtx } = await tlCarregarCalendario();
+        const { calCtx, blocosTutoria, excecoes } = await tlCarregarCalendario();
 
         // 1. Coletivas: registros dos outros tutores (histórico compartilhado da escola).
         let historico = [];
@@ -512,20 +562,20 @@ async function tlMontar() {
         estEscola.forEach(e => { if (e && e.id != null && e.id_turma != null) masterDe[String(e.id)] = e.id_turma; });
         const fontes = { presencas: data.presencas || [], contribuicoes, masterDe };
         contribuicoes.forEach(c => { if (String(c.autorId) !== String(currentUser && currentUser.id)) ((c.dados && c.dados.compromissosEquipe) || []).forEach(x => coletivasPre.compromissos.push(x)); });
-        const coletivas = tlDiasColetivos(coletivasPre);
+        const coletivas = tlUmaColetivaPorMes(tlDiasColetivos(coletivasPre));
         const marcarFaltas = document.getElementById('tlMarcarFaltas').checked;
 
         const listasOcorrencias = [data.ocorrencias || [], (gestor && gestor.ocorrencias) || []]
             .concat(contribuicoes.map(c => (c.dados && c.dados.ocorrencias) || []));
 
-        const datasInd = tlDatasDoPeriodo(de, ate, diasSemana, calCtx);
-        const itens = tlMontarPlano({
-            datasColetivas: coletivas, datasIndividuais: datasInd, tutorados,
+        const horariosInd = tlHorariosDoPeriodo(de, ate, diasSemana, calCtx, blocosTutoria, excecoes, document.getElementById('tlPorDia').value);
+        const optsPlano = {
+            datasColetivas: coletivas, horariosIndividuais: horariosInd, tutorados,
             encontros: data.encontros || [], agendamentos: data.agendamentos || [],
-            usarAgendamentos: document.getElementById('tlUsarAgend').checked,
-            porDia: document.getElementById('tlPorDia').value,
+            usarAgendamentos: document.getElementById('tlUsarAgend').checked, de, ate,
             faltou: (t, dia) => marcarFaltas && tlFaltouNoDia(t.id_estudante_origem, dia, fontes)
-        });
+        };
+        const itens = tlMontarPlano(optsPlano);
 
         // Nomes que nunca podem ir para a IA.
         const nomes = [].concat(tutorados.map(t => t.nome_estudante), (data.estudantes || []).map(e => e.nome_completo), estEscola.map(e => e.nome_completo || e.nome));
@@ -561,7 +611,7 @@ async function tlMontar() {
         const nCol = itens.filter(i => i.tipo === 'coletivo').length;
         const nInd = itens.length - nCol;
         aviso.textContent = itens.length
-            ? `${nCol} encontro(s) coletivo(s) encontrado(s) nos registros do sistema e ${nInd} atendimento(s) individual(is). Os textos abaixo são prontos; use "✨ Escrever com IA" para personalizar com ocorrências e faltas.`
+            ? `${nCol} encontro(s) coletivo(s) encontrado(s) nos registros do sistema e ${nInd} atendimento(s) individual(is)${optsPlano.seguiuAgenda ? ' conforme a sua agenda de tutoria' : ''}. Os textos abaixo são prontos; use "✨ Escrever com IA" para personalizar com ocorrências e faltas.`
             : 'Nada a criar: não achei tutoria coletiva nos registros do sistema nem dias de tutoria sem registro neste período.';
         tlRenderPrevia();
         if (itens.length) tlEscreverComIA(true);
@@ -600,7 +650,7 @@ function tlRenderPrevia() {
             <div class="tl-item ${col ? 'coletivo' : ''} ${item.incluir ? '' : 'fora'}" data-n="${n}">
                 <div class="tl-cab">
                     <input type="checkbox" ${item.incluir ? 'checked' : ''} onchange="tlIncluir(${n}, this.checked)" title="Incluir este encontro">
-                    <strong>${tlDataCurta(item.data)}</strong>
+                    <strong>${tlDataCurta(item.data)}${item.horario ? ' · ' + tlEsc(item.horario) : ''}</strong>
                     <span class="tl-tag">${col ? 'COLETIVO · ' + item.tutoradoIds.length + ' tutorados' : 'INDIVIDUAL'}</span>
                     ${item.porIA ? '<span style="font-size:11px; color:#5f6b7f;">✨ IA</span>' : ''}
                 </div>
@@ -700,13 +750,244 @@ async function tlEspelharNaEscola(regs, remover) {
 async function tlDesfazerUltimoLote() {
     const lote = tlUltimoLote();
     if (!lote) return alert('Não há lote para desfazer.');
-    const regs = (data.encontros || []).filter(e => e.lote === lote);
+    const qtd = (data.encontros || []).filter(e => e.lote === lote).length;
     const quando = new Date(parseInt(lote.replace('lote_', ''), 10));
-    if (!confirm(`Apagar os ${regs.length} registro(s) criados no lote de ${quando.toLocaleString('pt-BR')}?`)) return;
-    data.encontros = (data.encontros || []).filter(e => e.lote !== lote);
+    if (!confirm(`Apagar os ${qtd} registro(s) criados no lote de ${quando.toLocaleString('pt-BR')}?`)) return;
+    const n = await tlDesfazerLotes([lote]);
+    document.getElementById('tlBtnDesfazer').style.display = tlUltimoLote() ? '' : 'none';
+    alert(`${n} registro(s) apagados.`);
+    if (typeof renderTutoria === 'function') renderTutoria();
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Desfazer lotes (botão "↩ Desfazer lote" na tela Tutoria)
+// ---------------------------------------------------------------------------------------
+// Os ids dos lotes desfeitos ficam em data.lotesTutoriaDesfeitos (campo pessoal, vai cifrado e
+// é unido entre aparelhos). Assim um aparelho que ainda tinha os registros não os traz de volta:
+// tlAplicarLotesDesfeitos tira de novo qualquer registro de um lote desfeito.
+function tlAplicarLotesDesfeitos() {
+    const desf = new Set((data.lotesTutoriaDesfeitos || []).map(String));
+    if (!desf.size || !Array.isArray(data.encontros)) return 0;
+    const antes = data.encontros.length;
+    data.encontros = data.encontros.filter(e => !(e && e.lote && desf.has(String(e.lote))));
+    return antes - data.encontros.length;
+}
+
+function tlListarLotes() {
+    const porLote = {};
+    (data.encontros || []).forEach(e => {
+        if (!e || !e.lote) return;
+        const l = porLote[e.lote] || (porLote[e.lote] = { lote: e.lote, qtd: 0, de: e.data, ate: e.data, tutorados: new Set() });
+        l.qtd++; l.tutorados.add(String(e.tutoradoId));
+        if (e.data < l.de) l.de = e.data;
+        if (e.data > l.ate) l.ate = e.data;
+    });
+    return Object.values(porLote).sort((a, b) => b.lote.localeCompare(a.lote))
+        .map(l => Object.assign(l, { quando: new Date(parseInt(String(l.lote).replace('lote_', ''), 10)), nTutorados: l.tutorados.size }));
+}
+
+function abrirDesfazerLotesTutoria() {
+    const lotes = tlListarLotes();
+    if (!lotes.length) return alert('Não há registros criados em lote para desfazer.');
+    let m = document.getElementById('modalDesfazerLotesTutoria');
+    if (!m) {
+        m = document.createElement('div');
+        m.id = 'modalDesfazerLotesTutoria';
+        m.className = 'modal';
+        document.body.appendChild(m);
+    }
+    m.innerHTML = `
+        <div class="modal-content" style="max-width:560px;">
+            <div class="modal-header"><h2>↩ Desfazer registros em lote</h2><button class="close-btn" onclick="closeModal('modalDesfazerLotesTutoria')">×</button></div>
+            <p style="font-size:13px; color:#5f6b7f; margin-top:0;">Marque os lotes que quer apagar. Só somem os registros criados pelo "⚡ Preencher em lote" que você não editou depois; os que você registrou ou editou à mão ficam.</p>
+            <div id="listaLotesTutoria">
+            ${lotes.map(l => `
+                <label style="display:flex; gap:10px; align-items:flex-start; font-weight:normal; border:1px solid #e3e8ef; border-radius:8px; padding:8px 10px; margin-bottom:8px;">
+                    <input type="checkbox" value="${tlEsc(l.lote)}" checked style="width:auto; margin:3px 0 0;">
+                    <span><strong>Salvo em ${l.quando.toLocaleDateString('pt-BR')} às ${l.quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</strong><br>
+                    <span style="font-size:12px; color:#5f6b7f;">${l.qtd} registro(s) de ${l.nTutorados} tutorado(s), encontros de ${tlDataBr(l.de)} a ${tlDataBr(l.ate)}</span></span>
+                </label>`).join('')}
+            </div>
+            <button type="button" class="btn btn-danger" id="btnConfirmarDesfazerLotes" style="width:100%;" onclick="tlDesfazerLotesMarcados()">🗑️ Apagar os lotes marcados</button>
+        </div>`;
+    showModal('modalDesfazerLotesTutoria');
+}
+
+async function tlDesfazerLotes(ids) {
+    const alvo = new Set((ids || []).map(String));
+    if (!alvo.size) return 0;
+    const regs = (data.encontros || []).filter(e => e && e.lote && alvo.has(String(e.lote)));
+    data.encontros = (data.encontros || []).filter(e => !(e && e.lote && alvo.has(String(e.lote))));
+    if (!Array.isArray(data.lotesTutoriaDesfeitos)) data.lotesTutoriaDesfeitos = [];
+    alvo.forEach(l => { if (data.lotesTutoriaDesfeitos.indexOf(l) === -1) data.lotesTutoriaDesfeitos.push(l); });
     await persistirDados();
     await tlEspelharNaEscola(regs, true);
-    document.getElementById('tlBtnDesfazer').style.display = tlUltimoLote() ? '' : 'none';
-    alert(`${regs.length} registro(s) apagados.`);
+    return regs.length;
+}
+
+async function tlDesfazerLotesMarcados() {
+    const ids = Array.from(document.querySelectorAll('#listaLotesTutoria input:checked')).map(c => c.value);
+    if (!ids.length) return alert('Marque pelo menos um lote.');
+    const qtd = (data.encontros || []).filter(e => e && e.lote && ids.indexOf(String(e.lote)) !== -1).length;
+    if (!confirm(`Apagar ${qtd} registro(s) de tutoria de ${ids.length} lote(s)?\n\nIsso também tira os registros do histórico da escola. Registros que você registrou ou editou à mão ficam.`)) return;
+    const n = await tlDesfazerLotes(ids);
+    closeModal('modalDesfazerLotesTutoria');
+    alert(`${n} registro(s) apagados.`);
     if (typeof renderTutoria === 'function') renderTutoria();
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Fichas de tutoria em lote (botão "📄 Fichas em PDF" na tela Tutoria)
+// ---------------------------------------------------------------------------------------
+// Um PDF com o relatório (ficha) de todos os tutorados, cada um começando numa folha nova:
+// acabaram os registros de um, o próximo vai para a página seguinte. Cada ficha é fotografada
+// separada e entra no mesmo PDF depois de um addPage (um canvas só para todas estouraria o
+// limite de tamanho de imagem do navegador, sobretudo no celular).
+const URL_HTML2PDF_TUTORIA = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+
+function abrirFichasTutoriaLote() {
+    const tutorados = getTutoradosValidos();
+    if (!tutorados.length) return alert('Você não possui tutorados cadastrados.');
+    let m = document.getElementById('modalFichasTutoriaLote');
+    if (!m) {
+        m = document.createElement('div');
+        m.id = 'modalFichasTutoriaLote';
+        m.className = 'modal';
+        document.body.appendChild(m);
+    }
+    const hoje = getTodayString();
+    const ano = parseInt(hoje.slice(0, 4), 10);
+    const sem = parseInt(hoje.slice(5, 7), 10) <= 6 ? 1 : 2;
+    m.innerHTML = `
+        <div class="modal-content" style="max-width:520px;">
+            <div class="modal-header"><h2>📄 Fichas de tutoria em PDF</h2><button class="close-btn" onclick="closeModal('modalFichasTutoriaLote')">×</button></div>
+            <p style="font-size:13px; color:#5f6b7f; margin-top:0;">Um arquivo só com a ficha de cada tutorado. Cada tutorado começa numa página nova.</p>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <label style="flex:1 1 150px;">Período:<select id="fichasLotePeriodo">
+                    <option value="1" ${sem === 1 ? 'selected' : ''}>1º semestre</option>
+                    <option value="2" ${sem === 2 ? 'selected' : ''}>2º semestre</option>
+                    <option value="0">Ano todo</option></select></label>
+                <label style="flex:1 1 100px;">Ano:<input type="number" id="fichasLoteAno" value="${ano}" min="2020" max="2100"></label>
+            </div>
+            <label style="display:flex; gap:6px; align-items:center; font-weight:normal; font-size:13px;"><input type="checkbox" id="fichasLoteVazios" style="width:auto; margin:0;"> Incluir tutorados sem registro no período</label>
+            <p id="fichasLoteInfo" style="font-size:13px; color:#1f55ad;"></p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" id="btnFichasLotePdf" onclick="tlGerarFichasLote('pdf')">📄 Baixar PDF</button>
+                <button type="button" class="btn btn-secondary" id="btnFichasLoteImprimir" onclick="tlGerarFichasLote('imprimir')">🖨️ Imprimir</button>
+            </div>
+        </div>`;
+    const atualizar = () => {
+        const f = tlFichasDoLote();
+        document.getElementById('fichasLoteInfo').textContent = f.length
+            ? `${f.length} ficha(s) · ${f.reduce((n, x) => n + x.encontros.length, 0)} registro(s).`
+            : 'Nenhum tutorado com registro neste período.';
+    };
+    ['fichasLotePeriodo', 'fichasLoteAno', 'fichasLoteVazios'].forEach(id => document.getElementById(id).addEventListener('change', atualizar));
+    atualizar();
+    showModal('modalFichasTutoriaLote');
+}
+
+// Tutorados (em ordem de turma e nome) com os encontros do período escolhido.
+function tlFichasDoLote() {
+    const semestre = parseInt(document.getElementById('fichasLotePeriodo').value, 10) || 0;
+    const ano = parseInt(document.getElementById('fichasLoteAno').value, 10);
+    const vazios = document.getElementById('fichasLoteVazios').checked;
+    if (typeof tlAplicarLotesDesfeitos === 'function') tlAplicarLotesDesfeitos();
+    const cmp = (typeof compararNomes === 'function') ? compararNomes : (a, b) => String(a).localeCompare(String(b), 'pt-BR');
+    return getTutoradosValidos()
+        .slice().sort((a, b) => String(a.turma || '').localeCompare(String(b.turma || ''), 'pt-BR') || cmp(a.nome_estudante, b.nome_estudante))
+        .map(t => ({ t, semestre, ano, encontros: encontrosDoSemestreTutorado(t.id, semestre, ano) }))
+        .filter(f => vazios || f.encontros.length);
+}
+
+function tlHtmlFichasLote(fichas, titulo) {
+    return `<html><head><meta charset="utf-8"><title>${tlEsc(titulo)}</title><style>${CSS_RELATORIO_TUTORIA}
+        .ficha-tutorado { page-break-before: always; break-before: page; }
+        .ficha-tutorado:first-child { page-break-before: auto; break-before: auto; }
+        .registro { page-break-inside: avoid; break-inside: avoid; }
+    </style></head><body>${fichas.map(f => `<section class="ficha-tutorado">${htmlRelatorioTutoriaTutorado(f.t, f.t.nome_estudante, f.encontros, f.semestre, f.ano)}</section>`).join('')}</body></html>`;
+}
+
+async function tlGerarFichasLote(modo) {
+    const fichas = tlFichasDoLote();
+    if (!fichas.length) return alert('Nenhum tutorado com registro neste período.');
+    const f0 = fichas[0];
+    const titulo = `Fichas de Tutoria - ${f0.semestre ? f0.semestre + 'º semestre ' : ''}${f0.ano}`;
+    const html = tlHtmlFichasLote(fichas, titulo);
+
+    if (modo === 'imprimir') {
+        const win = window.open('', '', 'width=900,height=800');
+        if (!win) return alert('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.');
+        win.document.open();
+        win.document.write(html.replace('</body>', '<script>window.print();<\/script></body>'));
+        win.document.close();
+        return;
+    }
+
+    const btn = document.getElementById('btnFichasLotePdf');
+    const textoBtn = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Montando o PDF... ⏳'; }
+    try {
+        const nome = await tlBaixarPdfPorSecoes(html, titulo, (i, n) => { if (btn) btn.textContent = `Montando ${i}/${n}... ⏳`; });
+        alert(`PDF baixado: ${nome}\n${fichas.length} ficha(s), cada tutorado em página nova.`);
+    } catch (e) {
+        console.error('[Fichas em lote]', e);
+        alert('Não consegui montar o PDF: ' + ((e && e.message) || e) + '\nUse o botão "🖨️ Imprimir" e escolha "Salvar como PDF".');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = textoBtn; }
+    }
+}
+
+// Baixa um PDF em que cada <section class="ficha-tutorado"> começa numa folha nova.
+async function tlBaixarPdfPorSecoes(html, titulo, progresso) {
+    const nomeArquivo = (String(titulo || 'documento').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'documento') + '.pdf';
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = 'position:fixed; left:-12000px; top:0; width:820px; height:1400px; border:0; background:#fff;';
+    document.body.appendChild(iframe);
+    try {
+        const doc = iframe.contentDocument;
+        doc.open(); doc.write(html); doc.close();
+        // No PDF a quebra é feita pelo addPage; a margem da folha já existe.
+        const st = doc.createElement('style');
+        st.textContent = 'body { padding: 0 !important; margin: 0 !important; } .ficha-tutorado { page-break-before: auto !important; break-before: auto !important; padding: 10px 20px; }';
+        doc.head.appendChild(st);
+        const win = iframe.contentWindow;
+        if (typeof win.html2pdf !== 'function') {
+            await new Promise((resolve, reject) => {
+                const sc = doc.createElement('script');
+                sc.src = (typeof URL_HTML2PDF_ESTAGIARIO !== 'undefined') ? URL_HTML2PDF_ESTAGIARIO : URL_HTML2PDF_TUTORIA;
+                sc.onload = resolve;
+                sc.onerror = () => reject(new Error('não consegui carregar o gerador de PDF (confira a internet)'));
+                doc.head.appendChild(sc);
+            });
+        }
+        const secoes = Array.from(doc.querySelectorAll('.ficha-tutorado'));
+        const opcoes = {
+            margin: 10, filename: nomeArquivo,
+            image: { type: 'jpeg', quality: 0.95 },
+            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['.registro', 'tr', 'p', 'h1'] }
+        };
+        let tarefa = win.html2pdf().set(opcoes).from(secoes[0]).toPdf();
+        if (progresso) progresso(1, secoes.length);
+        for (let i = 1; i < secoes.length; i++) {
+            const el = secoes[i];
+            tarefa = tarefa.get('pdf').then(pdf => { pdf.addPage(); if (progresso) progresso(i + 1, secoes.length); })
+                .from(el).toContainer().toCanvas().toPdf();
+        }
+        const blob = await tarefa.outputPdf('blob');
+        window.__ultimoPdfFichasTutoria = blob;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = nomeArquivo;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        return nomeArquivo;
+    } finally {
+        iframe.remove();
+    }
 }

@@ -308,6 +308,8 @@ const TOURS = {
             { alvo: '#tutoria .btn-registrar-extra', titulo: '+ Registrar Encontro', texto: 'Anote um encontro: data, tema e resumo da conversa.' },
             { alvo: porTexto('#tutoria', 'Tutoria Coletiva'), titulo: '👥 Tutoria Coletiva', texto: 'Registra o mesmo encontro para todos os tutorados de uma vez.' },
             { alvo: '#btnTutoriaLote', titulo: '⚡ Preencher em lote', texto: 'Cria de uma vez os registros que faltam num período: acha os dias de tutoria coletiva pelos registros do sistema (coletivas dos tutores, mesmo tema lançado para vários estudantes no dia e a agenda), monta os atendimentos individuais, marca quem faltou e a IA escreve os textos usando as ocorrências. Você revisa antes de salvar e pode desfazer.' },
+            { alvo: '#btnDesfazerLoteTutoria', opcional: true, titulo: '↩ Desfazer lote', texto: 'Aparece depois de um preenchimento em lote: escolha quais lotes apagar. O que você registrou ou editou à mão fica.' },
+            { alvo: '#btnFichasTutoriaPdf', titulo: '📄 Fichas em PDF', texto: 'Um PDF com a ficha de todos os tutorados do semestre (ou do ano), cada tutorado começando numa página nova.' },
             { alvo: porTexto('#tutoria', 'Reorganizar'), titulo: 'Agendamento automático', texto: 'Distribui os tutorados nos horários livres de tutoria da sua agenda.' },
             { alvo: '#listaEncontros', titulo: 'Agenda de Tutoria', texto: 'Os próximos encontros e os já feitos.' }
         ]
@@ -884,7 +886,8 @@ const INICIANTE = [
       passos: ['Abra "Tutoria" e toque em "+ Novo Tutorado" para escolher os estudantes.',
                'Depois de cada conversa, use "+ Registrar Encontro" (data, tema e resumo).',
                'Encontro em grupo? "👥 Tutoria Coletiva" registra para todos de uma vez.',
-               'Atrasou os registros? "⚡ Preencher em lote" cria os que faltam no período (coletivos, individuais e faltas), com texto da IA para você revisar.',
+               'Atrasou os registros? "⚡ Preencher em lote" cria os que faltam no período (coletivos, individuais e faltas), com texto da IA para você revisar. Se tiver agendamentos, os individuais seguem a agenda. Errou? "↩ Desfazer lote".',
+               'Para entregar as fichas: "📄 Fichas em PDF" junta todas num arquivo, cada tutorado em página nova.',
                'O agendamento automático distribui os tutorados nos horários de tutoria da sua agenda.'] },
     { id: 'i-estagiario', titulo: 'Estagiário IA: plano de aula e documentos', tour: 'estagiario',
       praQue: 'A IA escreve o rascunho; você revisa e usa.',
