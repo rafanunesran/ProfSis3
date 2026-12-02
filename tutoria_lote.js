@@ -261,6 +261,22 @@ function tlMontarPlano(opts) {
         conta[t.id]++;
         itens.push({ data: dia, tipo: 'individual', tutoradoIds: [t.id], faltas: faltou(t, dia) ? [t.id] : [], incluir: true, tema: '', resumo: '', horario: horario || '' });
     };
+    // Quem não tem NENHUM atendimento individual no período (nem já registrado, nem no plano).
+    const temIndividual = (t) => (opts.encontros || []).some(e => e.tutoradoId == t.id && !e.coletiva && e.data >= (opts.de || '') && e.data <= (opts.ate || '9999'))
+        || itens.some(i => i.tipo === 'individual' && i.tutoradoIds[0] == t.id);
+    function tlCobrirQuemFaltou(livres, motivo) {
+        const usados = new Set(itens.filter(i => i.tipo === 'individual').map(i => i.data + '|' + (i.horario || '')));
+        const vagas = (livres || []).filter(h => !usados.has(h.data + '|' + (h.inicio || '')))
+            .sort((a, b) => a.data.localeCompare(b.data) || String(a.inicio || '').localeCompare(String(b.inicio || '')));
+        tutorados.filter(t => !temIndividual(t)).sort(ordemNome).forEach(t => {
+            const i = vagas.findIndex(h => !temRegistro(t, h.data) && !itens.some(x => x.data === h.data && x.tipo === 'individual' && x.tutoradoIds[0] == t.id));
+            if (i === -1) return;
+            const h = vagas.splice(i, 1)[0];
+            novoIndividual(t, h.data, h.inicio);
+            if (motivo) itens[itens.length - 1].extra = motivo;
+        });
+        opts.semIndividual = tutorados.filter(t => !temIndividual(t)).map(t => t.nome_estudante);
+    }
     const ordenar = () => itens.sort((a, b) => a.data.localeCompare(b.data) || (a.tipo === 'coletivo' ? -1 : 1) || String(a.horario || '').localeCompare(String(b.horario || '')));
 
     // COM AGENDAMENTO no período: os individuais seguem a agenda (pedido do professor) — o mesmo
@@ -277,6 +293,12 @@ function tlMontarPlano(opts) {
                 novoIndividual(t, a.data, a.inicio);
             });
         opts.seguiuAgenda = true;
+        // Tutorado que a agenda deixou sem atendimento individual no período entra numa janela livre
+        // da agenda ou num horário de tutoria da grade que ninguém ocupou (1 estudante por horário).
+        const ocupados = new Set(naAgenda.filter(a => a.tutoradoId != null && a.tutoradoId !== '').map(a => a.data + '|' + (a.inicio || '')));
+        const livres = naAgenda.filter(a => (a.tutoradoId == null || a.tutoradoId === '') && !coletivas[a.data]).map(a => ({ data: a.data, inicio: a.inicio || '' }))
+            .concat((opts.horariosIndividuais || []).filter(h => !coletivas[h.data] && !ocupados.has(h.data + '|' + (h.inicio || ''))));
+        tlCobrirQuemFaltou(livres, 'fora da agenda');
         return ordenar();
     }
 
@@ -288,6 +310,7 @@ function tlMontarPlano(opts) {
                 .sort((a, b) => (conta[a.id] - conta[b.id]) || ordemNome(a, b))[0];
             if (t) novoIndividual(t, h.data, h.inicio);
         });
+    tlCobrirQuemFaltou([], '');
     return ordenar();
 
 }
@@ -611,7 +634,7 @@ async function tlMontar() {
         const nCol = itens.filter(i => i.tipo === 'coletivo').length;
         const nInd = itens.length - nCol;
         aviso.textContent = itens.length
-            ? `${nCol} encontro(s) coletivo(s) encontrado(s) nos registros do sistema e ${nInd} atendimento(s) individual(is)${optsPlano.seguiuAgenda ? ' conforme a sua agenda de tutoria' : ''}. Os textos abaixo são prontos; use "✨ Escrever com IA" para personalizar com ocorrências e faltas.`
+            ? `${nCol} encontro(s) coletivo(s) encontrado(s) nos registros do sistema e ${nInd} atendimento(s) individual(is)${optsPlano.seguiuAgenda ? ' conforme a sua agenda de tutoria' : ''}.${(optsPlano.semIndividual || []).length ? ' ⚠ Sem horário livre no período para atendimento individual de: ' + optsPlano.semIndividual.join(', ') + ' (aumente o período ou registre à mão).' : ''} Os textos abaixo são prontos; use "✨ Escrever com IA" para personalizar com ocorrências e faltas.`
             : 'Nada a criar: não achei tutoria coletiva nos registros do sistema nem dias de tutoria sem registro neste período.';
         tlRenderPrevia();
         if (itens.length) tlEscreverComIA(true);
@@ -652,6 +675,7 @@ function tlRenderPrevia() {
                     <input type="checkbox" ${item.incluir ? 'checked' : ''} onchange="tlIncluir(${n}, this.checked)" title="Incluir este encontro">
                     <strong>${tlDataCurta(item.data)}${item.horario ? ' · ' + tlEsc(item.horario) : ''}</strong>
                     <span class="tl-tag">${col ? 'COLETIVO · ' + item.tutoradoIds.length + ' tutorados' : 'INDIVIDUAL'}</span>
+                    ${item.extra ? '<span class="tl-tag" style="background:#e6fffa; color:#234e52;">' + tlEsc(item.extra) + '</span>' : ''}
                     ${item.porIA ? '<span style="font-size:11px; color:#5f6b7f;">✨ IA</span>' : ''}
                 </div>
                 ${ref}${refOc}
@@ -979,7 +1003,10 @@ async function tlBaixarPdfPorSecoes(html, titulo, progresso) {
             tarefa = tarefa.get('pdf').then(pdf => { pdf.addPage(); if (progresso) progresso(i + 1, secoes.length); })
                 .from(el).toContainer().toCanvas().toPdf();
         }
-        const blob = await tarefa.outputPdf('blob');
+        // O Blob nasce dentro do iframe: copia para esta janela antes de o iframe sair (um Blob de
+        // iframe removido não se lê mais).
+        const blobIframe = await tarefa.outputPdf('blob');
+        const blob = new Blob([await blobIframe.arrayBuffer()], { type: 'application/pdf' });
         window.__ultimoPdfFichasTutoria = blob;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');

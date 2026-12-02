@@ -167,6 +167,30 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
      r2b.ind.join('|') === '2026-11-05 10:00:2|2026-11-12 10:20:3', JSON.stringify(r2b.ind));
   ok('com agenda: não sobrepõe o que o professor já registrou (Manuela 12 já tinha)', !r2b.ind.some(x => /:1$/.test(x)));
   ok('aviso diz que seguiu a agenda e mostra o horário', /conforme a sua agenda/.test(r2b.aviso) && /10:00/.test(r2b.hora), r2b.aviso + ' / ' + r2b.hora);
+  // ===== 2c. agenda que deixou alguém de fora: entra numa janela livre =====
+  const r2c = await p.evaluate(async () => {
+    const guardaAg = data.agendamentos;
+    data.agendamentos = [
+      { id:11, data:'2026-11-05', inicio:'10:00', fim:'10:50', tutoradoId:2 },
+      { id:12, data:'2026-11-12', inicio:'10:00', fim:'10:50', tutoradoId:3 },
+      { id:14, data:'2026-11-11', inicio:'10:00', fim:'10:20', tutoradoId:null } ];   // janela livre
+    const guardaIA = chamarIAEstruturada; chamarIAEstruturada = null;
+    await tlMontar();
+    chamarIAEstruturada = guardaIA;
+    const r = { ind: _tl.itens.filter(i => i.tipo === 'individual').map(i => i.data + ' ' + i.horario + ':' + i.tutoradoIds[0] + (i.extra ? '*' : '')),
+                aviso: document.getElementById('tlAviso').textContent };
+    // sem nenhuma vaga: avisa quem ficou sem
+    data.agendamentos = [ { id:11, data:'2026-11-05', inicio:'10:00', fim:'10:50', tutoradoId:2 }, { id:12, data:'2026-11-05', inicio:'10:50', fim:'11:40', tutoradoId:3 },
+      { id:21, data:'2026-11-03', inicio:'09:00', fim:'09:50', tutoradoId:2 }, { id:22, data:'2026-11-12', inicio:'10:00', fim:'10:50', tutoradoId:3 }, { id:23, data:'2026-11-12', inicio:'10:50', fim:'11:40', tutoradoId:2 } ];
+    chamarIAEstruturada = null; await tlMontar(); chamarIAEstruturada = guardaIA;
+    r.aviso2 = document.getElementById('tlAviso').textContent;
+    data.agendamentos = guardaAg;
+    return r;
+  });
+  ok('agenda sem a Manuela: ela entra na 1ª vaga (janela livre de 11/11 ou horário da grade sem agendamento)',
+     r2c.ind.filter(x => /:1\*$/.test(x)).length === 1 && r2c.ind.indexOf('2026-11-05 10:00:2') !== -1 && r2c.ind.indexOf('2026-11-12 10:00:3') !== -1, JSON.stringify(r2c.ind));
+  ok('sem vaga nenhuma, o aviso diz quem ficou sem individual', /Sem horário livre.*Manuela Veronez/.test(r2c.aviso2), r2c.aviso2);
+
   // volta ao plano sem agenda para o resto do teste
   await p.evaluate(async () => { await tlMontar(); await new Promise(res => setTimeout(res, 200)); });
 
