@@ -112,6 +112,26 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
   const r1 = await p.evaluate(() => { const b = document.getElementById('btnTutoriaLote'); return { tem: !!b, texto: b && b.textContent }; });
   ok('botão "⚡ Preencher em lote" na tela Tutoria', r1.tem && r1.texto.indexOf('Preencher em lote') !== -1);
 
+  // ===== 1b. período pelo calendário da escola =====
+  const r1b = await p.evaluate(async () => {
+    const guarda = data.configBimestres;
+    data.configBimestres = [ { bim:1, inicio:'2026-02-02', fim:'2026-04-24' }, { bim:2, inicio:'2026-04-27', fim:'2026-07-03' },
+                             { bim:3, inicio:'2026-07-27', fim:'2026-10-02' }, { bim:4, inicio:'2026-10-05', fim:'2026-12-18' } ];
+    await abrirTutoriaLote();
+    const sel = document.getElementById('tlPeriodo');
+    const r = { opcoes: Array.from(sel.options).map(o => o.value), padrao: sel.value, de: document.getElementById('tlDe').value, ate: document.getElementById('tlAte').value };
+    sel.value = 'sem1'; tlAplicarPeriodo();
+    r.sem1 = document.getElementById('tlDe').value + '..' + document.getElementById('tlAte').value;
+    sel.value = 'bim3'; tlAplicarPeriodo();
+    r.bim3 = document.getElementById('tlDe').value + '..' + document.getElementById('tlAte').value;
+    closeModal('modalTutoriaLote');
+    data.configBimestres = guarda;
+    return r;
+  });
+  ok('período: 1º/2º semestre e cada bimestre, mais "escolher datas"', r1b.opcoes.join() === 'sem1,sem2,bim1,bim2,bim3,bim4,livre', r1b.opcoes.join());
+  ok('abre no semestre atual até hoje', r1b.padrao === 'sem2' && r1b.de === '2026-07-27' && r1b.ate === '2026-11-13', JSON.stringify(r1b));
+  ok('1º semestre = início do 1º bim ao fim do 2º; 3º bim pelas datas da escola', r1b.sem1 === '2026-02-02..2026-07-03' && r1b.bim3 === '2026-07-27..2026-10-02');
+
   // ===== 2. abrir e montar =====
   const r2 = await p.evaluate(async () => {
     await abrirTutoriaLote();

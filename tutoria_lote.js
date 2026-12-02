@@ -476,8 +476,9 @@ function tlGarantirModal() {
             </style>
             <p style="font-size:13px; color:#5f6b7f; margin-top:0;">Cria os registros de tutoria que faltam no período. Os dias de <strong>tutoria coletiva</strong> são descobertos pelos registros do sistema (coletivas dos outros tutores, mesmo tema lançado para vários estudantes no dia, suas coletivas e a agenda); os outros dias de tutoria viram <strong>atendimentos individuais</strong>. Quem faltou na escola no dia fica marcado como ausente. Você revisa tudo antes de salvar.</p>
             <div class="tl-linha">
-                <label>De:<input type="date" id="tlDe"></label>
-                <label>Até:<input type="date" id="tlAte"></label>
+                <label>Período:<select id="tlPeriodo" onchange="tlAplicarPeriodo()"></select></label>
+                <label>De:<input type="date" id="tlDe" onchange="document.getElementById('tlPeriodo').value='livre'"></label>
+                <label>Até:<input type="date" id="tlAte" onchange="document.getElementById('tlPeriodo').value='livre'"></label>
                 <label id="tlPorDiaCaixa">Atendimentos por dia:<input type="number" id="tlPorDia" min="1" max="10" value="2"></label>
             </div>
             <div style="margin-top:8px; font-size:13px;"><strong>Dias de tutoria (individuais):</strong>
@@ -514,17 +515,53 @@ async function tlCarregarCalendario() {
     return { calCtx, grade: g.gradeHoraria || [], blocosTutoria, excecoes: g.gradeHorariaExcecoes || [] };
 }
 
+// 1º semestre = 1º e 2º bimestres; 2º semestre = 3º e 4º; e cada bimestre. Só o que já começou;
+// o fim para em hoje (o lote é só para trás).
+function tlPeriodosDoCalendario(configBimestres, hoje) {
+    const bims = (configBimestres || []).filter(b => b && b.inicio && b.fim && b.bim != null)
+        .map(b => ({ bim: Number(b.bim), inicio: b.inicio, fim: b.fim })).sort((a, b) => a.bim - b.bim);
+    const lista = [];
+    const add = (id, rotulo, partes) => {
+        if (!partes.length) return;
+        const de = partes.reduce((m, b) => b.inicio < m ? b.inicio : m, partes[0].inicio);
+        const fim = partes.reduce((m, b) => b.fim > m ? b.fim : m, partes[0].fim);
+        if (de > hoje) return;
+        const ate = fim < hoje ? fim : hoje;
+        lista.push({ id, rotulo: rotulo + ` (${tlDataBr(de).slice(0, 5)} a ${tlDataBr(ate).slice(0, 5)})`, de, ate, atual: hoje >= de && hoje <= fim });
+    };
+    add('sem1', '1º semestre', bims.filter(b => b.bim === 1 || b.bim === 2));
+    add('sem2', '2º semestre', bims.filter(b => b.bim === 3 || b.bim === 4));
+    bims.forEach(b => add('bim' + b.bim, b.bim + 'º bimestre', [b]));
+    return lista;
+}
+
+function tlAplicarPeriodo() {
+    const sel = document.getElementById('tlPeriodo');
+    if (!sel || sel.value === 'livre') return;
+    const p = tlPeriodosDoCalendario(data.configBimestres || [], getTodayString()).find(x => x.id === sel.value);
+    if (!p) return;
+    document.getElementById('tlDe').value = p.de;
+    document.getElementById('tlAte').value = p.ate;
+}
+
 async function abrirTutoriaLote() {
     const tutorados = getTutoradosValidos();
     if (!tutorados.length) return alert('Você não possui tutorados cadastrados.');
     tlGarantirModal();
 
     const hoje = getTodayString();
-    const bims = (data.configBimestres || []).filter(b => b && b.inicio && b.fim);
-    const bimAtual = bims.find(b => hoje >= b.inicio && hoje <= b.fim);
-    document.getElementById('tlDe').value = bimAtual ? bimAtual.inicio : tlSomaDias(hoje, -30);
-    document.getElementById('tlAte').value = hoje;
     document.getElementById('tlAte').max = hoje;
+    // Períodos do calendário da escola (bimestres cadastrados pela gestão).
+    const periodos = tlPeriodosDoCalendario(data.configBimestres || [], hoje);
+    const sel = document.getElementById('tlPeriodo');
+    sel.innerHTML = periodos.map(p => `<option value="${p.id}">${tlEsc(p.rotulo)}</option>`).join('') + '<option value="livre">Escolher as datas</option>';
+    const atual = periodos.find(p => p.atual && /^sem/.test(p.id)) || periodos.find(p => p.atual) || periodos[periodos.length - 1];
+    if (atual) { sel.value = atual.id; tlAplicarPeriodo(); }
+    else {
+        sel.value = 'livre';
+        document.getElementById('tlDe').value = tlSomaDias(hoje, -30);
+        document.getElementById('tlAte').value = hoje;
+    }
     document.getElementById('tlPrevia').innerHTML = '';
     document.getElementById('tlAviso').textContent = '';
     document.getElementById('tlBtnDesfazer').style.display = tlUltimoLote() ? '' : 'none';
