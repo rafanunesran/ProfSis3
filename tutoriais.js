@@ -1132,7 +1132,7 @@ const MANUAL_TURMA = [
               'Nota diferente para um só: logo depois de lançar aparece embaixo "Só para Fulano"; toque nele e só esse estudante fica com a nota, os outros voltam ao que estavam. Também dá pelo ✎ ao lado do nome dentro do 👥.',
               'Quem tem nota própria aparece com ✎ e não é trocado quando a nota do grupo muda. "↺ do grupo" faz ele voltar a receber a nota do grupo.',
               '"Desfazer grupo" e o × de um estudante só mexem no grupo: as notas já lançadas ficam.'] },
-          { t: 'Extras', itens: ['📥 Importar de outra turma: copia atividades (nome, tipo, peso e critérios) de outra turma sua, sem as notas.', '💡 Sugestão de notas para a Sala do Futuro: 3 notas inteiras por estudante que dão a média dele (arredondada para cima). O lançamento na Sala do Futuro é seu.', '"Total de aulas previstas no período": calculado pela sua agenda e pelo calendário do bimestre.'] }
+          { t: 'Extras', itens: ['📥 Importar de outra turma: copia atividades (nome, tipo, peso e critérios) de outra turma sua, sem as notas.', '💡 Sugestão de notas para a Sala do Futuro: 3 notas inteiras por estudante que dão a média dele (arredondada para cima). Em ⚙ Ajustar regras você muda quantas notas, o arredondamento, o tipo de nota (inteira, meio ponto ou uma casa), a nota mínima e a máxima, e em que coluna cada atividade entra. O lançamento na Sala do Futuro é seu.', '"Total de aulas previstas no período": calculado pela sua agenda e pelo calendário do bimestre.'] }
       ],
       dicas: ['As notas automáticas usam o calendário dos bimestres da escola e a sua agenda. Sem agenda montada, Caderno e Participação ficam em 10.'] },
     { id: 't-compensacoes', icone: '⚖️', titulo: 'Compensações', tour: 'aba_compensacoes',

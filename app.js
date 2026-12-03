@@ -4702,42 +4702,95 @@ function valorNotaTrabalho(t, estudanteId, nota) {
 }
 
 // --- SUGESTÃO PARA A SALA DO FUTURO ---
-// Resume as notas do bimestre em 3 notas inteiras (0 a 10) cuja média é exatamente a
-// média ponderada do estudante arredondada para cima. As atividades são divididas, na
-// ordem da planilha, em 3 grupos; cada nota sugerida parte da média do seu grupo e é
-// ajustada de 1 em 1 até a soma fechar 3 × a média alvo. O lançamento é manual.
+// Resume as notas do bimestre em N notas (padrão: 3 inteiras de 0 a 10) cuja média é
+// exatamente a média ponderada do estudante arredondada (padrão: para cima). As atividades
+// são divididas nas colunas (padrão: na ordem da planilha, em partes iguais); cada nota
+// sugerida parte da média do seu grupo e é ajustada de passo em passo até a soma fechar
+// N × a média alvo. O lançamento é manual.
+// O professor muda essas regras em "⚙ Ajustar regras" (data.configNotasSalaFuturo, no
+// documento em claro: não identifica estudante). Sem configuração, vale o padrão de sempre.
 let mostrarSugestaoSalaFuturo = false;
 
-function sugerirNotasSalaFuturo(itens) {
-    // itens: [{ valor: número, peso: número }] na ordem das atividades
+const CONFIG_NOTAS_SF_PADRAO = { colunas: 3, arredondar: 'cima', passo: 1, minimo: 0, maximo: 10, divisao: 'ordem' };
+const ARREDONDAR_NOTAS_SF = { cima: 'Para cima', proximo: 'Para o mais próximo', baixo: 'Para baixo' };
+const PASSOS_NOTAS_SF = { '1': 'Inteiras (7, 8, 9)', '0.5': 'Com meio ponto (7; 7,5; 8)', '0.1': 'Com uma casa (7,3; 7,4)' };
+
+// A configuração em uso, sempre válida: o que faltar ou vier estranho volta ao padrão.
+function configNotasSalaFuturo(cfgBruta) {
+    const c = cfgBruta !== undefined ? cfgBruta : (typeof data !== 'undefined' && data ? data.configNotasSalaFuturo : null);
+    const o = Object.assign({}, CONFIG_NOTAS_SF_PADRAO);
+    if (!c || typeof c !== 'object') return o;
+    const colunas = parseInt(c.colunas);
+    if (colunas >= 1 && colunas <= 6) o.colunas = colunas;
+    if (ARREDONDAR_NOTAS_SF[c.arredondar]) o.arredondar = c.arredondar;
+    if (PASSOS_NOTAS_SF[String(c.passo)]) o.passo = parseFloat(c.passo);
+    const min = parseFloat(String(c.minimo).replace(',', '.'));
+    const max = parseFloat(String(c.maximo).replace(',', '.'));
+    if (!isNaN(min) && min >= 0 && min <= 10) o.minimo = min;
+    if (!isNaN(max) && max >= 0 && max <= 10) o.maximo = max;
+    if (o.minimo > o.maximo) { o.minimo = CONFIG_NOTAS_SF_PADRAO.minimo; o.maximo = CONFIG_NOTAS_SF_PADRAO.maximo; }
+    if (c.divisao === 'escolher') o.divisao = 'escolher';
+    return o;
+}
+
+function configNotasSalaFuturoEhPadrao(cfg) {
+    const c = configNotasSalaFuturo(cfg);
+    return Object.keys(CONFIG_NOTAS_SF_PADRAO).every(k => c[k] === CONFIG_NOTAS_SF_PADRAO[k]);
+}
+
+function arredondarNotaSF(x, modo) {
+    // a folga de 1e-9 só evita que 6,0000000001 (erro de ponto flutuante) vire 7
+    if (modo === 'baixo') return Math.floor(x + 1e-9);
+    if (modo === 'proximo') return Math.floor(x + 0.5 + 1e-9);
+    return Math.ceil(x - 1e-9);
+}
+
+// Nota com vírgula e sem zeros sobrando: 7 → "7", 7.5 → "7,5".
+function formatarNotaSF(n) {
+    return String(Math.round(n * 100) / 100).replace('.', ',');
+}
+
+function sugerirNotasSalaFuturo(itens, cfgBruta) {
+    // itens: [{ valor: número, peso: número, coluna?: índice }] na ordem das atividades.
+    // Sem `coluna`, as atividades são divididas em partes iguais, na ordem.
+    const cfg = configNotasSalaFuturo(cfgBruta === undefined ? null : cfgBruta);
+    const n = cfg.colunas;
     const validos = (itens || []).filter(i => i && !isNaN(i.valor) && (parseFloat(i.peso) || 0) > 0);
     const somaPesos = validos.reduce((a, i) => a + parseFloat(i.peso), 0);
     if (somaPesos <= 0) return null;
     const media = validos.reduce((a, i) => a + i.valor * parseFloat(i.peso), 0) / somaPesos;
-    // teto estrito; a folga de 1e-9 só evita que 6,0000000001 (erro de ponto flutuante) vire 7
-    const alvo = Math.min(10, Math.max(0, Math.ceil(media - 1e-9)));
 
-    const grupos = [[], [], []];
-    validos.forEach((i, idx) => grupos[Math.floor(idx * 3 / validos.length)].push(i));
+    // Tudo em "passos" inteiros (passo 0,5: nota 7,5 = 15 passos), para a soma fechar exata.
+    const p = cfg.passo;
+    const lo = Math.ceil(cfg.minimo / p - 1e-9), hi = Math.floor(cfg.maximo / p + 1e-9);
+    const prender = v => Math.min(hi, Math.max(lo, v));
+    const alvoU = prender(arredondarNotaSF(media / p, cfg.arredondar));
+
+    const grupos = Array.from({ length: n }, () => []);
+    validos.forEach((i, idx) => {
+        const k = (Number.isInteger(i.coluna) && i.coluna >= 0 && i.coluna < n) ? i.coluna : Math.floor(idx * n / validos.length);
+        grupos[k].push(i);
+    });
     const notas = grupos.map(g => {
         const sp = g.reduce((a, i) => a + parseFloat(i.peso), 0);
         const m = sp > 0 ? g.reduce((a, i) => a + i.valor * parseFloat(i.peso), 0) / sp : media;
-        return Math.min(10, Math.max(0, Math.round(m)));
+        return prender(Math.round(m / p));
     });
 
-    const somaAlvo = alvo * 3;
-    let soma = notas.reduce((a, n) => a + n, 0);
+    const somaAlvo = alvoU * n;
+    let soma = notas.reduce((a, x) => a + x, 0);
     while (soma < somaAlvo) {
         let idx = -1;
-        notas.forEach((n, k) => { if (n < 10 && (idx < 0 || n < notas[idx])) idx = k; });
+        notas.forEach((x, k) => { if (x < hi && (idx < 0 || x < notas[idx])) idx = k; });
         notas[idx]++; soma++;
     }
     while (soma > somaAlvo) {
         let idx = -1;
-        notas.forEach((n, k) => { if (n > 0 && (idx < 0 || n > notas[idx])) idx = k; });
+        notas.forEach((x, k) => { if (x > lo && (idx < 0 || x > notas[idx])) idx = k; });
         notas[idx]--; soma--;
     }
-    return { notas, media, alvo };
+    const emNota = u => Math.round(u * p * 100) / 100;
+    return { notas: notas.map(emNota), media, alvo: emNota(alvoU) };
 }
 
 // Mesmos estudantes e atividades, na mesma ordem, que a planilha do bimestre mostra.
@@ -4750,12 +4803,16 @@ function trabalhosPlanilhaTrabalhos() {
 
 function sugestaoSalaFuturoDoEstudante(e, trabalhos) {
     const notas = data.notas || [];
+    const cfg = configNotasSalaFuturo();
+    // A coluna de cada atividade vem da mesma divisão que dá nome às colunas.
+    const colunaDe = {};
+    gruposTrabalhosSalaFuturo(trabalhos, cfg).forEach((g, k) => g.forEach(t => { colunaDe[t.id] = k; }));
     const itens = trabalhos.map(t => {
         const valor = valorNotaTrabalho(t, e.id, notas.find(n => n.id_trabalho == t.id && n.id_estudante == e.id));
         const parsed = parseFloat(String(valor).replace(',', '.'));
-        return { valor: isNaN(parsed) ? 0 : parsed, peso: parseFloat(t.peso) || 0 };
+        return { valor: isNaN(parsed) ? 0 : parsed, peso: parseFloat(t.peso) || 0, coluna: colunaDe[t.id] };
     });
-    return sugerirNotasSalaFuturo(itens);
+    return sugerirNotasSalaFuturo(itens, cfg);
 }
 
 // --- COPIAR NOTAS DE UMA COLUNA ---
@@ -4783,7 +4840,7 @@ function textoNotasSugestaoSalaFuturo(coluna) {
     return estudantesPlanilhaTrabalhos().map(e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
         if (!sug) return '';
-        return coluna === 'media' ? String(sug.alvo) : String(sug.notas[coluna]);
+        return formatarNotaSF(coluna === 'media' ? sug.alvo : sug.notas[coluna]);
     }).join('\n');
 }
 
@@ -4819,12 +4876,27 @@ function copiarNotasSugestaoSalaFuturo(coluna, botao) {
     copiarTextoNotas(textoNotasSugestaoSalaFuturo(coluna), botao);
 }
 
-// As 3 colunas da sugestão: as atividades com peso, na ordem da planilha, divididas em
-// terços, do mesmo jeito que sugerirNotasSalaFuturo agrupa as notas.
-function gruposTrabalhosSalaFuturo(trabalhos) {
+// As colunas da sugestão: as atividades com peso, na ordem da planilha, divididas em
+// partes iguais (padrão: terços). Com a divisão "escolher", a atividade que tem coluna
+// escolhida (t.colunaSalaFuturo) vai para ela; a que não tem segue a divisão automática.
+function gruposTrabalhosSalaFuturo(trabalhos, cfgBruta) {
+    const cfg = cfgBruta && cfgBruta.colunas ? cfgBruta : configNotasSalaFuturo();
+    const n = cfg.colunas;
     const comPeso = trabalhos.filter(t => (parseFloat(t.peso) || 0) > 0);
-    const grupos = [[], [], []];
-    comPeso.forEach((t, idx) => grupos[Math.floor(idx * 3 / comPeso.length)].push(t));
+    const grupos = Array.from({ length: n }, () => []);
+    const escolhidaDe = t => {
+        const k = parseInt(t.colunaSalaFuturo);
+        return (cfg.divisao === 'escolher' && k >= 0 && k < n) ? k : -1;
+    };
+    comPeso.forEach(t => { const k = escolhidaDe(t); if (k >= 0) grupos[k].push(t); });
+    // As de divisão automática vão, na ordem, para as colunas que ninguém escolheu
+    // (se todas já têm atividade escolhida, dividem-se entre todas).
+    const livres = grupos.map((g, k) => g.length ? -1 : k).filter(k => k >= 0);
+    const destino = livres.length ? livres : grupos.map((_, k) => k);
+    const automaticas = comPeso.filter(t => escolhidaDe(t) < 0);
+    automaticas.forEach((t, idx) => grupos[destino[Math.floor(idx * destino.length / automaticas.length)]].push(t));
+    // dentro da coluna, a ordem da planilha (dá o nome da coluna)
+    grupos.forEach(g => g.sort((a, b) => comPeso.indexOf(a) - comPeso.indexOf(b)));
     return grupos;
 }
 
@@ -4843,16 +4915,21 @@ async function marcarLancadoSalaFuturo(coluna, marcado) {
 }
 
 function renderSugestaoSalaFuturo(estudantes, trabalhos) {
-    if (trabalhos.length === 0) return '<p style="font-size:12px; color:#5f6b7f; margin:0;">Crie atividades neste bimestre para ver a sugestão.</p>';
-    const grupos = gruposTrabalhosSalaFuturo(trabalhos);
+    const cfg = configNotasSalaFuturo();
+    const botaoRegras = `<div class="no-print" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 8px;">
+            <span style="font-size:12px; color:#3d4759;">${configNotasSalaFuturoEhPadrao(cfg) ? 'Regras: padrão do EdiProf.' : '<strong>Regras suas:</strong> ' + escapeHtmlColar(resumoConfigNotasSalaFuturo(cfg)) + '.'}</span>
+            <button type="button" id="btnRegrasSalaFuturo" class="btn btn-xs btn-secondary" onclick="abrirConfigNotasSalaFuturo()" title="Escolher quantas notas, o arredondamento, o tipo de nota e como as atividades se dividem">⚙ Ajustar regras</button>
+        </div>`;
+    if (trabalhos.length === 0) return botaoRegras + '<p style="font-size:12px; color:#5f6b7f; margin:0;">Crie atividades neste bimestre para ver a sugestão.</p>';
+    const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
     const lancadas = grupos.map(colunaSalaFuturoLancada);
     const linhas = estudantes.map(e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
         const celulas = sug
-            ? sug.notas.map((n, k) => `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold;${lancadas[k] ? ' opacity:0.5;' : ''}">${n}</td>`).join('')
+            ? sug.notas.map((n, k) => `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold;${lancadas[k] ? ' opacity:0.5;' : ''}">${formatarNotaSF(n)}</td>`).join('')
               + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#5f6b7f;">${sug.media.toFixed(2).replace('.', ',')}</td>`
-              + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold; color:${sug.alvo < 5 ? '#e53e3e' : '#2563c9'};">${sug.alvo}</td>`
-            : '<td colspan="5" style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#7a869a;">-</td>';
+              + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold; color:${sug.alvo < 5 ? '#e53e3e' : '#2563c9'};">${formatarNotaSF(sug.alvo)}</td>`
+            : `<td colspan="${cfg.colunas + 2}" style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#7a869a;">-</td>`;
         return `<tr data-nome="${escapeHtmlColar(e.nome_completo)}"><td style="border:1px solid #e3e8ef; padding:6px 10px; font-weight:bold;">${escapeHtmlColar(e.nome_completo)}</td>${celulas}</tr>`;
     }).join('');
 
@@ -4867,7 +4944,8 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
     }).join('');
 
     return `
-        <p style="font-size:12px; color:#5f6b7f; margin:0 0 8px;">Três notas inteiras cuja média é a média do bimestre arredondada para cima. Cada coluna leva o nome das atividades que resume. Marque a caixa ao lado do nome quando já tiver lançado a coluna: as notas dela ficam apagadas. O botão 📋 Copiar copia a coluna inteira, uma nota por linha, na ordem alfabética. O lançamento na Sala do Futuro é feito manualmente por você.</p>
+        ${botaoRegras}
+        <p style="font-size:12px; color:#5f6b7f; margin:0 0 8px;">${frasePrincipalNotasSalaFuturo(cfg)} Cada coluna leva o nome das atividades que resume. Marque a caixa ao lado do nome quando já tiver lançado a coluna: as notas dela ficam apagadas. O botão 📋 Copiar copia a coluna inteira, uma nota por linha, na ordem alfabética. O lançamento na Sala do Futuro é feito manualmente por você.</p>
         <div class="sugestao-sala-futuro-box">
             <table class="sugestao-sala-futuro" style="font-size:13px; border-collapse:collapse; width:100%; min-width:480px;">
                 <thead><tr>
@@ -4878,6 +4956,153 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
                 <tbody>${linhas}</tbody>
             </table>
         </div>`;
+}
+
+// --- REGRAS DA SUGESTÃO (⚙ Ajustar regras) ---
+const NUMEROS_EXTENSO_SF = ['', 'Uma', 'Duas', 'Três', 'Quatro', 'Cinco', 'Seis'];
+
+// "Três notas inteiras cuja média é a média do bimestre arredondada para cima." (o texto de sempre)
+function frasePrincipalNotasSalaFuturo(cfg) {
+    const um = cfg.colunas === 1;
+    const tipo = cfg.passo === 1 ? (um ? 'inteira' : 'inteiras') : cfg.passo === 0.5 ? 'com meio ponto' : 'com uma casa decimal';
+    const faixa = (cfg.minimo !== 0 || cfg.maximo !== 10) ? ` entre ${formatarNotaSF(cfg.minimo)} e ${formatarNotaSF(cfg.maximo)}` : '';
+    const arred = { cima: 'arredondada para cima', proximo: 'arredondada para o mais próximo', baixo: 'arredondada para baixo' }[cfg.arredondar];
+    return um
+        ? `Uma nota ${tipo}${faixa}: a média do bimestre ${arred}.`
+        : `${NUMEROS_EXTENSO_SF[cfg.colunas]} notas ${tipo}${faixa} cuja média é a média do bimestre ${arred}.`;
+}
+
+function resumoConfigNotasSalaFuturo(cfg) {
+    const partes = [`${cfg.colunas} ${cfg.colunas === 1 ? 'nota' : 'notas'}`, PASSOS_NOTAS_SF[String(cfg.passo)].split(' (')[0].toLowerCase(),
+        'média ' + ARREDONDAR_NOTAS_SF[cfg.arredondar].toLowerCase()];
+    if (cfg.minimo !== 0 || cfg.maximo !== 10) partes.push(`de ${formatarNotaSF(cfg.minimo)} a ${formatarNotaSF(cfg.maximo)}`);
+    if (cfg.divisao === 'escolher') partes.push('colunas escolhidas por você');
+    return partes.join(', ');
+}
+
+// Lista das atividades do bimestre com a coluna de cada uma (só na divisão "escolher").
+function htmlColunasAtividadesSalaFuturo(n) {
+    const trabalhos = trabalhosPlanilhaTrabalhos().filter(t => (parseFloat(t.peso) || 0) > 0);
+    if (!trabalhos.length) return '<p style="font-size:12px; color:#5f6b7f; margin:6px 0 0;">Este bimestre ainda não tem atividades com peso.</p>';
+    return `<p style="font-size:12px; color:#5f6b7f; margin:6px 0;">Atividades do ${currentBimestreTrabalhos}º bimestre desta turma. "Automática" segue a ordem da planilha.</p>
+        <div style="max-height:220px; overflow-y:auto; border:1px solid #e3e8ef; border-radius:8px; padding:6px 8px;">
+        ${trabalhos.map(t => {
+            const atual = parseInt(t.colunaSalaFuturo);
+            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0;">
+                <span style="font-size:13px;">${escapeHtmlColar(t.titulo)}</span>
+                <select class="cfgSfColunaAtividade" data-id="${t.id}" style="width:auto; margin:0;">
+                    <option value="">Automática</option>
+                    ${Array.from({ length: n }, (_, k) => `<option value="${k}" ${atual === k ? 'selected' : ''}>Coluna ${k + 1}</option>`).join('')}
+                </select>
+            </div>`;
+        }).join('')}
+        </div>`;
+}
+
+function atualizarColunasCfgSalaFuturo() {
+    const n = parseInt(document.getElementById('cfgSfColunas').value) || 3;
+    const escolher = document.getElementById('cfgSfDivisao').value === 'escolher';
+    const caixa = document.getElementById('cfgSfListaAtividades');
+    // guarda o que já foi escolhido na tela antes de redesenhar
+    document.querySelectorAll('.cfgSfColunaAtividade').forEach(sel => {
+        const t = (data.trabalhos || []).find(x => String(x.id) === sel.dataset.id);
+        if (t) t._colunaSfTela = sel.value;
+    });
+    caixa.style.display = escolher ? 'block' : 'none';
+    if (escolher) {
+        caixa.innerHTML = htmlColunasAtividadesSalaFuturo(n);
+        caixa.querySelectorAll('.cfgSfColunaAtividade').forEach(sel => {
+            const t = (data.trabalhos || []).find(x => String(x.id) === sel.dataset.id);
+            if (t && t._colunaSfTela !== undefined && (t._colunaSfTela === '' || parseInt(t._colunaSfTela) < n)) sel.value = t._colunaSfTela;
+        });
+    }
+}
+
+function abrirConfigNotasSalaFuturo() {
+    const cfg = configNotasSalaFuturo();
+    (data.trabalhos || []).forEach(t => { delete t._colunaSfTela; });
+    const modal = document.getElementById('modalNovoTrabalho');
+    const opcoes = (obj, atual) => Object.keys(obj).map(k => `<option value="${k}" ${String(atual) === k ? 'selected' : ''}>${obj[k]}</option>`).join('');
+    modal.querySelector('.modal-content').innerHTML = `
+        <h3>⚙ Regras da sugestão de notas</h3>
+        <p style="font-size:12px; color:#5f6b7f; margin-top:0;">Valem para todas as suas turmas. Quem não mexer fica com o padrão: 3 notas inteiras, de 0 a 10, com a média arredondada para cima, e as atividades divididas na ordem da planilha.</p>
+        <label>Quantas notas (colunas):
+            <select id="cfgSfColunas" onchange="atualizarColunasCfgSalaFuturo()">
+                ${[1, 2, 3, 4, 5, 6].map(k => `<option value="${k}" ${cfg.colunas === k ? 'selected' : ''}>${k}</option>`).join('')}
+            </select>
+        </label>
+        <label>Arredondar a média do bimestre:
+            <select id="cfgSfArredondar">${opcoes(ARREDONDAR_NOTAS_SF, cfg.arredondar)}</select>
+        </label>
+        <label>Tipo de nota:
+            <select id="cfgSfPasso">${opcoes(PASSOS_NOTAS_SF, cfg.passo)}</select>
+        </label>
+        <div style="display:flex; gap:10px;">
+            <label style="flex:1;">Nota mínima:
+                <input type="number" id="cfgSfMinimo" min="0" max="10" step="0.1" value="${cfg.minimo}">
+            </label>
+            <label style="flex:1;">Nota máxima:
+                <input type="number" id="cfgSfMaximo" min="0" max="10" step="0.1" value="${cfg.maximo}">
+            </label>
+        </div>
+        <label>Como dividir as atividades nas colunas:
+            <select id="cfgSfDivisao" onchange="atualizarColunasCfgSalaFuturo()">
+                <option value="ordem" ${cfg.divisao === 'ordem' ? 'selected' : ''}>Automático, na ordem da planilha</option>
+                <option value="escolher" ${cfg.divisao === 'escolher' ? 'selected' : ''}>Eu escolho a coluna de cada atividade</option>
+            </select>
+        </label>
+        <div id="cfgSfListaAtividades" style="display:none;"></div>
+        <p id="cfgSfErro" style="color:#c53030; font-size:12px; display:none; margin:8px 0 0;"></p>
+        <div style="margin-top:20px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary" onclick="voltarPadraoNotasSalaFuturo()">Voltar ao padrão</button>
+            <div style="display:flex; gap:10px;">
+                <button type="button" class="btn btn-secondary" onclick="closeModal('modalNovoTrabalho')">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="btnSalvarRegrasSalaFuturo" onclick="salvarConfigNotasSalaFuturo()">Salvar</button>
+            </div>
+        </div>
+    `;
+    showModal('modalNovoTrabalho');
+    atualizarColunasCfgSalaFuturo();
+}
+
+async function salvarConfigNotasSalaFuturo() {
+    const num = id => parseFloat(String(document.getElementById(id).value).replace(',', '.'));
+    const minimo = num('cfgSfMinimo'), maximo = num('cfgSfMaximo');
+    const erro = document.getElementById('cfgSfErro');
+    if (isNaN(minimo) || isNaN(maximo) || minimo < 0 || maximo > 10 || minimo > maximo) {
+        erro.textContent = 'A nota mínima e a máxima precisam ficar entre 0 e 10, e a mínima não pode passar da máxima.';
+        erro.style.display = 'block';
+        return;
+    }
+    const nova = configNotasSalaFuturo({
+        colunas: document.getElementById('cfgSfColunas').value,
+        arredondar: document.getElementById('cfgSfArredondar').value,
+        passo: document.getElementById('cfgSfPasso').value,
+        minimo, maximo,
+        divisao: document.getElementById('cfgSfDivisao').value
+    });
+    // A coluna escolhida fica gravada na própria atividade (como a marca de "lançado").
+    if (nova.divisao === 'escolher') {
+        document.querySelectorAll('.cfgSfColunaAtividade').forEach(sel => {
+            const t = (data.trabalhos || []).find(x => String(x.id) === sel.dataset.id);
+            if (!t) return;
+            if (sel.value === '') delete t.colunaSalaFuturo; else t.colunaSalaFuturo = parseInt(sel.value);
+        });
+    }
+    (data.trabalhos || []).forEach(t => { delete t._colunaSfTela; });
+    if (configNotasSalaFuturoEhPadrao(nova)) delete data.configNotasSalaFuturo;
+    else data.configNotasSalaFuturo = nova;
+    closeModal('modalNovoTrabalho');
+    renderTrabalhos();
+    await persistirDados();
+}
+
+async function voltarPadraoNotasSalaFuturo() {
+    delete data.configNotasSalaFuturo;
+    (data.trabalhos || []).forEach(t => { delete t._colunaSfTela; });
+    closeModal('modalNovoTrabalho');
+    renderTrabalhos();
+    await persistirDados();
 }
 
 // Abas do topo de Trabalhos: os 4 bimestres + "Fechamentos" (boletim da turma, mapao.js).
@@ -4921,7 +5146,7 @@ function renderTrabalhos() {
             <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:bold;">
                 <input type="checkbox" id="chaveSugestaoSalaFuturo" role="switch" ${mostrarSugestaoSalaFuturo ? 'checked' : ''}
                        onchange="mostrarSugestaoSalaFuturo=this.checked; renderTrabalhos()">
-                💡 Sugestão de notas para a Sala do Futuro (3 atividades)
+                💡 Sugestão de notas para a Sala do Futuro (${configNotasSalaFuturo().colunas} ${configNotasSalaFuturo().colunas === 1 ? 'atividade' : 'atividades'})
             </label>
             ${mostrarSugestaoSalaFuturo ? `<div id="painelSugestaoSalaFuturo" style="margin-top:10px; background:white; border:1px solid #e3e8ef; border-radius:8px; padding:12px;">${renderSugestaoSalaFuturo(estudantes, trabalhos)}</div>` : ''}
         </div>
