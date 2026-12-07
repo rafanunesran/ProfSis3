@@ -1,0 +1,4 @@
+# Um prazo por linha: AAAA-MM-DD | texto. Linhas com # são ignoradas.
+# O robô avisa no celular 7 dias antes, 2 dias antes e no dia (config.json: avisar_dias_antes).
+# 2026-12-18 | Fechamento das notas do 4º bimestre
+# 2026-12-19 | Último dia para lançar frequência

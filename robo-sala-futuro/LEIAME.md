@@ -1,0 +1,83 @@
+# Robô do EdiProf para a Sala do Futuro (máquina na Oracle)
+
+Esta pasta **não vai para o site**. É a receita da máquina que vai rodar as rotinas de
+lançamento e consulta na SED / Sala do Futuro, dentro das condições do parecer complementar
+SEI 015.00482917/2026-41-C01.
+
+> **Estado atual:** a máquina, as salvaguardas e os lembretes estão prontos. **Nenhuma
+> rotina que entre na SED / Sala do Futuro existe ainda no código.** Elas só serão escritas
+> depois de conferida a autorização oficial, com o documento do SEI assinado e o código
+> verificador conferido em sei.sp.gov.br.
+
+## Como as condições do parecer viram código
+
+| Condição do parecer | Onde está |
+|---|---|
+| VM dedicada na região São Paulo (sa-saopaulo-1) | `criar-maquina-oracle.sh` recusa rodar em outra região |
+| Só chave SSH, firewall restritivo | `instalar.sh`: senha e root desligados no SSH; só a porta 22 entra (nenhuma porta nova aberta) |
+| Atualizações automáticas de segurança | `instalar.sh`: `unattended-upgrades` |
+| Credencial cifrada só na VM, fora do banco do ProfSis3 | `sudo robo senha` → `systemd-creds` cifra; só o serviço do robô recebe a senha, e ela nunca vai para o log |
+| Duplo fator, quando exigido | as rotinas devem parar e avisar, nunca contornar |
+| Prévia e confirmação expressa antes de cada escrita | `robo previa ID` e `robo confirmar ID` (é preciso digitar o código do pedido); se o conteúdo mudar depois de confirmado, o pedido vai para `falhas` |
+| Sessão única, no mínimo 3 s entre ações | trava de arquivo; `Ritmo` não aceita menos de 3 s, mesmo que a config peça |
+| Horários de menor demanda | `config.json` → `janela` (padrão 19h às 23h); fora dela nada roda |
+| Logs de auditoria por 12 meses | `/opt/ediprof-robo/logs/AAAA-MM.jsonl`; os mais velhos que 12 meses são apagados |
+| Interrupção imediata (kill switch) | `robo desligar`: bloqueia novas execuções e para a atual no próximo passo |
+| Só as turmas do professor; sem RA, dígito, nascimento e e-mails | a regra vale para cada rotina que for escrita |
+| Rotinas novas | comunicar a COEGD com descrição e frequência; ativar só sem oposição em 5 dias úteis |
+
+## Passo a passo
+
+### 1. Criar a máquina (no site da Oracle)
+
+1. Entre em <https://cloud.oracle.com>.
+2. No topo, troque a região para **Brazil East (Sao Paulo)**. Se ela não aparecer na lista, a
+   sua conta grátis é de outra região. Pare aqui e me avise, porque a máquina grátis só pode
+   ficar na região da conta.
+3. Abra o **Cloud Shell** (ícone `>_` no topo) e cole:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/rafanunesran/ProfSis3/main/robo-sala-futuro/criar-maquina-oracle.sh | bash
+   ```
+
+   O script cria a chave SSH, cria a máquina `ediprof-robo` (Ampere A1, 1 OCPU e 6 GB, grátis)
+   e mostra o comando para entrar. Se aparecer "Out of capacity", falta vaga grátis em São
+   Paulo naquele momento: tente de novo mais tarde.
+
+### 2. Instalar (dentro da máquina)
+
+Ainda no Cloud Shell, entre na máquina com o comando que o script mostrou (`ssh -i ...`) e rode:
+
+```bash
+git clone --depth 1 https://github.com/rafanunesran/ProfSis3.git && sudo bash ProfSis3/robo-sala-futuro/instalar.sh
+```
+
+### 3. Lembretes no celular
+
+1. Instale o app **ntfy** (Android ou iPhone) e assine um tópico com um nome difícil de
+   adivinhar, por exemplo `ediprof-rafa-8f3k2x`. Qualquer pessoa que souber o nome lê os
+   avisos, então não coloque nome de estudante nos prazos.
+2. Na máquina: `sudo nano /opt/ediprof-robo/config.json` e ponha esse nome em `ntfy_topico`.
+3. `sudo nano /opt/ediprof-robo/prazos.txt`, com um prazo por linha: `2026-12-18 | Fechamento das notas`.
+4. Teste com `robo lembretes`. Depois disso, ele avisa sozinho todo dia às 7h (7 dias antes,
+   2 dias antes e no dia).
+
+### 4. Comandos do dia a dia
+
+```
+robo status              # ligado?, janela, fila
+robo fila                # pedidos esperando confirmação ou execução
+robo previa ID           # o que vai ser lançado
+robo confirmar ID        # confirma (pede para digitar o código)
+robo recusar ID
+robo desligar            # botão de desligar
+robo ligar
+sudo robo senha          # cadastra/troca usuário e senha da SED (cifrados)
+```
+
+Para testar a fila sem acessar nada, use a rotina `teste`:
+
+```bash
+echo '{"rotina":"teste","turma":"1A","descricao":"ensaio","itens":[{"estudante":"Ana","nota":8}]}' > /tmp/p.json
+robo enfileirar /tmp/p.json
+```
