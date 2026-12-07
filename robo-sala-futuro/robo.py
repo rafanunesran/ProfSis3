@@ -335,16 +335,27 @@ ESCRITA = set(sed.ESCRITA)
 
 
 def executar():
+    """Roda os pedidos confirmados. A trava é solta no fim, mesmo no serviço que não sai."""
+    travas = []
+    try:
+        return _executar(travas)
+    finally:
+        for t in travas:
+            t.close()
+
+
+def _executar(travas):
     c = config()
     if desligado():
         log("execucao_bloqueada", motivo="desligado")
         print("Robô desligado. Use 'robo ligar'.")
-        return
+        return "o robô está desligado (kill switch)"
     if not na_janela(c):
         log("execucao_bloqueada", motivo="fora da janela", janela=c["janela"])
         print(f"Fora da janela de horário ({c['janela']}).")
-        return
+        return f"fora da janela {c['janela']}"
     trava = open(PASTA / ".trava", "w")
+    travas.append(trava)
     try:
         if WINDOWS:
             import msvcrt
@@ -354,10 +365,10 @@ def executar():
             fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print("Já há uma execução em andamento (sessão única).")
-        return
+        return "já há uma execução em andamento; o pedido roda em seguida"
     if execucoes_hoje() >= c["max_execucoes_por_dia"]:
         log("execucao_bloqueada", motivo="limite diário")
-        return
+        return f"limite de {c['max_execucoes_por_dia']} execuções por dia atingido"
     pedidos = sorted((FILA / "confirmados").glob("*.json"))
     if not pedidos:
         return
@@ -388,18 +399,26 @@ def executar():
             except sed.PrecisaProfessor as e:
                 log("parado", id=item["id"], motivo=str(e))
                 notificar(f"Robô parado: {e}")
+                notificar_app({"tipo": "resultado", "texto": f"Robô parado: {e}",
+                               **({"estado": "nao_conectado"} if item["rotina"] == "conectar" else {})})
                 p.rename(FILA / "falhas" / p.name)
                 print(f"Parado: {e}")
                 return
             except Exception as e:  # registra e segue para não travar a fila
                 log("falha", id=item["id"], erro=f"{type(e).__name__}: {e}")
                 notificar(f"Pedido {item['id']} ({item['rotina']}) falhou: {e}")
+                notificar_app({"tipo": "resultado", "texto": f"{item['rotina']} falhou: {str(e)[:200]}",
+                               **({"estado": "nao_conectado"} if item["rotina"] == "conectar" else {})})
                 item["erro"] = f"{type(e).__name__}: {e}"
                 p.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
                 p.rename(FILA / "falhas" / p.name)
                 continue
             if item["rotina"] == "sincronizar":
                 resultado = pos_sincronizar(item, resultado)
+            elif item["rotina"] == "conectar":
+                notificar_app({"tipo": "resultado", "estado": "conectado", "texto": "✅ Conectado à Sala do Futuro pela VM"
+                               + (f" ({resultado['titulo']})" if resultado.get("titulo") else "")
+                               + ". Nada foi lançado; o navegador do robô foi fechado."})
             item["resultado"] = resultado
             item["feito"] = agora().isoformat(timespec="seconds")
             p.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -454,7 +473,17 @@ def tratar_mensagem_app(dados):
         log("recusado_uid", uid=str(dados.get("uid")), via="ediprof")
         return
     tipo = dados.get("tipo")
-    if tipo == "sincronizar":
+    if tipo == "conectar":
+        if not na_janela(c):
+            notificar_app({"tipo": "resultado", "estado": "nao_conectado", "texto": f"Conectar: o robô só acessa a Sala do Futuro "
+                           f"na janela {c['janela']} (horário de menor demanda). Tente nesse horário."})
+            return
+        id_ = enfileirar_dados({"rotina": "conectar", "uid": dados.get("uid"), "itens": [{}],
+                                "descricao": "Testar conexão com a Sala do Futuro"})
+        notificar_app({"tipo": "resultado", "texto": "Conectando à Sala do Futuro... a tela do gov.br "
+                       "abre aqui em alguns segundos."})
+        log("pedido_ediprof", tipo=tipo, id=id_)
+    elif tipo == "sincronizar":
         itens = [x for x in dados.get("itens", []) if x.get("turma") and x.get("data")]
         if not itens:
             notificar_app({"tipo": "resultado", "texto": "Sincronizar: nenhuma aula registrada no período."})
@@ -482,7 +511,10 @@ def tratar_mensagem_app(dados):
         notificar_app({"tipo": "resultado", "texto": f"Confirmado. O robô lança na janela {c['janela']} e pede seu login."})
     else:
         return
-    executar()
+    motivo = executar()
+    if motivo:
+        notificar_app({"tipo": "resultado", "texto": f"O robô não rodou agora: {motivo}.",
+                       **({"estado": "nao_conectado"} if tipo == "conectar" else {})})
 
 
 def escutar():

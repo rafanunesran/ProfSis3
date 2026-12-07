@@ -3132,6 +3132,9 @@ function renderSecaoRoboPerfil() {
         <input type="text" id="roboTopicoPerfil" placeholder="Tópico (ediprof-robo-...)" value="${topico.replace(/"/g, '')}" style="width:100%; margin-bottom:6px;">
         <input type="password" id="roboChavePerfil" placeholder="${temChave ? 'Chave do canal (já salva)' : 'Chave do canal'}" style="width:100%; margin-bottom:6px;">
         <button class="btn btn-secondary" style="width:100%;" onclick="salvarConfigRoboPerfil()">💾 Salvar login do robô</button>
+        <button class="btn btn-primary" style="width:100%; margin-top:10px;" onclick="conectarSalaFuturoRobo()" ${topico && temChave ? '' : 'disabled title="Salve o tópico e a chave antes"'}>🔌 Conectar Sala do Futuro</button>
+        <div id="roboStatusConexao" style="font-size:13px; margin:6px 0 0; font-weight:bold;">${_roboStatusHtml()}</div>
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Só testa a conexão: a VM abre a Sala do Futuro e mostra aqui a tela do gov.br para você entrar. Nada é lançado.</p>
         <label style="display:block; font-size:13px; margin:10px 0 4px;">Período para sincronizar:</label>
         <select id="roboPeriodoPerfil" style="width:100%; margin-bottom:6px;">
             <option value="bimestre">Bimestre atual (até hoje)</option>
@@ -3180,6 +3183,35 @@ async function _roboEnviar(dados) {
     const corpo = await _roboCifrar(Object.assign({}, dados, { ts: Date.now(), uid: currentUser.uid || currentUser.id }));
     const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topico) + '-in', { method: 'POST', body: corpo });
     if (!r.ok) throw new Error('ntfy respondeu ' + r.status);
+}
+
+const ROBO_STATUS_CHAVE = 'ediprof_robo_status';
+function _roboStatusHtml() {
+    let st = null;
+    try { st = JSON.parse(localStorage.getItem(ROBO_STATUS_CHAVE) || 'null'); } catch (e) { }
+    if (!st) return '<span style="color:#5f6b7f;">⚪ Não conectado (nenhum teste ainda)</span>';
+    const hora = new Date(st.ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    if (st.estado === 'conectado') return `<span style="color:#2f855a;">🟢 Conectado (teste de ${hora})</span>`;
+    if (st.estado === 'conectando') return `<span style="color:#b7791f;">🟡 Conectando... (${hora})</span>`;
+    return `<span style="color:#c53030;">🔴 Não conectado (${hora})</span>`;
+}
+function _roboDefinirStatus(estado) {
+    localStorage.setItem(ROBO_STATUS_CHAVE, JSON.stringify({ estado: estado, ts: Date.now() }));
+    const el = document.getElementById('roboStatusConexao');
+    if (el) el.innerHTML = _roboStatusHtml();
+}
+
+async function conectarSalaFuturoRobo() {
+    try {
+        await _roboEnviar({ tipo: 'conectar' });
+        _roboDefinirStatus('conectando');
+        avisoRobo('Pedido enviado. Em alguns segundos a tela do gov.br abre aqui para você fazer o login.');
+        // Confere logo, em vez de esperar o ciclo de 15 s.
+        [5000, 10000, 20000, 30000].forEach(t => setTimeout(() => { checarLoginRobo(); checarMensagensRobo(); }, t));
+    } catch (e) {
+        _roboDefinirStatus('nao_conectado');
+        alert('Não consegui falar com o robô: ' + e.message);
+    }
 }
 
 async function sincronizarRobo() {
@@ -3235,7 +3267,10 @@ async function checarMensagensRobo() {
         _roboMarcarVisto(m.id);
         if (!d) continue;
         if (d.tipo === 'previa') mostrarPreviaRobo(d);
-        else if (d.tipo === 'resultado') avisoRobo(d.texto);
+        else if (d.tipo === 'resultado') {
+            avisoRobo(d.texto);
+            if (d.estado) _roboDefinirStatus(d.estado);
+        }
     }
 }
 

@@ -320,12 +320,7 @@ def frequencia(s, pedido):
         s.escolher_turma(turma)
         s.escolher_data(item["data"])
         s.escolher_aulas(item.get("aulas"))
-        try:
-            cards = s.cards()
-        except Exception as e:  # lista não carregou: não arrisca dizer que já está lançada
-            s.log("sincronizar_lista_nao_carregou", turma=item["turma"], data=item["data"], erro=str(e)[:200])
-            faltam.append(item)
-            continue
+        cards = s.cards()
         faltas = {normalizar(n) for n in item.get("faltas", [])}
         sumidos = sorted(faltas - set(cards))
         if sumidos:
@@ -424,6 +419,21 @@ def conferencia(s, pedido):
     return {"divergencias": divergencias}
 
 
+def conectar(s, pedido):
+    """Leitura. Só testa a conexão: abre a Sala do Futuro, espera o login do professor
+    e guarda um mapa da página inicial (sem nomes de estudantes) para calibrar as rotinas."""
+    s.entrar()
+    s.esperar()
+    titulo = (s.p.title() or "").strip()[:80]
+    try:
+        mapa = mapear(s, {"itens": [{}]})["mapas"][0]["mapa"]
+    except Exception as e:
+        s.log("conectar_mapa_falhou", erro=str(e)[:200])
+        mapa = None
+    s.log("conectar", titulo=titulo, mapa=mapa)
+    return {"conectado": True, "titulo": titulo, "mapa": mapa}
+
+
 def mapear(s, pedido):
     """Leitura, para calibrar: entra, abre a tela e lista campos, botões e links visíveis."""
     resultado = []
@@ -490,6 +500,7 @@ def sincronizar(s, pedido):
 
 
 ROTINAS = {
+    "conectar": conectar,
     "sincronizar": sincronizar,
     "frequencia": frequencia,          # inclui o registro do conteúdo da aula
     "notas": notas,                    # fechamento do bimestre (nota, faltas, compensadas)
