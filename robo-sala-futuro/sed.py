@@ -156,7 +156,7 @@ class Sessao:
             self._esperar_login(dominio, minutos)
         finally:
             if visor:
-                visor.fechar()
+                visor.fechar(entrou=self.logado)
 
     def _esperar_login(self, dominio, minutos):
         fim = time.time() + minutos * 60

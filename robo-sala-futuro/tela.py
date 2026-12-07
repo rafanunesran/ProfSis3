@@ -119,7 +119,11 @@ class Visualizador:
                 break
         raise ErroTela("Não consegui abrir o link temporário (cloudflared).")
 
-    def fechar(self):
+    def fechar(self, entrou=None):
+        if entrou is not None:
+            # O EdiProf (site e app) usa esta mensagem para fechar a tela de login.
+            self.notificar("EdiProf: login concluído. O robô seguiu sozinho." if entrou
+                           else "EdiProf: login não concluído. O pedido ficou em falhas.")
         for p in reversed(self.procs):
             try:
                 p.terminate()

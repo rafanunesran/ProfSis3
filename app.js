@@ -3073,7 +3073,7 @@ async function renderChamada() {
         </div>
 
         <button class="btn btn-success" id="btnSalvarChamada" onclick="salvarChamadaManual()" style="width:100%; margin-top:15px; padding: 12px; font-size: 16px;">💾 Confirmar e Salvar Chamada</button>
-        ${currentUser && currentUser.roboSalaFuturo === true && !isGestor ? `<button class="btn btn-secondary" onclick="baixarPedidoRoboFrequencia()" style="width:100%; margin-top:8px;" title="Gera o arquivo do pedido para o robô da Sala do Futuro (salve a chamada antes)">🤖 Pedido para o robô (Sala do Futuro)</button>` : ''}
+        ${currentUser && currentUser.roboSalaFuturo === true && !isGestor ? `<div style="display:flex; gap:8px; margin-top:8px;"><button class="btn btn-secondary" onclick="baixarPedidoRoboFrequencia()" style="flex:1;" title="Gera o arquivo do pedido para o robô da Sala do Futuro (salve a chamada antes)">🤖 Pedido para o robô (Sala do Futuro)</button><button class="btn btn-secondary" onclick="configurarAvisoLoginRobo()" title="Tópico do ntfy do robô: a tela de login do gov.br aparece aqui no EdiProf quando o robô precisar">⚙️ Login do robô</button></div>` : ''}
     `;
     document.getElementById('tabChamada').innerHTML = html;
     
@@ -3106,6 +3106,74 @@ function baixarPedidoRoboFrequencia() {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
+
+// --- ROBÔ DA SALA DO FUTURO: tela de login dentro do EdiProf (site e app) ---
+// Quando o robô (pasta robo-sala-futuro/, na VM) precisa de login, ele abre uma tela remota
+// temporária e avisa no tópico do ntfy. Para contas com o robô ligado no Super Admin, o EdiProf
+// lê esse tópico e mostra a tela aqui: o professor faz o login do gov.br e o "não sou robô", e
+// a tela fecha sozinha quando o robô avisa que o login terminou. O tópico fica só neste
+// aparelho (localStorage), nunca no banco: quem souber o tópico vê o link do login.
+const ROBO_TOPICO_CHAVE = 'ediprof_robo_topico';
+
+function configurarAvisoLoginRobo() {
+    const atual = localStorage.getItem(ROBO_TOPICO_CHAVE) || '';
+    const t = prompt('Tópico do ntfy do robô (aparece no fim da instalação, ex.: ediprof-robo-e636...).\n' +
+        'Fica guardado só neste aparelho. Deixe vazio para desligar o aviso aqui.', atual);
+    if (t === null) return;
+    const limpo = t.trim();
+    if (limpo && !/^[A-Za-z0-9_-]{8,64}$/.test(limpo)) { alert('Tópico inválido.'); return; }
+    if (limpo) localStorage.setItem(ROBO_TOPICO_CHAVE, limpo); else localStorage.removeItem(ROBO_TOPICO_CHAVE);
+    alert(limpo ? 'Pronto. Quando o robô precisar do seu login, a tela aparece aqui no EdiProf.' : 'Aviso de login desligado neste aparelho.');
+    if (limpo) checarLoginRobo();
+}
+
+async function checarLoginRobo() {
+    if (!(currentUser && currentUser.roboSalaFuturo === true)) return;
+    const topico = localStorage.getItem(ROBO_TOPICO_CHAVE);
+    if (!topico) return;
+    let texto;
+    try {
+        const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topico) + '/json?poll=1&since=15m', { cache: 'no-store' });
+        if (!r.ok) return;
+        texto = await r.text();
+    } catch (e) { return; }
+    let pedido = null;
+    texto.split('\n').forEach(linha => {
+        let m; try { m = JSON.parse(linha); } catch (e) { return; }
+        if (!m || m.event !== 'message' || !m.message) return;
+        const url = (m.message.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\/vnc\.html\S*/) || [])[0];
+        const senha = (m.message.match(/Senha da tela:\s*(\d{8})/) || [])[1];
+        if (url && senha) pedido = { id: m.id, url: url, senha: senha };
+        else if (/EdiProf: login (não )?concluído/.test(m.message)) pedido = null;
+    });
+    if (pedido && window._roboLoginAberto !== pedido.id && window._roboLoginDispensado !== pedido.id) abrirTelaLoginRobo(pedido);
+    if (!pedido && window._roboLoginAberto) fecharTelaLoginRobo();
+}
+
+function abrirTelaLoginRobo(pedido) {
+    fecharTelaLoginRobo();
+    window._roboLoginAberto = pedido.id;
+    const fundo = document.createElement('div');
+    fundo.id = 'telaLoginRobo';
+    fundo.style.cssText = 'position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.75); display:flex; flex-direction:column;';
+    const src = pedido.url + (pedido.url.includes('?') ? '&' : '?') + 'password=' + encodeURIComponent(pedido.senha);
+    fundo.innerHTML = `
+        <div style="background:#2f855a; color:#fff; padding:8px 12px; display:flex; gap:10px; align-items:center; font-size:14px;">
+            <strong style="flex:1;">🤖 O robô precisa do seu login na Sala do Futuro: entre com o gov.br e faça o "não sou robô". A tela fecha sozinha quando terminar.</strong>
+            <button class="btn btn-sm btn-secondary" id="btnFecharLoginRobo">Fechar</button>
+        </div>
+        <iframe src="${src.replace(/"/g, '&quot;')}" style="flex:1; width:100%; border:0; background:#fff;" allow="clipboard-read; clipboard-write"></iframe>`;
+    document.body.appendChild(fundo);
+    document.getElementById('btnFecharLoginRobo').onclick = () => { window._roboLoginDispensado = pedido.id; fecharTelaLoginRobo(); };
+}
+
+function fecharTelaLoginRobo() {
+    const t = document.getElementById('telaLoginRobo');
+    if (t) t.remove();
+    window._roboLoginAberto = null;
+}
+
+setInterval(checarLoginRobo, 15000);
 
 function validarDataChamada(diasPermitidos) {
     const input = document.getElementById('chamadaData');
