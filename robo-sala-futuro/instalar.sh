@@ -61,9 +61,24 @@ install -m 755 "$AQUI/robo.py" "$PASTA/robo.py"
 [ -f "$PASTA/config.json" ] || install -m 644 "$AQUI/config.exemplo.json" "$PASTA/config.json"
 [ -f "$PASTA/prazos.txt" ] || install -m 644 "$AQUI/prazos.exemplo.txt" "$PASTA/prazos.txt"
 chown -R robo:robo "$PASTA"; chmod 750 "$PASTA"
-chmod 700 "$CRED"
-# Lugar da credencial: começa vazio e cifrado, até você cadastrar com "sudo robo senha".
-[ -f "$CRED/sed-login.cred" ] || printf '' | systemd-creds encrypt --name=sed-login - "$CRED/sed-login.cred"
+# Senha da SED cifrada em repouso. Ubuntu 24.04: systemd-creds (só o serviço recebe).
+# Ubuntu 22.04 (systemd antigo, sem systemd-creds): AES-256 com chave da máquina legível só
+# pelo root e pelo usuário robo.
+if command -v systemd-creds >/dev/null 2>&1; then
+    MODO=systemd
+    chmod 700 "$CRED"
+    [ -f "$CRED/sed-login.cred" ] || printf '' | systemd-creds encrypt --name=sed-login - "$CRED/sed-login.cred"
+    CIFRAR="systemd-creds encrypt --name=sed-login - $CRED/sed-login.cred"
+    LINHA_CRED="LoadCredentialEncrypted=sed-login:$CRED/sed-login.cred"
+else
+    MODO=openssl
+    chown root:robo "$CRED"; chmod 750 "$CRED"
+    [ -s "$CRED/chave" ] || (umask 077; openssl rand -hex 32 > "$CRED/chave")
+    chown root:robo "$CRED/chave"; chmod 640 "$CRED/chave"
+    CIFRAR="openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:$CRED/chave -out $CRED/sed-login.enc && chown root:robo $CRED/sed-login.enc && chmod 640 $CRED/sed-login.enc"
+    LINHA_CRED="Environment=ROBO_CRED_OPENSSL=$CRED"
+fi
+echo "   senha da SED: modo $MODO"
 
 cat > /usr/local/bin/robo <<X
 #!/usr/bin/env bash
@@ -74,8 +89,8 @@ case "\${1:-status}" in
     [ "\$(id -u)" = 0 ] || { echo "Use: sudo robo senha"; exit 1; }
     read -r -p "Usuário da SED: " U
     read -r -s -p "Senha da SED (não aparece): " S; echo
-    printf '%s\n%s' "\$U" "\$S" | systemd-creds encrypt --name=sed-login - $CRED/sed-login.cred
-    unset S; echo "Guardada cifrada em $CRED/sed-login.cred (só o serviço do robô consegue ler)." ;;
+    printf '%s\n%s' "\$U" "\$S" | $CIFRAR
+    unset S; echo "Guardada cifrada em $CRED (modo $MODO)." ;;
   executar)
     sudo systemctl start ediprof-robo-executar.service
     sudo journalctl -u ediprof-robo-executar.service -n 20 --no-pager ;;
@@ -84,7 +99,7 @@ case "\${1:-status}" in
     [ -f "\${2:-}" ] || { echo "Uso: robo enfileirar arquivo.json"; exit 1; }
     sudo -u robo ROBO_PASTA=$PASTA $PASTA/venv/bin/python $PASTA/robo.py enfileirar /dev/stdin < "\$2" ;;
   *)
-    sudo -u robo ROBO_PASTA=$PASTA $PASTA/venv/bin/python $PASTA/robo.py "\$@" ;;
+    sudo -u robo ROBO_PASTA=$PASTA ROBO_CRED_OPENSSL=$( [ "$MODO" = openssl ] && echo $CRED ) $PASTA/venv/bin/python $PASTA/robo.py "\$@" ;;
 esac
 X
 chmod 755 /usr/local/bin/robo
@@ -99,7 +114,7 @@ Type=oneshot
 User=robo
 Environment=ROBO_PASTA=$PASTA
 Environment=PLAYWRIGHT_BROWSERS_PATH=$PASTA/navegadores
-LoadCredentialEncrypted=sed-login:$CRED/sed-login.cred
+$LINHA_CRED
 ExecStart=$PASTA/venv/bin/python $PASTA/robo.py executar
 NoNewPrivileges=true
 ProtectSystem=strict

@@ -195,7 +195,9 @@ def cadastrar_senha_windows():
 
 
 def credencial_cadastrada():
-    return SENHA_WINDOWS.exists() if WINDOWS else Path("/etc/ediprof-robo/sed-login.cred").exists()
+    if WINDOWS:
+        return SENHA_WINDOWS.exists()
+    return Path("/etc/ediprof-robo/sed-login.enc").exists() or Path("/etc/ediprof-robo/sed-login.cred").exists()
 
 
 def senha_sed():
@@ -205,6 +207,17 @@ def senha_sed():
         if not SENHA_WINDOWS.exists():
             return None
         texto = _dpapi(SENHA_WINDOWS.read_bytes(), False).decode()
+        usuario, _, senha = texto.partition("\n")
+        return (usuario.strip(), senha.strip()) if senha else None
+    cred_openssl = os.environ.get("ROBO_CRED_OPENSSL")
+    if cred_openssl:  # Ubuntu 22.04: AES-256 com a chave da máquina
+        import subprocess
+        enc = Path(cred_openssl) / "sed-login.enc"
+        if not enc.exists():
+            return None
+        texto = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-in", str(enc),
+                                "-pass", f"file:{Path(cred_openssl) / 'chave'}"],
+                               check=True, capture_output=True).stdout.decode()
         usuario, _, senha = texto.partition("\n")
         return (usuario.strip(), senha.strip()) if senha else None
     pasta = os.environ.get("CREDENTIALS_DIRECTORY")
