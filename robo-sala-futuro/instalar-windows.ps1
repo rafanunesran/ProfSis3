@@ -7,9 +7,9 @@
 #   1. confere o Python (instala o 3.12 pelo winget se faltar);
 #   2. cria %LOCALAPPDATA%\EdiProfRobo com Python próprio, Playwright e Chromium;
 #   3. cria o comando "robo" (abra um PowerShell NOVO depois para ele funcionar);
-#   4. agenda duas tarefas invisíveis no Agendador de Tarefas:
-#        "EdiProf Robo - executar"  a cada 30 min (só age na janela de horário do config.json)
-#        "EdiProf Robo - lembretes" todo dia às 7h
+#   4. cria o atalho "Robo Sala do Futuro" na Área de Trabalho (abre a tela de login do gov.br,
+#      você entra e resolve o "não sou robô", e o robô segue com os pedidos confirmados)
+#      e agenda "EdiProf Robo - lembretes" todo dia às 7h.
 # Rodar de novo atualiza o robô e mantém fila, logs, configuração e senha.
 $ErrorActionPreference = 'Stop'
 $P = Join-Path $env:LOCALAPPDATA 'EdiProfRobo'
@@ -35,7 +35,12 @@ Write-Host "   usando: $PY"
 Write-Host '== 2/4 Arquivos, Playwright e Chromium'
 New-Item -ItemType Directory -Force -Path $P | Out-Null
 foreach ($f in 'robo.py', 'sed.py') { Invoke-WebRequest "$RAW/$f" -OutFile (Join-Path $P $f) -UseBasicParsing }
-if (-not (Test-Path "$P\config.json")) { Invoke-WebRequest "$RAW/config.exemplo.json" -OutFile "$P\config.json" -UseBasicParsing }
+if (-not (Test-Path "$P\config.json")) {
+    # No Windows o login é manual: abre a janela, você entra no gov.br e o robô segue. Sem senha guardada.
+    $c = (Invoke-WebRequest "$RAW/config.exemplo.json" -UseBasicParsing).Content | ConvertFrom-Json
+    $c | Add-Member -NotePropertyName login_manual -NotePropertyValue $true -Force
+    $c | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 "$P\config.json"
+}
 if (-not (Test-Path "$P\prazos.txt")) { Invoke-WebRequest "$RAW/prazos.exemplo.txt" -OutFile "$P\prazos.txt" -UseBasicParsing }
 if (-not (Test-Path "$P\venv\Scripts\python.exe")) { & ($PY.Split(' ')[0]) ($PY.Split(' ') | Select-Object -Skip 1) -m venv "$P\venv" }
 & "$P\venv\Scripts\python.exe" -m pip install -q --upgrade pip playwright
@@ -54,17 +59,24 @@ Write-Host '== 4/4 Tarefas agendadas (invisíveis)'
 $cfg = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew
 $pyw = "$P\venv\Scripts\pythonw.exe"
-$acaoExec = New-ScheduledTaskAction -Execute $pyw -Argument "`"$P\robo.py`" executar" -WorkingDirectory $P
-$quando = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3650)
-Register-ScheduledTask -TaskName 'EdiProf Robo - executar' -Action $acaoExec -Trigger $quando -Settings $cfg -Force | Out-Null
+# Com login manual o robô precisa de você na frente: em vez de tarefa a cada 30 min, um atalho
+# na Área de Trabalho. A tarefa automática antiga (se existir) é removida.
+Unregister-ScheduledTask -TaskName 'EdiProf Robo - executar' -Confirm:$false -ErrorAction SilentlyContinue
+$atalho = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Robo Sala do Futuro.cmd'
+@"
+@echo off
+title Robo Sala do Futuro
+echo Uma janela vai abrir na tela de login. Entre com o gov.br; o robo continua sozinho.
+call "$P\robo.cmd" executar
+echo.
+pause
+"@ | Set-Content -Encoding ASCII $atalho
 $acaoLemb = New-ScheduledTaskAction -Execute $pyw -Argument "`"$P\robo.py`" lembretes" -WorkingDirectory $P
 Register-ScheduledTask -TaskName 'EdiProf Robo - lembretes' -Action $acaoLemb -Trigger (New-ScheduledTaskTrigger -Daily -At 7am) -Settings $cfg -Force | Out-Null
 
 & "$P\robo.cmd" status
 Write-Host ''
 Write-Host 'Pronto. Abra um PowerShell NOVO e rode:'
-Write-Host '  robo senha                       # usuário e senha da SED (cifrados pelo Windows)'
 Write-Host "  notepad `"$P\config.json`"   # seus uids em uids_permitidos"
-Write-Host '  robo mapear                      # entre 19h e 23h: confere o login'
-Write-Host '  robo executar'
+Write-Host '  Atalho na Área de Trabalho: Robo Sala do Futuro (entre 19h e 23h)'
 Write-Host '  robo desligar / robo ligar       # botão de desligar'

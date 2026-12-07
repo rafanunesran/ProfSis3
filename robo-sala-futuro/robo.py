@@ -54,6 +54,9 @@ PADRAO = {
     "urls": {"inicio": sed.BASE_PADRAO, "chamada": "", "fechamento": ""},
     # Contas do EdiProf do próprio professor. Pedido com outro uid é recusado (uso pessoal).
     "uids_permitidos": [],
+    # true: o robô abre a tela de login numa janela e você entra (gov.br + "não sou robô");
+    # nenhuma senha fica guardada. Só funciona com você na frente do computador.
+    "login_manual": False,
 }
 
 
@@ -317,6 +320,7 @@ def rotina_teste(s, pedido):
 
 
 ROTINAS = {"teste": rotina_teste, **sed.ROTINAS}
+sed.desligado_cb = lambda: desligado()
 ESCRITA = set(sed.ESCRITA)
 
 

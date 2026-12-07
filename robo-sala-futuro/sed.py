@@ -24,6 +24,10 @@ CARDS = '.grid-listagem > div[class*="card_aluno"], .card_aluno1, .card_aluno'
 TEMPO = 30000  # ms para esperar cada tela
 
 
+def desligado_cb():
+    return False  # o robo.py troca por quem confere o botão de desligar
+
+
 class ErroRotina(Exception):
     pass
 
@@ -58,7 +62,10 @@ class Sessao:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         caminho = os.environ.get("ROBO_CHROMIUM")  # só para testes fora da VM
-        self.nav = self._pw.chromium.launch(headless=True, **({"executable_path": caminho} if caminho else {}))
+        # login_manual: janela visível, o professor entra (gov.br + "não sou robô") e o robô segue.
+        self.manual = bool(self.cfg.get("login_manual"))
+        self.nav = self._pw.chromium.launch(headless=not self.manual,
+                                            **({"executable_path": caminho} if caminho else {}))
         # Sem guardar cookies em disco: login a cada execução.
         self.ctx = self.nav.new_context(locale="pt-BR", timezone_id="America/Sao_Paulo",
                                         viewport={"width": 1366, "height": 900})
@@ -111,9 +118,43 @@ class Sessao:
 
     # ---------- login ----------
 
+    def entrar_manual(self, minutos=10):
+        """Abre a tela de login numa janela e espera o professor entrar. Nada é digitado
+        pelo robô e nenhuma senha é guardada; o "não sou robô" é resolvido por ele."""
+        self.ritmo.passo("abrir Sala do Futuro para o login do professor")
+        self.p.goto(self.urls["inicio"])
+        self.p.bring_to_front()
+        try:
+            self.p.evaluate("""() => { const d = document.createElement('div');
+                d.textContent = 'EdiProf: faça o login. O robô continua sozinho depois que você entrar.';
+                d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#2f855a;color:#fff;font:bold 15px sans-serif;padding:8px;text-align:center';
+                document.body.appendChild(d); }""")
+        except Exception:
+            pass
+        dominio = re.sub(r"^https?://([^/]+).*", r"\1", self.urls["inicio"])
+        fim = time.time() + minutos * 60
+        viu_login = False
+        while time.time() < fim:
+            if desligado_cb():
+                raise ErroRotina("Desligado durante o login.")
+            try:
+                senha_visivel = self.p.locator("input[type=password]").first.is_visible()
+                url = self.p.url
+            except Exception:
+                senha_visivel, url = True, ""
+            viu_login = viu_login or senha_visivel or "gov.br" in url
+            if viu_login and not senha_visivel and dominio in url and "login" not in url.lower():
+                self.logado = True
+                self.log("login_ok", modo="manual")
+                return
+            time.sleep(2)
+        raise PrecisaProfessor(f"Login não concluído em {minutos} minutos.")
+
     def entrar(self):
         if self.logado:
             return
+        if self.manual:
+            return self.entrar_manual()
         if not self.credencial:
             raise PrecisaProfessor("Usuário e senha da SED não cadastrados (sudo robo senha).")
         usuario, senha = self.credencial
