@@ -76,6 +76,42 @@ precisa estar ligado (e com você logado no Windows) dentro da janela de horári
 Para tirar: Agendador de Tarefas → apague "EdiProf Robo - executar" e "EdiProf Robo - lembretes",
 e apague a pasta `%LOCALAPPDATA%\EdiProfRobo`.
 
+## Máquina grátis na Azure (12 meses), região Brazil South
+
+1. Crie a conta grátis em <https://azure.microsoft.com/pt-br/free/> (pede cartão para verificação,
+   não cobra enquanto ficar no gratuito).
+2. No portal (<https://portal.azure.com>): **Máquinas virtuais → Criar → Máquina virtual do Azure**.
+   - Grupo de recursos: novo, `ediprof-robo`. Nome da máquina: `ediprof-robo`.
+   - Região: **(South America) Brazil South**.
+   - Imagem: **Ubuntu Server 24.04 LTS - x64 Gen2**.
+   - Tamanho: **Standard_B1s** (ou B2ats_v2), os que aparecem com a etiqueta *qualificado para os serviços gratuitos*.
+   - Autenticação: **Chave pública SSH**, usuário `ubuntu`, gerar novo par de chaves `ediprof-robo`.
+   - Portas de entrada públicas: **Permitir as portas selecionadas → só SSH (22)**.
+   - Aba **Discos**: tipo **SSD Premium** (o gratuito cobre até 2 discos de 64 GB).
+   - **Revisar + criar → Criar → Baixar a chave privada** (guarde o `.pem`, não dá para baixar de novo).
+3. Quando terminar, abra a máquina e copie o **Endereço IP público**.
+4. Fechar o SSH para o mundo (recomendado): máquina → **Rede → regra da porta 22** → Origem:
+   **Meu endereço IP**. (Se o IP da sua internet mudar, volte aqui e atualize.)
+5. No seu Windows, PowerShell, na pasta onde está o `.pem` (normalmente Downloads):
+
+   ```powershell
+   ssh -i $HOME\Downloads\ediprof-robo.pem ubuntu@IP-DA-MAQUINA
+   ```
+
+   (Se reclamar de permissão da chave: `icacls $HOME\Downloads\ediprof-robo.pem /inheritance:r /grant:r "$($env:USERNAME):R"`.)
+6. Já dentro da máquina:
+
+   ```bash
+   git clone --depth 1 https://github.com/rafanunesran/ProfSis3.git && sudo bash ProfSis3/robo-sala-futuro/instalar.sh
+   sudo robo senha
+   sudo nano /opt/ediprof-robo/config.json   # seus uids em uids_permitidos
+   ```
+
+7. Entre 19h e 23h: `robo mapear` e `robo executar` para conferir o login.
+
+Para não pagar nada: deixe só essa máquina e o disco dela. Em **Gerenciamento de Custos →
+Orçamentos**, crie um orçamento de R$ 1 com alerta por e-mail.
+
 ## Passo a passo (máquina na Oracle)
 
 ### 1. Criar a máquina (no site da Oracle)
