@@ -4,10 +4,36 @@ Esta pasta **não vai para o site**. É a receita da máquina que vai rodar as r
 lançamento e consulta na SED / Sala do Futuro, dentro das condições do parecer complementar
 SEI 015.00482917/2026-41-C01.
 
-> **Estado atual:** a máquina, as salvaguardas e os lembretes estão prontos. **Nenhuma
-> rotina que entre na SED / Sala do Futuro existe ainda no código.** Elas só serão escritas
-> depois de conferida a autorização oficial, com o documento do SEI assinado e o código
-> verificador conferido em sei.sp.gov.br.
+> **Base da ativação:** parecer complementar SEI 015.00482917/2026-41-C01 (COEGD/SEDUC,
+> 06/12/2026), apresentado pelo professor **em versão impressa**, sem a página de assinatura
+> eletrônica do SEI. Ao receber o documento assinado, guarde o número/código verificador aqui.
+
+## Rotinas (`sed.py`)
+
+| Rotina | Tipo | O que faz |
+|---|---|---|
+| `frequencia` | escrita (pede confirmação) | escolhe turma, dia e aulas, marca as faltas, preenche o conteúdo e clica em Salvar |
+| `notas` | escrita (pede confirmação) | tela de fechamento: nota, faltas, compensadas e justificativa, depois Gravar/Salvar |
+| `lista_estudantes` | leitura | guarda só os nomes por turma em `saidas/` |
+| `conferencia` | leitura | compara a chamada da SED com a sua e lista as diferenças |
+| `mapear` | leitura | `robo mapear URL`: print + lista de campos/botões da tela, para calibrar |
+
+Os seletores das telas de chamada e fechamento vêm da extensão antiga do ProfSis. Se algum
+estudante do pedido não estiver na tela, nada é salvo. O robô **nunca** clica em "Finalizar".
+Segundo fator ou captcha: o robô para e avisa no celular.
+
+**Primeira vez (calibrar):** cadastre a senha (`sudo robo senha`), rode `robo mapear` e
+`robo executar` dentro da janela de horário, e veja o print em `/opt/ediprof-robo/capturas/`.
+Se o login ou os endereços das telas forem diferentes, ponha os endereços certos em
+`config.json` → `urls.chamada` e `urls.fechamento`.
+
+Exemplo de pedido de frequência (`robo enfileirar freq.json`, depois `robo confirmar ID`):
+
+```json
+{"rotina": "frequencia", "turma": "1ª série A", "descricao": "chamada de terça",
+ "itens": [{"data": "2026-12-08", "aulas": ["1ª aula"], "faltas": ["Bruno Silva"],
+            "conteudo": "Funções do 1º grau"}]}
+```
 
 ## Como as condições do parecer viram código
 
@@ -23,7 +49,7 @@ SEI 015.00482917/2026-41-C01.
 | Horários de menor demanda | `config.json` → `janela` (padrão 19h às 23h); fora dela nada roda |
 | Logs de auditoria por 12 meses | `/opt/ediprof-robo/logs/AAAA-MM.jsonl`; os mais velhos que 12 meses são apagados |
 | Interrupção imediata (kill switch) | `robo desligar`: bloqueia novas execuções e para a atual no próximo passo |
-| Só as turmas do professor; sem RA, dígito, nascimento e e-mails | a regra vale para cada rotina que for escrita |
+| Só as turmas do professor; sem RA, dígito, nascimento e e-mails | só as turmas que aparecem na conta dele; da tela só se guarda o nome |
 | Rotinas novas | comunicar a COEGD com descrição e frequência; ativar só sem oposição em 5 dias úteis |
 
 ## Passo a passo

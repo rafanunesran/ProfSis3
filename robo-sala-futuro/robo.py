@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Robô do EdiProf para a Sala do Futuro / SED — estrutura e salvaguardas.
 
-Esta versão NÃO entra na Sala do Futuro: nenhuma rotina que acesse a SED está ligada
-(ver ROTINAS abaixo). O que já funciona:
+Ativado com base no parecer complementar SEI 015.00482917/2026-41-C01 (COEGD/SEDUC,
+06/12/2026), apresentado pelo professor em versão impressa. Rotinas na SED: sed.py.
+Salvaguardas:
 
 - fila de lançamentos com PRÉVIA e CONFIRMAÇÃO expressa do professor (nada sem confirmar,
   e o conteúdo não pode mudar depois de confirmado);
@@ -14,7 +15,7 @@ Esta versão NÃO entra na Sala do Futuro: nenhuma rotina que acesse a SED está
 
 Uso (na máquina, pelo atalho `robo`):
   robo status | fila | previa ID | confirmar ID | recusar ID
-  robo enfileirar arquivo.json | desligar | ligar | lembretes | executar
+  robo enfileirar arquivo.json | mapear [URL] | desligar | ligar | lembretes | executar
 """
 import datetime as dt
 import fcntl
@@ -26,6 +27,9 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sed  # noqa: E402  (só carrega o Playwright quando abre a sessão)
 
 PASTA = Path(os.environ.get("ROBO_PASTA", "/opt/ediprof-robo"))
 FILA = PASTA / "fila"
@@ -45,6 +49,7 @@ PADRAO = {
     "ntfy_topico": "",              # ex.: ediprof-rafa-8f3k2 (inventado, difícil de adivinhar)
     "ntfy_servidor": "https://ntfy.sh",
     "avisar_dias_antes": [7, 2, 0],
+    "urls": {"inicio": sed.BASE_PADRAO, "chamada": "", "fechamento": ""},
 }
 
 
@@ -87,6 +92,26 @@ def limpar_logs_antigos():
         if a * 12 + m - 1 < limite:
             arq.unlink()
             log("log_apagado", arquivo=arq.name, motivo="passou de 12 meses")
+
+
+def limpar_capturas(dias=7):
+    pasta = PASTA / "capturas"
+    if pasta.exists():
+        for arq in pasta.glob("*.png"):
+            if time.time() - arq.stat().st_mtime > dias * 86400:
+                arq.unlink()
+
+
+def notificar(msg):
+    c = config()
+    if not c["ntfy_topico"]:
+        return
+    try:
+        req = urllib.request.Request(f"{c['ntfy_servidor'].rstrip('/')}/{c['ntfy_topico']}",
+                                     data=msg.encode(), headers={"Title": "EdiProf - robô"})
+        urllib.request.urlopen(req, timeout=20).read()
+    except Exception:
+        pass
 
 
 def desligado():
@@ -171,9 +196,17 @@ def enfileirar(arquivo):
         sys.exit("O pedido precisa de uma lista 'itens' não vazia.")
     id_ = agora().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     pedido.update(id=id_, criado=agora().isoformat(timespec="seconds"))
+    if pedido["rotina"] not in ESCRITA:
+        # Consulta (leitura): o parecer exige confirmação só para escrita.
+        pedido.update(confirmado="leitura", hash_confirmado=hash_itens(pedido))
+        (FILA / "confirmados" / f"{id_}.json").write_text(json.dumps(pedido, ensure_ascii=False, indent=1), encoding="utf-8")
+        log("enfileirado", id=id_, rotina=pedido["rotina"], turma=pedido.get("turma"), qtd=len(pedido["itens"]), leitura=True)
+        print(f"Consulta na fila: {id_}. Roda na próxima execução (janela {config()['janela']}).")
+        return id_
     (FILA / "pendentes" / f"{id_}.json").write_text(json.dumps(pedido, ensure_ascii=False, indent=1), encoding="utf-8")
     log("enfileirado", id=id_, rotina=pedido["rotina"], turma=pedido.get("turma"), qtd=len(pedido["itens"]))
     print(f"Na fila: {id_}. Veja com 'robo previa {id_}' e confirme com 'robo confirmar {id_}'.")
+    return id_
 
 
 def previa_texto(p):
@@ -212,19 +245,20 @@ def recusar(id_):
 
 # ---------- rotinas ----------
 
-def rotina_teste(item, ritmo, credencial):
+class _SemSessao:
+    def __init__(self, ritmo):
+        self.ritmo = ritmo
+
+
+def rotina_teste(s, pedido):
     """Ensaio: percorre os itens no ritmo certo sem acessar nenhum site."""
-    for x in item["itens"]:
-        ritmo.passo(f"ensaio: {x}")
+    for x in pedido["itens"]:
+        s.ritmo.passo(f"ensaio: {x}")
+    return {"itens": len(pedido["itens"])}
 
 
-ROTINAS = {
-    "teste": rotina_teste,
-    # As rotinas que acessam a SED / Sala do Futuro (frequencia, registro_aulas, notas,
-    # correcao, tutoria, pendencias, lista_estudantes, conferencia, relatorios) entram
-    # aqui SOMENTE depois de confirmada a autorização oficial (documento do SEI com
-    # assinatura e código verificador). Até lá, não existem neste código.
-}
+ROTINAS = {"teste": rotina_teste, **sed.ROTINAS}
+ESCRITA = set(sed.ESCRITA)
 
 
 def executar():
@@ -251,25 +285,49 @@ def executar():
         return
     log("execucao_inicio", pedidos=len(pedidos))
     ritmo = Ritmo(c["intervalo_segundos"])
-    credencial = senha_sed()
-    for p in pedidos:
-        item = json.loads(p.read_text(encoding="utf-8"))
-        if item.get("hash_confirmado") != hash_itens(item):
-            log("falha", id=item["id"], erro="conteúdo mudou depois da confirmação")
-            p.rename(FILA / "falhas" / p.name)
-            continue
-        try:
-            ROTINAS[item["rotina"]](item, ritmo, credencial)
-        except Desligado:
-            log("interrompido", id=item["id"], motivo="botão de desligar")
-            print("Interrompido pelo botão de desligar.")
-            return
-        except Exception as e:  # registra e segue para não travar a fila
-            log("falha", id=item["id"], erro=f"{type(e).__name__}: {e}")
-            p.rename(FILA / "falhas" / p.name)
-            continue
-        log("feito", id=item["id"])
-        p.rename(FILA / "feitos" / p.name)
+    sessao = None
+    try:
+        for p in pedidos:
+            item = json.loads(p.read_text(encoding="utf-8"))
+            if item.get("hash_confirmado") != hash_itens(item):
+                log("falha", id=item["id"], erro="conteúdo mudou depois da confirmação")
+                p.rename(FILA / "falhas" / p.name)
+                continue
+            try:
+                if item["rotina"] == "teste":
+                    alvo = _SemSessao(ritmo)
+                else:
+                    if sessao is None:  # uma única sessão de navegador para a execução toda
+                        sessao = sed.Sessao(c, ritmo, senha_sed(), PASTA, log).__enter__()
+                    alvo = sessao
+                log("rotina_inicio", id=item["id"], rotina=item["rotina"], turma=item.get("turma"))
+                resultado = ROTINAS[item["rotina"]](alvo, item)
+            except Desligado:
+                log("interrompido", id=item["id"], motivo="botão de desligar")
+                print("Interrompido pelo botão de desligar.")
+                return
+            except sed.PrecisaProfessor as e:
+                log("parado", id=item["id"], motivo=str(e))
+                notificar(f"Robô parado: {e}")
+                p.rename(FILA / "falhas" / p.name)
+                print(f"Parado: {e}")
+                return
+            except Exception as e:  # registra e segue para não travar a fila
+                log("falha", id=item["id"], erro=f"{type(e).__name__}: {e}")
+                notificar(f"Pedido {item['id']} ({item['rotina']}) falhou: {e}")
+                item["erro"] = f"{type(e).__name__}: {e}"
+                p.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
+                p.rename(FILA / "falhas" / p.name)
+                continue
+            item["resultado"] = resultado
+            item["feito"] = agora().isoformat(timespec="seconds")
+            p.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
+            log("feito", id=item["id"], resultado=resultado)
+            p.rename(FILA / "feitos" / p.name)
+            print(f"Feito: {item['id']} {item['rotina']} -> {json.dumps(resultado, ensure_ascii=False)[:300]}")
+    finally:
+        if sessao is not None:
+            sessao.__exit__(None, None, None)
     log("execucao_fim")
 
 
@@ -324,6 +382,7 @@ def status():
 def main(args):
     preparar_pastas()
     limpar_logs_antigos()
+    limpar_capturas()
     cmd = args[0] if args else "status"
     if cmd == "status":
         status()
@@ -340,6 +399,15 @@ def main(args):
         recusar(args[1])
     elif cmd == "enfileirar" and len(args) > 1:
         enfileirar(args[1])
+    elif cmd == "mapear":
+        tmp = PASTA / ".pedido-mapear.json"
+        tmp.write_text(json.dumps({"rotina": "mapear", "descricao": "calibragem",
+                                   "itens": [{"url": args[1] if len(args) > 1 else ""}]}))
+        enfileirar(tmp)
+        tmp.unlink()
+    elif cmd == "resultado" and len(args) > 1:
+        _, p = achar(args[1])
+        print(p.read_text(encoding="utf-8") if p else "Não achei esse pedido.")
     elif cmd == "desligar":
         DESLIGADO.write_text(agora().isoformat())
         log("desligado")
