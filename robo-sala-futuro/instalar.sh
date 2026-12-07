@@ -79,6 +79,10 @@ case "\${1:-status}" in
   executar)
     sudo systemctl start ediprof-robo-executar.service
     sudo journalctl -u ediprof-robo-executar.service -n 20 --no-pager ;;
+  enfileirar)
+    # O usuário robo não lê a pasta do ubuntu: o arquivo vai pela entrada padrão.
+    [ -f "\${2:-}" ] || { echo "Uso: robo enfileirar arquivo.json"; exit 1; }
+    sudo -u robo ROBO_PASTA=$PASTA $PASTA/venv/bin/python $PASTA/robo.py enfileirar /dev/stdin < "\$2" ;;
   *)
     sudo -u robo ROBO_PASTA=$PASTA $PASTA/venv/bin/python $PASTA/robo.py "\$@" ;;
 esac
