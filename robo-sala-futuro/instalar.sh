@@ -19,7 +19,7 @@ CRED=/etc/ediprof-robo
 echo "== 1/5 Atualizações automáticas e fuso"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y unattended-upgrades python3-venv python3-pip ca-certificates curl
+apt-get install -y unattended-upgrades python3-venv python3-pip ca-certificates curl git openssl
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'X'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -151,8 +151,46 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 X
+# Atualização automática do código do robô (robo.py e sed.py), puxada do GitHub a cada hora.
+# Só o código do robô muda sozinho; senha, config, fila e logs ficam como estão. Nada entra
+# na máquina: ela é que busca (nenhuma porta aberta).
+[ -d "$PASTA/codigo/.git" ] || sudo -u robo git clone -q --depth 1 https://github.com/rafanunesran/ProfSis3.git "$PASTA/codigo"
+cat > /usr/local/bin/robo-atualizar <<X
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p $PASTA/logs; cd $PASTA/codigo
+git fetch -q --depth 1 origin main && git reset -q --hard origin/main
+for f in robo.py sed.py; do
+    if ! cmp -s robo-sala-futuro/\$f $PASTA/\$f; then
+        install -m 755 robo-sala-futuro/\$f $PASTA/\$f
+        echo "{\"quando\": \"\$(date -Iseconds)\", \"evento\": \"codigo_atualizado\", \"arquivo\": \"\$f\", \"commit\": \"\$(git rev-parse --short HEAD)\"}" >> $PASTA/logs/\$(date +%Y-%m).jsonl
+    fi
+done
+X
+chmod 755 /usr/local/bin/robo-atualizar
+cat > /etc/systemd/system/ediprof-robo-atualizar.service <<X
+[Unit]
+Description=EdiProf - robô: puxa a versão nova do código no GitHub
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=robo
+ExecStart=/usr/local/bin/robo-atualizar
+X
+cat > /etc/systemd/system/ediprof-robo-atualizar.timer <<'X'
+[Unit]
+Description=EdiProf - robô: atualização do código a cada hora
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+Persistent=true
+[Install]
+WantedBy=timers.target
+X
+
 systemctl daemon-reload
-systemctl enable --now ediprof-robo-executar.timer ediprof-robo-lembretes.timer >/dev/null
+systemctl enable --now ediprof-robo-executar.timer ediprof-robo-lembretes.timer ediprof-robo-atualizar.timer >/dev/null
 
 echo "== 5/5 Pronto"
 robo status
