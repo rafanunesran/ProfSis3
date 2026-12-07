@@ -415,6 +415,11 @@ def _executar(travas):
                 continue
             if item["rotina"] == "sincronizar":
                 resultado = pos_sincronizar(item, resultado)
+            elif item["rotina"] == "frequencia":
+                txt = f"Lançado na SED: {len(resultado['dias'])} aula(s)."
+                if resultado.get("pulados"):
+                    txt += " Não lançado: " + "; ".join(resultado["pulados"])[:300]
+                notificar_app({"tipo": "resultado", "texto": txt})
             elif item["rotina"] == "conectar":
                 notificar_app({"tipo": "resultado", "estado": "conectado", "texto": "✅ Conectado à Sala do Futuro pela VM"
                                + (f" ({resultado['titulo']})" if resultado.get("titulo") else "")
@@ -427,7 +432,10 @@ def _executar(travas):
             print(f"Feito: {item['id']} {item['rotina']} -> {json.dumps(resultado, ensure_ascii=False)[:300]}")
     finally:
         if sessao is not None:
-            sessao.__exit__(None, None, None)
+            try:
+                enviar_listas(sessao)
+            finally:
+                sessao.__exit__(None, None, None)
     log("execucao_fim")
 
 
@@ -465,6 +473,54 @@ def notificar_app(dados):
         log("canal_falhou", erro=str(e))
 
 
+_sessao_manual = {"fio": None, "parar": None}
+
+
+def sessao_manual(parar):
+    """Conectar pelo EdiProf: abre a Sala do Futuro no navegador da VM e entrega a tela ao
+    professor. Ele faz tudo à mão; o robô não clica nem digita. Usa a mesma trava (sessão única)."""
+    c = config()
+    if desligado():
+        notificar_app({"tipo": "resultado", "estado": "nao_conectado", "texto": "O robô está desligado (kill switch)."})
+        return
+    trava = open(PASTA / ".trava", "w")
+    entrou = False
+    try:
+        try:
+            if WINDOWS:
+                import msvcrt
+                msvcrt.locking(trava.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            notificar_app({"tipo": "resultado", "estado": "nao_conectado",
+                           "texto": "O robô está lançando agora. Tente conectar em alguns minutos."})
+            return
+        notificar_app({"tipo": "resultado", "estado": "conectando",
+                       "texto": "Abrindo a Sala do Futuro na VM... a tela aparece aqui em alguns segundos."})
+        cfg = dict(c, login_manual=True)
+        with sed.Sessao(cfg, Ritmo(c["intervalo_segundos"]), None, PASTA, log, notificar) as s:
+            entrou = s.tela_manual(parar, minutos=int(c.get("sessao_minutos", 60)),
+                                   ao_entrar=lambda: notificar_app({"tipo": "resultado", "estado": "conectado",
+                                                                    "texto": "✅ Conectado à Sala do Futuro."}))
+    except Exception as e:
+        log("sessao_manual_falhou", erro=f"{type(e).__name__}: {e}")
+        notificar_app({"tipo": "resultado", "texto": f"Não consegui abrir a tela: {str(e)[:200]}"})
+    finally:
+        trava.close()
+        notificar_app({"tipo": "resultado", "estado": "desconectado" if entrou else "nao_conectado",
+                       "texto": "Sessão da Sala do Futuro encerrada."})
+
+
+def enviar_listas(sessao):
+    """Manda ao EdiProf a lista de cada turma como a SED mostrou (nome e situação)."""
+    for turma, alunos in (getattr(sessao, "listas", None) or {}).items():
+        if alunos:
+            notificar_app({"tipo": "lista", "turma": turma, "alunos": alunos})
+            log("lista_enviada", turma=turma, estudantes=len(alunos))
+
+
 def tratar_mensagem_app(dados):
     """Pedidos vindos do EdiProf. Só chegam aqui se decifraram com a chave do canal."""
     c = config()
@@ -474,15 +530,19 @@ def tratar_mensagem_app(dados):
         return
     tipo = dados.get("tipo")
     if tipo == "conectar":
-        if not na_janela(c):
-            notificar_app({"tipo": "resultado", "estado": "nao_conectado", "texto": f"Conectar: o robô só acessa a Sala do Futuro "
-                           f"na janela {c['janela']} (horário de menor demanda). Tente nesse horário."})
+        if _sessao_manual["fio"] and _sessao_manual["fio"].is_alive():
+            notificar_app({"tipo": "resultado", "texto": "A tela da Sala do Futuro já está aberta."})
             return
-        id_ = enfileirar_dados({"rotina": "conectar", "uid": dados.get("uid"), "itens": [{}],
-                                "descricao": "Testar conexão com a Sala do Futuro"})
-        notificar_app({"tipo": "resultado", "texto": "Conectando à Sala do Futuro... a tela do gov.br "
-                       "abre aqui em alguns segundos."})
-        log("pedido_ediprof", tipo=tipo, id=id_)
+        import threading
+        _sessao_manual["parar"] = threading.Event()
+        _sessao_manual["fio"] = threading.Thread(target=sessao_manual, args=(_sessao_manual["parar"],), daemon=True)
+        _sessao_manual["fio"].start()
+        log("pedido_ediprof", tipo=tipo)
+        return
+    elif tipo == "desconectar":
+        if _sessao_manual["parar"]:
+            _sessao_manual["parar"].set()
+        return
     elif tipo == "sincronizar":
         itens = [x for x in dados.get("itens", []) if x.get("turma") and x.get("data")]
         if not itens:
@@ -639,7 +699,9 @@ def main(args):
     elif cmd == "escutar":
         escutar()
     elif cmd == "chave":
-        print("Tópico:", config()["ntfy_topico"], "\nChave do canal:", config().get("chave_canal", "(sem)"))
+        c = config()
+        print("Abra uma vez com o EdiProf logado:\n"
+              f"https://ediprof.vercel.app/#robo={c['ntfy_topico']}.{c.get('chave_canal', '')}")
     elif cmd == "lembretes":
         lembretes()
     else:

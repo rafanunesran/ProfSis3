@@ -202,16 +202,21 @@ robo enfileirar /tmp/p.json
 Se o nome da turma no EdiProf for diferente do nome na SED, o pedido usa `turma.nomeSED` se
 existir; senão, o robô procura o nome do EdiProf dentro do nome da SED (ex.: "1ª série A").
 
-## Login e Sincronizar pelo EdiProf (Meu Perfil)
+## Conectar, Sincronizar e listas pelo EdiProf (Meu Perfil)
 
-Depois de instalar (ou reinstalar) na VM, o instalador mostra o **Tópico** e a **Chave**.
-No EdiProf, **Meu Perfil → 🤖 Robô da Sala do Futuro**, cole os dois e salve (ficam só neste
-aparelho; a chave cifra as mensagens com AES-256-GCM, e o ntfy só vê texto embaralhado).
+**Ligar uma vez:** a instalação mostra um link `https://ediprof.vercel.app/#robo=TÓPICO.CHAVE`
+(ou rode `robo chave`). Abra com o EdiProf logado: fica salvo na sua conta e vale no site e no
+app. A chave cifra as mensagens (AES-256-GCM); o ntfy só vê texto embaralhado.
 
-- **Login**: quando o robô precisa entrar, o EdiProf (site ou app) abre a tela da VM numa janela;
-  você faz o gov.br e o "não sou robô". A janela fecha sozinha quando o login termina.
-- **🔄 Sincronizar robô**: o EdiProf manda as aulas do período escolhido (chamada e conteúdo).
-  O robô só **lê** a SED e responde com a prévia: o que falta, o que já está lançado e os dias
-  sem aula na SED. Nada é gravado até você tocar **✅ Confirmar lançamento**; a confirmação
-  vale só para aquela prévia exata (hash). Dia cuja lista não abre conta como "falta", para você
-  conferir.
+- **🔌 Conectar Sala do Futuro**: a VM abre a Sala do Futuro no navegador dela e o EdiProf mostra
+  a tela (como um TeamViewer). Você faz o gov.br e usa normalmente; o robô não clica nem digita.
+  **Encerrar sessão** fecha o navegador da VM (fecha sozinho depois de 60 min,
+  `sessao_minutos` no config.json). O status aparece embaixo do botão.
+- **🔄 Sincronizar robô**: o robô só **lê** a SED e responde com a prévia. Nada é gravado até
+  **✅ Confirmar lançamento e finalizar**; a confirmação vale só para aquela prévia (hash).
+  Ao lançar, o robô salva e **finaliza** cada chamada/registro de aula (pedido do professor).
+  Dia em que um aluno com falta no EdiProf não aparece na SED não é salvo (vai em "pulados").
+- **Listas**: toda vez que o robô abre a chamada de uma turma, manda ao EdiProf nome e situação
+  de cada estudante (sem RA, nascimento ou e-mail). O EdiProf cria quem falta, atualiza a
+  situação e marca quem saiu; quem sai de uma turma e está ativo em outra sua vira
+  **Remanejado** (eletivas e a mesma turma em outras disciplinas não contam).

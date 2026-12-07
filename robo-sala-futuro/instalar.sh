@@ -252,9 +252,13 @@ echo "     $TOPICO"
 echo
 echo " É por ali que chega o link da tela de login e os avisos."
 echo
-echo " No EdiProf (Meu Perfil -> Robô da Sala do Futuro), informe:"
-echo "     Tópico: $TOPICO"
-echo "     Chave:  $(python3 -c "import json;print(json.load(open('$PASTA/config.json')).get('chave_canal',''))")"
+CHAVE_CANAL="$(python3 -c "import json;print(json.load(open('$PASTA/config.json')).get('chave_canal',''))")"
+echo " Para ligar o EdiProf a este robô, abra UMA VEZ este link com o EdiProf já logado"
+echo " (fica salvo na sua conta e vale para o site e o app):"
+echo
+echo "     https://ediprof.vercel.app/#robo=$TOPICO.$CHAVE_CANAL"
+echo
+echo " (ou cole o código $TOPICO.$CHAVE_CANAL em Meu Perfil -> Robô -> Configurar)"
 echo "================================================================"
 echo "Próximos passos (LEIAME.md):"
 echo "  sudo nano $PASTA/prazos.txt     # seus prazos, um por linha: AAAA-MM-DD | texto"

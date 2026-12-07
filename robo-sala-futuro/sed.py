@@ -59,6 +59,7 @@ class Sessao:
         self.menus = {"chamada": ["Frequência", "Diário de Classe", "Chamada"], "fechamento": ["Fechamento"]}
         self.menus.update(cfg.get("menus") or {})
         self.logado = False
+        self.listas = {}  # turma -> [{nome, situacao}] lida na tela da chamada (vai para o EdiProf)
 
     def __enter__(self):
         from playwright.sync_api import sync_playwright
@@ -157,6 +158,71 @@ class Sessao:
         finally:
             if visor:
                 visor.fechar(entrou=self.logado)
+
+    def tela_manual(self, parar, minutos=60, ao_entrar=None):
+        """Conectar: abre a Sala do Futuro no navegador da VM e passa a tela para o professor
+        (como um TeamViewer). O robô não clica nem digita nada; só espera ele encerrar."""
+        import tela
+        self.p.goto(self.urls["inicio"])
+        dominio = re.sub(r"^https?://([^/]+).*", r"\1", self.urls["inicio"])
+        visor = tela.Visualizador(self.pasta, self.notificar, self.log,
+                                  tunel=self.cfg.get("tunel", True)).__enter__()
+        self.log("sessao_manual_inicio")
+        fim = time.time() + minutos * 60
+        viu_login = False
+        try:
+            while time.time() < fim and not parar.is_set() and not desligado_cb():
+                if not self.logado:
+                    try:
+                        senha_visivel = self.p.locator("input[type=password]").first.is_visible()
+                        url = self.p.url
+                    except Exception:
+                        senha_visivel, url = True, ""
+                    viu_login = viu_login or senha_visivel or "gov.br" in url
+                    if viu_login and not senha_visivel and dominio in url and "login" not in url.lower():
+                        self.logado = True
+                        self.log("login_ok", modo="sessao_manual")
+                        if ao_entrar:
+                            ao_entrar()
+                parar.wait(2)
+        finally:
+            motivo = "encerrada" if parar.is_set() else ("desligado" if desligado_cb() else "tempo")
+            self.log("sessao_manual_fim", motivo=motivo, logado=self.logado)
+            # O EdiProf (site e app) fecha a tela quando vê esta mensagem.
+            self.notificar("EdiProf: sessão encerrada.")
+            visor.fechar()
+        return self.logado
+
+    def finalizar(self):
+        """Finaliza a chamada/registro da aula depois de salvar (pedido do professor).
+        Aceita a caixa de confirmação do navegador e o "Sim/Confirmar" de janelas da página."""
+        self.p.once("dialog", lambda d: d.accept())
+        if not self.clicar_por_texto(["Finalizar"], obrigatorio=False):
+            self.log("finalizar_sem_botao", print=self.captura("sem-finalizar"))
+            return False
+        self.esperar()
+        self.clicar_por_texto(["Sim", "Confirmar", "OK"], seletor=".modal button, .swal2-confirm, [role=dialog] button",
+                              obrigatorio=False)
+        self.esperar()
+        return True
+
+    def anotar_lista(self, turma, cards):
+        """Guarda nome e situação de cada estudante da turma, como a SED mostra (sem RA,
+        nascimento ou e-mail: só o que o EdiProf precisa para manter a lista em dia)."""
+        alunos = []
+        for nome, card in cards.items():
+            try:
+                bruto = normalizar(card.inner_text())
+            except Exception:
+                bruto = ""
+            situacao = bruto.replace(nome, " ")
+            situacao = re.sub(r"\b\d+\b|[-–:|]", " ", situacao)
+            try:  # nome como a SED escreve (com acento), sem o número da chamada
+                exibido = re.sub(r"^\d+\s*-\s*", "", " ".join(card.locator(".nome_aluno").first.inner_text().split()))
+            except Exception:
+                exibido = ""
+            alunos.append({"nome": exibido or nome, "situacao": re.sub(r"\s+", " ", situacao).strip()[:40]})
+        self.listas[turma] = alunos
 
     def _esperar_login(self, dominio, minutos):
         fim = time.time() + minutos * 60
@@ -303,7 +369,7 @@ class Sessao:
         return out
 
     def salvar(self):
-        # Só Salvar/Gravar. "Finalizar" pode fechar o bimestre: nunca clicado pelo robô.
+        # Só Salvar/Gravar. Finalizar é separado (finalizar()) e só a chamada usa.
         self.clicar_por_texto(["Salvar", "Gravar"])
         self.esperar()
 
@@ -313,7 +379,7 @@ class Sessao:
 def frequencia(s, pedido):
     """Escrita. pedido: turma; itens: [{data, turma?, aulas?, faltas: [nomes], conteudo?}]
     (a turma do item, quando existe, vale no lugar da do pedido: é o que vem do sincronizar)."""
-    feitos = []
+    feitos, pulados = [], []
     for item in pedido["itens"]:
         turma = item.get("turma") or pedido["turma"]
         s.ir("chamada")
@@ -321,10 +387,13 @@ def frequencia(s, pedido):
         s.escolher_data(item["data"])
         s.escolher_aulas(item.get("aulas"))
         cards = s.cards()
+        s.anotar_lista(turma, cards)
         faltas = {normalizar(n) for n in item.get("faltas", [])}
         sumidos = sorted(faltas - set(cards))
-        if sumidos:
-            raise ErroRotina(f"{item['data']}: não achei na SED: {', '.join(sumidos)}. Nada foi salvo.")
+        if sumidos:  # aluno com falta no EdiProf que a SED não mostra: não salva este dia
+            s.log("frequencia_pulada", turma=turma, data=item["data"], motivo="estudante não está na SED")
+            pulados.append(f"{turma} {item['data']}: não achei na SED {', '.join(sumidos)}")
+            continue
         for nome, card in cards.items():
             chk = card.locator('.falta_presenca_container input[type="checkbox"], input[type="checkbox"]').first
             presente = nome not in faltas
@@ -336,9 +405,11 @@ def frequencia(s, pedido):
             s.ritmo.passo("preencher conteúdo da aula")
             txt.fill(item["conteudo"])
         s.salvar()
-        s.log("frequencia_salva", turma=turma, data=item["data"], faltas=len(faltas), estudantes=len(cards))
-        feitos.append(f"{turma} {item['data']}")
-    return {"dias": feitos}
+        finalizou = s.finalizar()
+        s.log("frequencia_salva", turma=turma, data=item["data"], faltas=len(faltas), estudantes=len(cards),
+              finalizada=finalizou)
+        feitos.append(f"{turma} {item['data']}" + ("" if finalizou else " (salva, sem botão Finalizar)"))
+    return {"dias": feitos, "pulados": pulados}
 
 
 def notas(s, pedido):
@@ -480,6 +551,7 @@ def sincronizar(s, pedido):
             s.log("sincronizar_lista_nao_carregou", turma=item["turma"], data=item["data"], erro=str(e)[:200])
             faltam.append(item)
             continue
+        s.anotar_lista(item["turma"], cards)
         faltas = {normalizar(n) for n in item.get("faltas", [])}
         diferente = bool(faltas - set(cards))
         for nome, card in cards.items():
