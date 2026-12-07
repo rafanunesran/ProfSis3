@@ -7,7 +7,9 @@
 #
 # Diferente do servidor de IA, esta máquina NÃO abre porta nenhuma: só o SSH (22), que a
 # Oracle já deixa aberto, e só com chave. A região tem de ser sa-saopaulo-1 (dados no Brasil).
-# Variáveis opcionais: REDE (padrão: rede-antigravity; se não existir, usa a primeira rede
+# Sem vaga grátis ("Out of host capacity")? Repita sozinho, a cada 2 minutos:
+#   curl -fsSL .../criar-maquina-oracle.sh | TENTATIVAS=150 bash
+# Variáveis opcionais: TENTATIVAS (padrão 1), REDE (padrão: rede-antigravity; se não existir, usa a primeira rede
 # com subnet pública), NOME (padrão ediprof-robo).
 set -uo pipefail
 
@@ -43,6 +45,9 @@ if [ -n "$ID" ] && [ "$ID" != "null" ]; then
     echo "   já existe uma $NOME ligada; usando ela"
 else
     ID=""
+    TENTATIVAS="${TENTATIVAS:-1}"
+    for VEZ in $(seq 1 "$TENTATIVAS"); do
+    [ "$TENTATIVAS" -gt 1 ] && echo "   tentativa $VEZ de $TENTATIVAS ($(date +%H:%M))"
     # A1 primeiro: o Chromium precisa de memória. A E2.1.Micro (1 GB) é o plano B, com swap.
     for FORMA in VM.Standard.A1.Flex VM.Standard.E2.1.Micro; do
         IMG=$(oci compute image list -c "$C" --operating-system "Canonical Ubuntu" --operating-system-version "24.04" --shape "$FORMA" \
@@ -62,6 +67,9 @@ else
         [ -n "$MSG" ] || MSG=$(grep -v '^\s*$' ~/erro-criar-robo.txt | tail -2 | tr '\n' ' ')
         echo "   não deu: $MSG"
         ID=""
+    done
+    [ -n "$ID" ] && break
+    [ "$VEZ" -lt "$TENTATIVAS" ] && sleep 120
     done
     [ -n "$ID" ] || falha "Não consegui criar a máquina (detalhes em ~/erro-criar-robo.txt). 'Out of capacity' é falta de vaga grátis em São Paulo: tente de novo mais tarde."
 fi
