@@ -247,15 +247,25 @@ def achar(id_):
     return None, None
 
 
+class PedidoRecusado(Exception):
+    pass
+
+
 def enfileirar(arquivo):
-    pedido = json.loads(Path(arquivo).read_text(encoding="utf-8"))
+    try:
+        return enfileirar_dados(json.loads(Path(arquivo).read_text(encoding="utf-8")))
+    except PedidoRecusado as e:
+        sys.exit(str(e))
+
+
+def enfileirar_dados(pedido):
     if pedido.get("rotina") not in ROTINAS:
-        sys.exit(f"Rotina desconhecida: {pedido.get('rotina')}. Conhecidas: {', '.join(ROTINAS)}")
+        raise PedidoRecusado(f"Rotina desconhecida: {pedido.get('rotina')}. Conhecidas: {', '.join(ROTINAS)}")
     if pedido.get("uid") and str(pedido["uid"]) not in [str(x) for x in config()["uids_permitidos"]]:
         log("recusado_uid", uid=str(pedido["uid"]))
-        sys.exit(f"Pedido da conta {pedido['uid']} recusado: ela não está em uids_permitidos (config.json).")
+        raise PedidoRecusado(f"Pedido da conta {pedido['uid']} recusado: ela não está em uids_permitidos (config.json).")
     if not isinstance(pedido.get("itens"), list) or not pedido["itens"]:
-        sys.exit("O pedido precisa de uma lista 'itens' não vazia.")
+        raise PedidoRecusado("O pedido precisa de uma lista 'itens' não vazia.")
     id_ = agora().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     pedido.update(id=id_, criado=agora().isoformat(timespec="seconds"))
     if pedido["rotina"] not in ESCRITA:
@@ -388,6 +398,8 @@ def executar():
                 p.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
                 p.rename(FILA / "falhas" / p.name)
                 continue
+            if item["rotina"] == "sincronizar":
+                resultado = pos_sincronizar(item, resultado)
             item["resultado"] = resultado
             item["feito"] = agora().isoformat(timespec="seconds")
             p.write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -398,6 +410,109 @@ def executar():
         if sessao is not None:
             sessao.__exit__(None, None, None)
     log("execucao_fim")
+
+
+def pos_sincronizar(item, resultado):
+    """O que faltar na SED vira um pedido de frequência PENDENTE (só sai com confirmação),
+    e a prévia vai, cifrada, para o EdiProf mostrar com o botão Confirmar."""
+    novo = None
+    if resultado["faltam"]:
+        novo = enfileirar_dados({"rotina": "frequencia", "uid": item.get("uid"), "turma": "",
+                                 "descricao": "Aulas que faltam na SED (sincronizar)",
+                                 "origem": item["id"], "itens": resultado["faltam"]})
+        _, p = achar(novo)
+        pend = json.loads(p.read_text(encoding="utf-8"))
+        notificar_app({"tipo": "previa", "id": novo, "hash": hash_itens(pend), "itens": resultado["faltam"],
+                       "sem_aula": resultado["sem_aula"], "ja_lancadas": resultado["ja_lancadas"]})
+        notificar(f"Sincronizar: {len(resultado['faltam'])} aula(s) faltando na SED. Abra o EdiProf para conferir e confirmar.")
+    else:
+        notificar_app({"tipo": "resultado", "texto": f"Sincronizar: tudo em dia na SED ({resultado['ja_lancadas']} aula(s) conferidas)."})
+        notificar(f"Sincronizar: tudo em dia na SED ({resultado['ja_lancadas']} aula(s) conferidas).")
+    return {"pedido_frequencia": novo, "faltam": len(resultado["faltam"]),
+            "sem_aula": len(resultado["sem_aula"]), "ja_lancadas": resultado["ja_lancadas"]}
+
+
+# ---------- canal com o EdiProf (cifrado) ----------
+
+def notificar_app(dados):
+    c = config()
+    if not (c["ntfy_topico"] and c.get("chave_canal")):
+        return
+    import canal
+    try:
+        dados = dict(dados, ts=int(time.time() * 1000))
+        canal.publicar(c, "-app", canal.cifrar(c["chave_canal"], dados))
+    except Exception as e:
+        log("canal_falhou", erro=str(e))
+
+
+def tratar_mensagem_app(dados):
+    """Pedidos vindos do EdiProf. Só chegam aqui se decifraram com a chave do canal."""
+    c = config()
+    uids = [str(x) for x in c["uids_permitidos"]]
+    if uids and str(dados.get("uid")) not in uids:
+        log("recusado_uid", uid=str(dados.get("uid")), via="ediprof")
+        return
+    tipo = dados.get("tipo")
+    if tipo == "sincronizar":
+        itens = [x for x in dados.get("itens", []) if x.get("turma") and x.get("data")]
+        if not itens:
+            notificar_app({"tipo": "resultado", "texto": "Sincronizar: nenhuma aula registrada no período."})
+            return
+        id_ = enfileirar_dados({"rotina": "sincronizar", "uid": dados.get("uid"), "itens": itens,
+                                "descricao": f"Sincronizar {dados.get('periodo', '')}"})
+        notificar_app({"tipo": "resultado", "texto": f"Sincronizar recebido ({len(itens)} aula(s)). "
+                       f"O robô confere na janela {c['janela']} e pede seu login."})
+        log("pedido_ediprof", tipo=tipo, id=id_)
+    elif tipo == "confirmar":
+        estado, p = achar(str(dados.get("id", "")))
+        if estado != "pendentes":
+            notificar_app({"tipo": "resultado", "texto": "Esse pedido não está mais esperando confirmação."})
+            return
+        item = json.loads(p.read_text(encoding="utf-8"))
+        if hash_itens(item) != dados.get("hash"):
+            log("confirmacao_recusada", id=item["id"], motivo="prévia diferente da mostrada")
+            notificar_app({"tipo": "resultado", "texto": "Confirmação recusada: a prévia mudou. Sincronize de novo."})
+            return
+        item.update(confirmado=agora().isoformat(timespec="seconds"), hash_confirmado=hash_itens(item),
+                    confirmado_via="ediprof")
+        (FILA / "confirmados" / p.name).write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
+        p.unlink()
+        log("confirmado", id=item["id"], hash=item["hash_confirmado"], via="ediprof")
+        notificar_app({"tipo": "resultado", "texto": f"Confirmado. O robô lança na janela {c['janela']} e pede seu login."})
+    else:
+        return
+    executar()
+
+
+def escutar():
+    """Serviço: fica ouvindo o tópico de entrada e atende os pedidos do EdiProf."""
+    import canal
+    estado = PASTA / ".canal-ultimo"
+    vistos = set()
+    while True:
+        c = config()
+        if not (c["ntfy_topico"] and c.get("chave_canal")):
+            time.sleep(60)
+            continue
+        desde = estado.read_text().strip() if estado.exists() else "1m"
+        try:
+            for id_msg, texto in canal.escutar(c, desde):
+                estado.write_text(id_msg)
+                if id_msg in vistos:
+                    continue
+                vistos.add(id_msg)
+                try:
+                    dados = canal.decifrar(c["chave_canal"], texto)
+                except Exception:
+                    log("canal_ignorado", motivo="não decifrou ou velha")
+                    continue
+                try:
+                    tratar_mensagem_app(dados)
+                except Exception as e:
+                    log("canal_erro", erro=f"{type(e).__name__}: {e}")
+        except Exception:
+            time.sleep(15)
 
 
 # ---------- lembretes (não tocam a SEDUC) ----------
@@ -489,6 +604,10 @@ def main(args):
         cadastrar_senha_windows()
     elif cmd == "executar":
         executar()
+    elif cmd == "escutar":
+        escutar()
+    elif cmd == "chave":
+        print("Tópico:", config()["ntfy_topico"], "\nChave do canal:", config().get("chave_canal", "(sem)"))
     elif cmd == "lembretes":
         lembretes()
     else:

@@ -311,14 +311,21 @@ class Sessao:
 # ---------- rotinas ----------
 
 def frequencia(s, pedido):
-    """Escrita. pedido: turma; itens: [{data, aulas?, faltas: [nomes], conteudo?}]"""
+    """Escrita. pedido: turma; itens: [{data, turma?, aulas?, faltas: [nomes], conteudo?}]
+    (a turma do item, quando existe, vale no lugar da do pedido: é o que vem do sincronizar)."""
     feitos = []
     for item in pedido["itens"]:
+        turma = item.get("turma") or pedido["turma"]
         s.ir("chamada")
-        s.escolher_turma(pedido["turma"])
+        s.escolher_turma(turma)
         s.escolher_data(item["data"])
         s.escolher_aulas(item.get("aulas"))
-        cards = s.cards()
+        try:
+            cards = s.cards()
+        except Exception as e:  # lista não carregou: não arrisca dizer que já está lançada
+            s.log("sincronizar_lista_nao_carregou", turma=item["turma"], data=item["data"], erro=str(e)[:200])
+            faltam.append(item)
+            continue
         faltas = {normalizar(n) for n in item.get("faltas", [])}
         sumidos = sorted(faltas - set(cards))
         if sumidos:
@@ -334,8 +341,8 @@ def frequencia(s, pedido):
             s.ritmo.passo("preencher conteúdo da aula")
             txt.fill(item["conteudo"])
         s.salvar()
-        s.log("frequencia_salva", turma=pedido["turma"], data=item["data"], faltas=len(faltas), estudantes=len(cards))
-        feitos.append(item["data"])
+        s.log("frequencia_salva", turma=turma, data=item["data"], faltas=len(faltas), estudantes=len(cards))
+        feitos.append(f"{turma} {item['data']}")
     return {"dias": feitos}
 
 
@@ -398,7 +405,12 @@ def conferencia(s, pedido):
         s.ir("chamada")
         s.escolher_turma(pedido["turma"])
         s.escolher_data(item["data"])
-        cards = s.cards()
+        try:
+            cards = s.cards()
+        except Exception as e:  # lista não carregou: não arrisca dizer que já está lançada
+            s.log("sincronizar_lista_nao_carregou", turma=item["turma"], data=item["data"], erro=str(e)[:200])
+            faltam.append(item)
+            continue
         faltas = {normalizar(n) for n in item.get("faltas", [])}
         for nome, card in cards.items():
             presente = card.locator('input[type="checkbox"]').first.is_checked()
@@ -439,7 +451,46 @@ def mapear(s, pedido):
     return {"mapas": resultado}
 
 
+def sincronizar(s, pedido):
+    """Leitura. Confere, aula a aula, se a chamada e o conteúdo do EdiProf já estão na SED.
+    itens: [{turma, data, faltas, conteudo}]. Não lança nada: devolve o que falta, e o robo.py
+    transforma isso num pedido de frequência que só sai depois da confirmação do professor."""
+    faltam, sem_aula, ok = [], [], 0
+    for item in pedido["itens"]:
+        s.ir("chamada")
+        s.escolher_turma(item["turma"])
+        try:
+            s.escolher_data(item["data"])
+        except ErroRotina:
+            sem_aula.append({"turma": item["turma"], "data": item["data"]})
+            continue
+        try:
+            cards = s.cards()
+        except Exception as e:  # lista não carregou: não arrisca dizer que já está lançada
+            s.log("sincronizar_lista_nao_carregou", turma=item["turma"], data=item["data"], erro=str(e)[:200])
+            faltam.append(item)
+            continue
+        faltas = {normalizar(n) for n in item.get("faltas", [])}
+        diferente = bool(faltas - set(cards))
+        for nome, card in cards.items():
+            presente = card.locator('.falta_presenca_container input[type="checkbox"], input[type="checkbox"]').first.is_checked()
+            if presente == (nome in faltas):
+                diferente = True
+                break
+        if item.get("conteudo"):
+            txt = s.p.locator('textarea[name="o.Descricao"], textarea#conteudoAula, textarea.form-control, textarea').first
+            if txt.count() and not txt.input_value().strip():
+                diferente = True
+        if diferente:
+            faltam.append(item)
+        else:
+            ok += 1
+    s.log("sincronizar", conferidas=len(pedido["itens"]), faltam=len(faltam), sem_aula=len(sem_aula))
+    return {"faltam": faltam, "sem_aula": sem_aula, "ja_lancadas": ok}
+
+
 ROTINAS = {
+    "sincronizar": sincronizar,
     "frequencia": frequencia,          # inclui o registro do conteúdo da aula
     "notas": notas,                    # fechamento do bimestre (nota, faltas, compensadas)
     "lista_estudantes": lista_estudantes,

@@ -60,11 +60,11 @@ echo "== 3/5 Usuário robo, Python e Chromium"
 id robo >/dev/null 2>&1 || useradd --system --home "$PASTA" --shell /usr/sbin/nologin robo
 mkdir -p "$PASTA" "$CRED"
 [ -d "$PASTA/venv" ] || python3 -m venv "$PASTA/venv"
-"$PASTA/venv/bin/pip" install -q --upgrade pip playwright
+"$PASTA/venv/bin/pip" install -q --upgrade pip playwright cryptography
 PLAYWRIGHT_BROWSERS_PATH="$PASTA/navegadores" "$PASTA/venv/bin/playwright" install --with-deps chromium
 
 echo "== 4/5 Robô, atalho e agendamentos"
-for f in robo.py sed.py tela.py; do install -m 755 "$AQUI/$f" "$PASTA/$f"; done
+for f in robo.py sed.py tela.py canal.py; do install -m 755 "$AQUI/$f" "$PASTA/$f"; done
 if [ ! -f "$PASTA/config.json" ]; then
     # Login manual pela tela remota (sem senha guardada) e tópico do ntfy próprio, difícil de adivinhar.
     python3 - "$AQUI/config.exemplo.json" "$PASTA/config.json" "${UIDS:-}" <<'PYC'
@@ -73,11 +73,19 @@ c = json.load(open(sys.argv[1]))
 c["login_manual"] = True
 c["ntfy_topico"] = "ediprof-robo-" + secrets.token_hex(6)
 c["uids_permitidos"] = [u.strip() for u in sys.argv[3].split(",") if u.strip()]
+c["chave_canal"] = secrets.token_urlsafe(18)
 json.dump(c, open(sys.argv[2], "w"), indent=1, ensure_ascii=False)
 PYC
 fi
+python3 - "$PASTA/config.json" <<'PYC'
+import json, secrets, sys
+c = json.load(open(sys.argv[1]))
+if not c.get("chave_canal"):
+    c["chave_canal"] = secrets.token_urlsafe(18)
+    json.dump(c, open(sys.argv[1], "w"), indent=1, ensure_ascii=False)
+PYC
 [ -f "$PASTA/prazos.txt" ] || install -m 644 "$AQUI/prazos.exemplo.txt" "$PASTA/prazos.txt"
-chown -R robo:robo "$PASTA"; chmod 750 "$PASTA"
+chown -R robo:robo "$PASTA"; chmod 750 "$PASTA"; chmod 600 "$PASTA/config.json"  # tem a chave do canal
 # Senha da SED cifrada em repouso. Ubuntu 24.04: systemd-creds (só o serviço recebe).
 # Ubuntu 22.04 (systemd antigo, sem systemd-creds): AES-256 com chave da máquina legível só
 # pelo root e pelo usuário robo.
@@ -139,6 +147,28 @@ ProtectHome=true
 ReadWritePaths=$PASTA
 PrivateTmp=true
 X
+# Serviço que ouve os pedidos cifrados do EdiProf (Sincronizar e Confirmar). Conexão de saída.
+cat > /etc/systemd/system/ediprof-robo-escutar.service <<X
+[Unit]
+Description=EdiProf - robô: ouve os pedidos do EdiProf (canal cifrado pelo ntfy)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=robo
+Environment=ROBO_PASTA=$PASTA
+Environment=PLAYWRIGHT_BROWSERS_PATH=$PASTA/navegadores
+$LINHA_CRED
+ExecStart=$PASTA/venv/bin/python $PASTA/robo.py escutar
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$PASTA
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
+X
 cat > /etc/systemd/system/ediprof-robo-executar.timer <<'X'
 [Unit]
 Description=EdiProf - robô: tenta executar a cada 30 min (só age dentro da janela)
@@ -177,7 +207,7 @@ cat > /usr/local/bin/robo-atualizar <<X
 set -euo pipefail
 mkdir -p $PASTA/logs; cd $PASTA/codigo
 git fetch -q --depth 1 origin main && git reset -q --hard origin/main
-for f in robo.py sed.py tela.py; do
+for f in robo.py sed.py tela.py canal.py; do
     if ! cmp -s robo-sala-futuro/\$f $PASTA/\$f; then
         install -m 755 robo-sala-futuro/\$f $PASTA/\$f
         echo "{\"quando\": \"\$(date -Iseconds)\", \"evento\": \"codigo_atualizado\", \"arquivo\": \"\$f\", \"commit\": \"\$(git rev-parse --short HEAD)\"}" >> $PASTA/logs/\$(date +%Y-%m).jsonl
@@ -208,6 +238,7 @@ X
 
 systemctl daemon-reload
 systemctl enable --now ediprof-robo-executar.timer ediprof-robo-lembretes.timer ediprof-robo-atualizar.timer >/dev/null
+systemctl enable ediprof-robo-escutar.service >/dev/null; systemctl restart ediprof-robo-escutar.service
 
 echo "== 5/5 Pronto"
 robo status
@@ -220,6 +251,10 @@ echo
 echo "     $TOPICO"
 echo
 echo " É por ali que chega o link da tela de login e os avisos."
+echo
+echo " No EdiProf (Meu Perfil -> Robô da Sala do Futuro), informe:"
+echo "     Tópico: $TOPICO"
+echo "     Chave:  $(python3 -c "import json;print(json.load(open('$PASTA/config.json')).get('chave_canal',''))")"
 echo "================================================================"
 echo "Próximos passos (LEIAME.md):"
 echo "  sudo nano $PASTA/prazos.txt     # seus prazos, um por linha: AAAA-MM-DD | texto"
