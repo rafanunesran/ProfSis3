@@ -517,6 +517,7 @@ async function renderListaUsuariosAdmin() {
                             <button class="btn btn-success btn-sm" onclick="abrirBackupsUsuarioAdmin('${u.id}')" title="Ver e restaurar backups deste usuário">🛟 Backups</button>
                             <button class="btn btn-secondary btn-sm" onclick="editarUsuarioAdmin('${u.id}')" title="Alterar Perfil/Nome">✏️ Perfil</button>
                             <button class="btn ${ehContribuinte ? 'btn-success' : 'btn-secondary'} btn-sm" onclick="alternarContribuinteAdmin('${u.id}')" title="${ehContribuinte ? 'Remover marca de contribuinte' : 'Marcar como contribuinte'}">${ehContribuinte ? '💛 Contribuinte' : '💛 Marcar'}</button>
+                            <button class="btn ${u.roboSalaFuturo === true ? 'btn-warning' : 'btn-secondary'} btn-sm" onclick="alternarRoboSalaFuturoAdmin('${u.id}')" title="${u.roboSalaFuturo === true ? 'Robô da Sala do Futuro ligado nesta conta' : 'Ligar o robô da Sala do Futuro nesta conta'}">${u.roboSalaFuturo === true ? '🤖 Robô ligado' : '🤖 Robô'}</button>
                             <button class="btn btn-secondary btn-sm" onclick="definirPlanoUsuarioAdmin('${u.uid || ''}', '${(u.nome || '').replace(/'/g, "\\'")}')" title="Conceder plano de cortesia (o pagamento pelo cartão é reconhecido sozinho)">💳 Plano</button>
                             <button class="btn ${isento ? 'btn-warning' : 'btn-secondary'} btn-sm" onclick="alternarModoOnlineCompleto('${u.uid || ''}', '${(u.nome || '').replace(/'/g, "\\'")}')" title="${isento ? 'Esta conta está isenta do corte: ainda guarda dados de estudante online' : 'Isentar do corte (mantém tudo online)'}">${isento ? '🌐 Online total' : '🌐 Isentar'}</button>
                             <button class="btn btn-secondary btn-sm" onclick="definirLimiteTerminais('${u.uid || ''}', '${(u.nome || '').replace(/'/g, "\\'")}')" title="Quantas telas esta conta pode abrir ao mesmo tempo">🖥️ ${limite === 0 ? 'Ilimitado' : limite + ' tela(s)'}</button>
@@ -540,6 +541,24 @@ async function alternarContribuinteAdmin(id) {
     const u = users.find(x => String(x.id) === String(id));
     if (!u) return;
     u.contribuidor = !(u.contribuidor === true);
+    await saveData('system', 'users_list', { list: users });
+    renderListaUsuariosAdmin();
+}
+
+// Liga/desliga o robô da Sala do Futuro numa conta (pasta robo-sala-futuro/). Serve para
+// marcar quais contas são do próprio dono do robô (ele usa outras para teste). O parecer
+// SEI 015.00482917/2026-41-C01 só autoriza o uso pessoal: a máquina do robô ainda confere
+// o uid numa lista própria (config.json -> uids_permitidos) e recusa qualquer outro.
+async function alternarRoboSalaFuturoAdmin(id) {
+    const data = await getData('system', 'users_list');
+    const users = (data && data.list && Array.isArray(data.list)) ? data.list : [];
+    const u = users.find(x => String(x.id) === String(id));
+    if (!u) return;
+    const ligar = !(u.roboSalaFuturo === true);
+    if (ligar && !confirm('Ligar o robô da Sala do Futuro para ' + (u.nome || u.email) + '?\n\n' +
+        'Use só nas SUAS contas: a autorização da SEDUC é para uso pessoal, com as suas credenciais e as suas turmas.\n' +
+        'O uid desta conta também precisa estar em uids_permitidos no config.json da máquina do robô:\n\n' + (u.uid || '(conta sem uid)'))) return;
+    u.roboSalaFuturo = ligar;
     await saveData('system', 'users_list', { list: users });
     renderListaUsuariosAdmin();
 }

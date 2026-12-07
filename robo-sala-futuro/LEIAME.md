@@ -107,3 +107,19 @@ Para testar a fila sem acessar nada, use a rotina `teste`:
 echo '{"rotina":"teste","turma":"1A","descricao":"ensaio","itens":[{"estudante":"Ana","nota":8}]}' > /tmp/p.json
 robo enfileirar /tmp/p.json
 ```
+
+## Pedidos vindos do EdiProf
+
+1. **Super Admin → Usuários → 🤖 Robô**: liga o robô nas contas que são suas (as de teste
+   ficam desligadas). Quem tem o robô ligado vê, na **Chamada**, o botão
+   **🤖 Pedido para o robô (Sala do Futuro)**: ele baixa um `.json` com a chamada **já salva** do
+   dia (faltas e conteúdo da aula).
+2. Na máquina, ponha o uid de cada conta sua em `config.json` → `uids_permitidos`
+   (o Super Admin mostra o uid ao ligar). Pedido de outra conta é recusado, mesmo que o robô
+   tenha sido ligado nela por engano.
+3. Mande o arquivo para a máquina e enfileire. Pelo Cloud Shell: botão **⚙ → Upload** e depois
+   `scp -i ~/.ssh/ediprof-robo robo-frequencia-*.json ubuntu@IP:` e, na máquina,
+   `robo enfileirar ~/robo-frequencia-....json` e `robo confirmar ID`.
+
+Se o nome da turma no EdiProf for diferente do nome na SED, o pedido usa `turma.nomeSED` se
+existir; senão, o robô procura o nome do EdiProf dentro do nome da SED (ex.: "1ª série A").

@@ -3073,11 +3073,38 @@ async function renderChamada() {
         </div>
 
         <button class="btn btn-success" id="btnSalvarChamada" onclick="salvarChamadaManual()" style="width:100%; margin-top:15px; padding: 12px; font-size: 16px;">💾 Confirmar e Salvar Chamada</button>
+        ${currentUser && currentUser.roboSalaFuturo === true && !isGestor ? `<button class="btn btn-secondary" onclick="baixarPedidoRoboFrequencia()" style="width:100%; margin-top:8px;" title="Gera o arquivo do pedido para o robô da Sala do Futuro (salve a chamada antes)">🤖 Pedido para o robô (Sala do Futuro)</button>` : ''}
     `;
     document.getElementById('tabChamada').innerHTML = html;
     
     // Valida data inicial
     setTimeout(() => validarDataChamada(diasPermitidos), 100);
+}
+
+// Pedido de frequência para o robô da Sala do Futuro (pasta robo-sala-futuro/). Só aparece
+// para contas com o robô ligado no Super Admin. Usa a chamada JÁ SALVA do dia; o robô ainda
+// mostra a prévia na máquina e só lança depois da confirmação do professor.
+function baixarPedidoRoboFrequencia() {
+    const dataSel = document.getElementById('chamadaData') ? document.getElementById('chamadaData').value : getTodayString();
+    const turma = (data.turmas || []).find(t => t.id == turmaAtual) || {};
+    const estudantes = (data.estudantes || []).filter(e => e.id_turma == turmaAtual && estudanteAtivo(e));
+    const faltas = estudantes
+        .filter(e => (data.presencas || []).some(p => p.id_estudante == e.id && p.data == dataSel && p.status === 'falta'))
+        .map(e => e.nome_completo);
+    const registro = (data.registrosAula || []).find(r => r.id_turma == turmaAtual && r.data == dataSel);
+    const pedido = {
+        rotina: 'frequencia',
+        uid: currentUser.uid || currentUser.id,
+        turma: turma.nomeSED || turma.nome || '',
+        descricao: 'Chamada de ' + dataSel.split('-').reverse().join('/') + ' — ' + (turma.nome || ''),
+        itens: [{ data: dataSel, faltas: faltas, conteudo: registro ? registro.conteudo : '' }]
+    };
+    const blob = new Blob([JSON.stringify(pedido, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'robo-frequencia-' + (turma.nome || 'turma').replace(/[^\w-]+/g, '_') + '-' + dataSel + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 function validarDataChamada(diasPermitidos) {

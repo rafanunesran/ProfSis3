@@ -50,6 +50,8 @@ PADRAO = {
     "ntfy_servidor": "https://ntfy.sh",
     "avisar_dias_antes": [7, 2, 0],
     "urls": {"inicio": sed.BASE_PADRAO, "chamada": "", "fechamento": ""},
+    # Contas do EdiProf do próprio professor. Pedido com outro uid é recusado (uso pessoal).
+    "uids_permitidos": [],
 }
 
 
@@ -192,6 +194,9 @@ def enfileirar(arquivo):
     pedido = json.loads(Path(arquivo).read_text(encoding="utf-8"))
     if pedido.get("rotina") not in ROTINAS:
         sys.exit(f"Rotina desconhecida: {pedido.get('rotina')}. Conhecidas: {', '.join(ROTINAS)}")
+    if pedido.get("uid") and str(pedido["uid"]) not in [str(x) for x in config()["uids_permitidos"]]:
+        log("recusado_uid", uid=str(pedido["uid"]))
+        sys.exit(f"Pedido da conta {pedido['uid']} recusado: ela não está em uids_permitidos (config.json).")
     if not isinstance(pedido.get("itens"), list) or not pedido["itens"]:
         sys.exit("O pedido precisa de uma lista 'itens' não vazia.")
     id_ = agora().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
