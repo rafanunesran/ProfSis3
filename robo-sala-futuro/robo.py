@@ -18,7 +18,6 @@ Uso (na máquina, pelo atalho `robo`):
   robo enfileirar arquivo.json | mapear [URL] | desligar | ligar | lembretes | executar
 """
 import datetime as dt
-import fcntl
 import hashlib
 import json
 import os
@@ -31,7 +30,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sed  # noqa: E402  (só carrega o Playwright quando abre a sessão)
 
-PASTA = Path(os.environ.get("ROBO_PASTA", "/opt/ediprof-robo"))
+WINDOWS = os.name == "nt"
+PASTA = Path(os.environ.get("ROBO_PASTA") or (
+    Path(os.environ.get("LOCALAPPDATA", "~")).expanduser() / "EdiProfRobo" if WINDOWS else "/opt/ediprof-robo"))
+SENHA_WINDOWS = PASTA / "sed-login.dpapi"  # cifrada pelo Windows (DPAPI), só o seu usuário abre
 FILA = PASTA / "fila"
 ESTADOS = ("pendentes", "confirmados", "feitos", "falhas", "recusados")
 LOGS = PASTA / "logs"
@@ -164,8 +166,47 @@ class Desligado(Exception):
     pass
 
 
+def _dpapi(dados, cifrar):
+    """Cifra/decifra com a DPAPI do Windows, presa ao usuário do Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    buf = ctypes.create_string_buffer(dados, len(dados))
+    entrada, saida = BLOB(len(dados), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), BLOB()
+    crypt32 = ctypes.windll.crypt32
+    f = crypt32.CryptProtectData if cifrar else crypt32.CryptUnprotectData
+    if not f(ctypes.byref(entrada), None, None, None, None, 0x1, ctypes.byref(saida)):
+        raise OSError("DPAPI falhou")
+    try:
+        return ctypes.string_at(saida.pbData, saida.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(saida.pbData)
+
+
+def cadastrar_senha_windows():
+    import getpass
+    usuario = input("Usuário da SED: ").strip()
+    senha = getpass.getpass("Senha da SED (não aparece): ")
+    SENHA_WINDOWS.write_bytes(_dpapi(f"{usuario}\n{senha}".encode(), True))
+    log("senha_cadastrada")
+    print(f"Guardada cifrada pelo Windows em {SENHA_WINDOWS} (só o seu usuário do Windows abre).")
+
+
+def credencial_cadastrada():
+    return SENHA_WINDOWS.exists() if WINDOWS else Path("/etc/ediprof-robo/sed-login.cred").exists()
+
+
 def senha_sed():
-    """Usuário e senha da SED: só pela credencial cifrada que o systemd entrega ao serviço."""
+    """Usuário e senha da SED. Linux: credencial cifrada que o systemd entrega ao serviço.
+    Windows: arquivo cifrado pela DPAPI do usuário. Nunca em texto puro no disco."""
+    if WINDOWS:
+        if not SENHA_WINDOWS.exists():
+            return None
+        texto = _dpapi(SENHA_WINDOWS.read_bytes(), False).decode()
+        usuario, _, senha = texto.partition("\n")
+        return (usuario.strip(), senha.strip()) if senha else None
     pasta = os.environ.get("CREDENTIALS_DIRECTORY")
     if not pasta or not (Path(pasta) / "sed-login").exists():
         return None
@@ -278,8 +319,13 @@ def executar():
         return
     trava = open(PASTA / ".trava", "w")
     try:
-        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if WINDOWS:
+            import msvcrt
+            msvcrt.locking(trava.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         print("Já há uma execução em andamento (sessão única).")
         return
     if execucoes_hoje() >= c["max_execucoes_por_dia"]:
@@ -378,7 +424,7 @@ def status():
     print("Robô:", "DESLIGADO" if desligado() else "ligado")
     print("Janela:", c["janela"], "| agora:", agora().strftime("%H:%M"), "| dentro:", na_janela(c))
     print("Intervalo entre ações:", c["intervalo_segundos"], "s")
-    print("Credencial da SED cadastrada:", Path("/etc/ediprof-robo/sed-login.cred").exists())
+    print("Credencial da SED cadastrada:", credencial_cadastrada())
     print("Rotinas disponíveis:", ", ".join(ROTINAS))
     for e in ESTADOS:
         print(f"  {e}: {len(list((FILA / e).glob('*.json')))}")
@@ -421,6 +467,8 @@ def main(args):
         DESLIGADO.unlink(missing_ok=True)
         log("ligado")
         print("Robô ligado.")
+    elif cmd == "senha" and WINDOWS:
+        cadastrar_senha_windows()
     elif cmd == "executar":
         executar()
     elif cmd == "lembretes":

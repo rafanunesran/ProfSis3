@@ -366,7 +366,7 @@ def mapear(s, pedido):
         nome = f"mapa-{time.strftime('%Y%m%d-%H%M%S')}"
         d = s.pasta / "mapas"
         d.mkdir(exist_ok=True)
-        (d / f"{nome}.json").write_text(json.dumps({"url": s.p.url, "elementos": elementos}, ensure_ascii=False, indent=1))
+        (d / f"{nome}.json").write_text(json.dumps({"url": s.p.url, "elementos": elementos}, ensure_ascii=False, indent=1), encoding="utf-8")
         resultado.append({"url": s.p.url, "mapa": f"{nome}.json", "print": s.captura(nome)})
     return {"mapas": resultado}
 

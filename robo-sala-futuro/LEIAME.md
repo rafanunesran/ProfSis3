@@ -52,7 +52,31 @@ Exemplo de pedido de frequência (`robo enfileirar freq.json`, depois `robo conf
 | Só as turmas do professor; sem RA, dígito, nascimento e e-mails | só as turmas que aparecem na conta dele; da tela só se guarda o nome |
 | Rotinas novas | comunicar a COEGD com descrição e frequência; ativar só sem oposição em 5 dias úteis |
 
-## Passo a passo
+## Jeito mais simples: no seu Windows, em segundo plano
+
+Sem Oracle: o robô roda no seu computador, escondido, pelo Agendador de Tarefas. O computador
+precisa estar ligado (e com você logado no Windows) dentro da janela de horário.
+
+1. Abra o **PowerShell** (menu Iniciar → digite PowerShell → Enter; não precisa ser administrador) e cole:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/rafanunesran/ProfSis3/main/robo-sala-futuro/instalar-windows.ps1 | iex
+   ```
+
+   Se o Windows reclamar de "execução de scripts", rode antes:
+   `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` e confirme com S.
+2. Feche e abra um PowerShell **novo** e rode `robo senha` (usuário e senha da SED, cifrados
+   pela DPAPI do Windows: só o seu usuário do Windows consegue abrir).
+3. `notepad $env:LOCALAPPDATA\EdiProfRobo\config.json` e ponha os seus uids em `uids_permitidos`.
+4. Entre 19h e 23h: `robo mapear` e depois `robo executar` para conferir o login. O print fica
+   em `%LOCALAPPDATA%\EdiProfRobo\capturas`.
+5. Pedido do EdiProf: o botão **🤖 Pedido para o robô** baixa o arquivo em Downloads; rode
+   `robo enfileirar $HOME\Downloads\robo-frequencia-....json` e `robo confirmar ID`.
+
+Para tirar: Agendador de Tarefas → apague "EdiProf Robo - executar" e "EdiProf Robo - lembretes",
+e apague a pasta `%LOCALAPPDATA%\EdiProfRobo`.
+
+## Passo a passo (máquina na Oracle)
 
 ### 1. Criar a máquina (no site da Oracle)
 
