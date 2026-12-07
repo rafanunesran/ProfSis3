@@ -50,8 +50,10 @@ def nome_do_card(texto):
 class Sessao:
     """Uma única sessão de navegador por execução (sessão única do parecer)."""
 
-    def __init__(self, cfg, ritmo, credencial, pasta, log):
+    def __init__(self, cfg, ritmo, credencial, pasta, log, notificar=None):
         self.cfg, self.ritmo, self.credencial, self.pasta, self.log = cfg, ritmo, credencial, Path(pasta), log
+        self.notificar = notificar or (lambda msg: None)
+        self.tela = None
         self.urls = {"inicio": BASE_PADRAO, "chamada": "", "fechamento": ""}
         self.urls.update(cfg.get("urls") or {})
         self.menus = {"chamada": ["Frequência", "Diário de Classe", "Chamada"], "fechamento": ["Fechamento"]}
@@ -64,8 +66,19 @@ class Sessao:
         caminho = os.environ.get("ROBO_CHROMIUM")  # só para testes fora da VM
         # login_manual: janela visível, o professor entra (gov.br + "não sou robô") e o robô segue.
         self.manual = bool(self.cfg.get("login_manual"))
-        self.nav = self._pw.chromium.launch(headless=not self.manual,
-                                            **({"executable_path": caminho} if caminho else {}))
+        # Máquina sem monitor (VM): tela virtual para o navegador e, no login, a tela remota.
+        self.remota = self.manual and os.name != "nt" and not os.environ.get("DISPLAY")
+        if self.remota:
+            import tela
+            self.tela = tela.TelaVirtual().__enter__()
+        try:
+            self.nav = self._pw.chromium.launch(headless=not self.manual, env=dict(os.environ),  # leva o DISPLAY
+                                                **({"executable_path": caminho} if caminho else {}))
+        except Exception:
+            self._pw.stop()
+            if self.tela:
+                self.tela.__exit__()
+            raise
         # Sem guardar cookies em disco: login a cada execução.
         self.ctx = self.nav.new_context(locale="pt-BR", timezone_id="America/Sao_Paulo",
                                         viewport={"width": 1366, "height": 900})
@@ -79,6 +92,8 @@ class Sessao:
             self.nav.close()
         finally:
             self._pw.stop()
+            if self.tela:
+                self.tela.__exit__()
 
     # ---------- utilidades ----------
 
@@ -132,6 +147,18 @@ class Sessao:
         except Exception:
             pass
         dominio = re.sub(r"^https?://([^/]+).*", r"\1", self.urls["inicio"])
+        visor = None
+        if self.remota:
+            import tela
+            visor = tela.Visualizador(self.pasta, self.notificar, self.log,
+                                      tunel=self.cfg.get("tunel", True)).__enter__()
+        try:
+            self._esperar_login(dominio, minutos)
+        finally:
+            if visor:
+                visor.fechar()
+
+    def _esperar_login(self, dominio, minutos):
         fim = time.time() + minutos * 60
         viu_login = False
         while time.time() < fim:

@@ -366,7 +366,8 @@ def executar():
                     alvo = _SemSessao(ritmo)
                 else:
                     if sessao is None:  # uma única sessão de navegador para a execução toda
-                        sessao = sed.Sessao(c, ritmo, senha_sed(), PASTA, log).__enter__()
+                        sessao = sed.Sessao(c, ritmo, None if c.get("login_manual") else senha_sed(),
+                                               PASTA, log, notificar).__enter__()
                     alvo = sessao
                 log("rotina_inicio", id=item["id"], rotina=item["rotina"], turma=item.get("turma"))
                 resultado = ROTINAS[item["rotina"]](alvo, item)

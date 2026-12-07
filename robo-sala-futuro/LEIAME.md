@@ -52,6 +52,24 @@ Exemplo de pedido de frequência (`robo enfileirar freq.json`, depois `robo conf
 | Só as turmas do professor; sem RA, dígito, nascimento e e-mails | só as turmas que aparecem na conta dele; da tela só se guarda o nome |
 | Rotinas novas | comunicar a COEGD com descrição e frequência; ativar só sem oposição em 5 dias úteis |
 
+## Na VM, com login pela tela remota (sem senha guardada)
+
+Instalação, tudo pelo Cloud Shell da Oracle (troque o IP se for outra máquina):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rafanunesran/ProfSis3/main/robo-sala-futuro/instalar-pelo-cloudshell.sh | IP=168.138.140.190 bash
+```
+
+No fim aparece um **tópico do ntfy**: instale o app **ntfy** no celular e assine esse tópico.
+
+Como funciona o login: quando há pedido confirmado e está na janela de horário, o robô abre a
+Sala do Futuro numa tela virtual da VM e manda para o celular um **link temporário**
+(`https://....trycloudflare.com`) e uma **senha de 8 dígitos** que valem só para esse login.
+Você abre o link, digita a senha, faz o login do gov.br e o "não sou robô". O robô detecta que
+você entrou, **desliga o link** e segue sozinho. Nenhuma senha da SED fica guardada e nenhuma
+porta é aberta na VM (o túnel é de saída). Se ninguém fizer o login em 10 minutos, o pedido
+volta para `falhas` e você é avisado.
+
 ## Jeito mais simples: no seu Windows, em segundo plano
 
 Sem Oracle: o robô roda no seu computador, escondido, pelo Agendador de Tarefas. O computador

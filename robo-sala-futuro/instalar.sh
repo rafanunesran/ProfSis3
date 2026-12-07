@@ -19,7 +19,14 @@ CRED=/etc/ediprof-robo
 echo "== 1/5 Atualizações automáticas e fuso"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y unattended-upgrades python3-venv python3-pip ca-certificates curl git openssl
+apt-get install -y unattended-upgrades python3-venv python3-pip ca-certificates curl git openssl \
+    xvfb x11vnc novnc websockify
+# cloudflared: link temporário de saída para a tela de login (nenhuma porta é aberta na VM).
+if ! command -v cloudflared >/dev/null; then
+    ARQ=$(dpkg --print-architecture)
+    curl -fsSL -o /tmp/cloudflared.deb "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$ARQ.deb"
+    dpkg -i /tmp/cloudflared.deb && rm -f /tmp/cloudflared.deb
+fi
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'X'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -57,8 +64,18 @@ mkdir -p "$PASTA" "$CRED"
 PLAYWRIGHT_BROWSERS_PATH="$PASTA/navegadores" "$PASTA/venv/bin/playwright" install --with-deps chromium
 
 echo "== 4/5 Robô, atalho e agendamentos"
-install -m 755 "$AQUI/robo.py" "$PASTA/robo.py"
-[ -f "$PASTA/config.json" ] || install -m 644 "$AQUI/config.exemplo.json" "$PASTA/config.json"
+for f in robo.py sed.py tela.py; do install -m 755 "$AQUI/$f" "$PASTA/$f"; done
+if [ ! -f "$PASTA/config.json" ]; then
+    # Login manual pela tela remota (sem senha guardada) e tópico do ntfy próprio, difícil de adivinhar.
+    python3 - "$AQUI/config.exemplo.json" "$PASTA/config.json" "${UIDS:-}" <<'PYC'
+import json, secrets, sys
+c = json.load(open(sys.argv[1]))
+c["login_manual"] = True
+c["ntfy_topico"] = "ediprof-robo-" + secrets.token_hex(6)
+c["uids_permitidos"] = [u.strip() for u in sys.argv[3].split(",") if u.strip()]
+json.dump(c, open(sys.argv[2], "w"), indent=1, ensure_ascii=False)
+PYC
+fi
 [ -f "$PASTA/prazos.txt" ] || install -m 644 "$AQUI/prazos.exemplo.txt" "$PASTA/prazos.txt"
 chown -R robo:robo "$PASTA"; chmod 750 "$PASTA"
 # Senha da SED cifrada em repouso. Ubuntu 24.04: systemd-creds (só o serviço recebe).
@@ -160,7 +177,7 @@ cat > /usr/local/bin/robo-atualizar <<X
 set -euo pipefail
 mkdir -p $PASTA/logs; cd $PASTA/codigo
 git fetch -q --depth 1 origin main && git reset -q --hard origin/main
-for f in robo.py sed.py; do
+for f in robo.py sed.py tela.py; do
     if ! cmp -s robo-sala-futuro/\$f $PASTA/\$f; then
         install -m 755 robo-sala-futuro/\$f $PASTA/\$f
         echo "{\"quando\": \"\$(date -Iseconds)\", \"evento\": \"codigo_atualizado\", \"arquivo\": \"\$f\", \"commit\": \"\$(git rev-parse --short HEAD)\"}" >> $PASTA/logs/\$(date +%Y-%m).jsonl
@@ -195,6 +212,15 @@ systemctl enable --now ediprof-robo-executar.timer ediprof-robo-lembretes.timer 
 echo "== 5/5 Pronto"
 robo status
 echo
+TOPICO=$(python3 -c "import json;print(json.load(open('$PASTA/config.json')).get('ntfy_topico',''))")
+echo "================================================================"
+echo " Robô instalado. Login: pela tela remota (você entra no gov.br)."
+echo " No celular, instale o app ntfy e assine o tópico:"
+echo
+echo "     $TOPICO"
+echo
+echo " É por ali que chega o link da tela de login e os avisos."
+echo "================================================================"
 echo "Próximos passos (LEIAME.md):"
 echo "  sudo nano $PASTA/prazos.txt     # seus prazos, um por linha: AAAA-MM-DD | texto"
 echo "  sudo nano $PASTA/config.json    # tópico do ntfy para receber os lembretes no celular"
