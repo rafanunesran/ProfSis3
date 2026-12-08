@@ -77,4 +77,11 @@ class AppBridge(private val activity: Activity) {
 
     @JavascriptInterface
     fun logRoboSalaFuturo(todas: Boolean): String = RoboSalaFuturo.logPainel(activity, todas)
+
+    /** O professor confirma que uma parte já está lançada na Sala do Futuro (o robô não refaz). */
+    @JavascriptInterface
+    fun marcarFeitoRoboSalaFuturo(id: String, parte: String) {
+        RoboSalaFuturo.concluir(activity, id, parte)
+        RoboSalaFuturo.log(activity, "✔ Professor marcou $parte da aula $id como já lançada.")
+    }
 }

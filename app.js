@@ -3200,7 +3200,7 @@ function renderPainelRobo() {
         const f = feitos[t.id] || {};
         if (f[parte]) return `✅ <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Lançar de novo na próxima rodada" onclick="refazerRoboPainel('${t.id}','${parte}')">↺</button>`;
         const falha = falhas[t.id + ':' + parte];
-        if (falha) return `<span style="color:#c53030;" title="${escapeHtmlColar(falha.motivo)}">❌</span>`;
+        if (falha) return `<span style="color:#c53030;" title="${escapeHtmlColar(falha.motivo)}">❌</span>${typeof window.EdiProfApp.marcarFeitoRoboSalaFuturo === 'function' ? ` <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Já está lançado na Sala do Futuro: o robô não faz de novo" onclick="marcarFeitoRoboPainel('${t.id}','${parte}')">✔</button>` : ''}`;
         return t.fim > hhmm ? '<span title="A aula ainda não terminou">🕒</span>' : '⏳';
     };
     const origem = { dia: 'do dia', semana: 'da semana', generico: 'genérico' };
@@ -3238,7 +3238,7 @@ function renderPainelRobo() {
         </div>
         <h3 style="margin:0 0 4px;">Aulas de hoje</h3>
         ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
-            <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 aula ainda não terminou · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo)</p>`
+            <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 aula ainda não terminou · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
             : '<p style="font-size:13px;">Sem aulas na grade hoje.</p>'}
         ${motivos ? `<div style="background:#fff5f5; border:1px solid #feb2b2; border-radius:6px; padding:6px 10px; font-size:12px; margin:6px 0;"><b>Falhas de hoje</b><ul style="margin:4px 0 0 16px; padding:0;">${motivos}</ul></div>` : ''}
         <h3 style="margin:12px 0 4px;">Registro de operações</h3>
@@ -3267,6 +3267,11 @@ function recomecarRoboPainel() {
 function refazerRoboPainel(id, parte) {
     if (!confirm(`Lançar de novo a ${parte} desta aula na próxima rodada?`)) return;
     try { window.EdiProfApp.refazerRoboSalaFuturo(id, parte); } catch (x) { return; }
+    renderPainelRobo();
+}
+function marcarFeitoRoboPainel(id, parte) {
+    if (!confirm(`A ${parte} desta aula já está lançada na Sala do Futuro?\n\nO robô vai considerá-la feita e não tentar de novo.`)) return;
+    try { window.EdiProfApp.marcarFeitoRoboSalaFuturo(id, parte); } catch (x) { return; }
     renderPainelRobo();
 }
 function limparLogRoboPainel() {

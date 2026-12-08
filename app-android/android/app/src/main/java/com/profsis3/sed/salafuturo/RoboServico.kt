@@ -83,7 +83,17 @@ class RoboServico : Service() {
 
     private fun aoCarregar(v: WebView, url: String) {
         val host = android.net.Uri.parse(url).host ?: ""
-        if (host.contains("acesso.gov.br") || url.lowercase().contains("login")) { pedirLogin(); return }
+        if (host.contains("acesso.gov.br") || url.lowercase().contains("login")) {
+            // Às vezes a Sala do Futuro passa pelo login só para renovar a sessão e volta
+            // sozinha. Espera 20 s antes de pedir que o professor entre.
+            val esta = url
+            handler.postDelayed({
+                val agora = webView?.url ?: return@postDelayed
+                val h = android.net.Uri.parse(agora).host ?: ""
+                if (agora == esta || h.contains("acesso.gov.br") || agora.lowercase().contains("login")) pedirLogin()
+            }, 20_000)
+            return
+        }
         if (!host.contains("saladofuturoprofessor")) return
         v.evaluateJavascript("!!document.querySelector('a.nav-link[class*=sair]') && !document.querySelector('input[type=password]')") { dentro ->
             if (dentro == "true") {

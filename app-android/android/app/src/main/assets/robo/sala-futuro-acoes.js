@@ -30,6 +30,7 @@
     // A Sala do Futuro às vezes demora para montar a página: quando falta um elemento, o robô
     // espera (até ~35 s na mesma página) antes de dar falha. Qualquer clique zera a espera.
     var esperas = 0;
+    var pausa = 0; // passos de espera depois de escolher data ou horário
     var abriuHorarios = false; // por página (o script recomeça a cada página carregada)
     function esperar(motivo) { esperas++; if (esperas > 10) throw motivo; return 'andando'; }
     var CHAVE = 'roboSF_estado';
@@ -103,10 +104,12 @@
             return texto(a) === dia && !a.classList.contains('ui-priority-secondary');
         })[0];
         if (!alvo) {
+            if (esperas < 3) return 'esperar:calendário carregando';
             var livres = todos('.ui-datepicker-calendar a.ui-state-default').filter(function (a) { return !a.classList.contains('ui-priority-secondary'); }).map(texto);
-            return 'esperar:dia ' + dia + ' não está liberado no calendário da Sala do Futuro (dias liberados: ' + (livres.join(', ') || 'nenhum') + ')';
+            return 'esperar:a Sala do Futuro não tem aula desta turma no dia ' + dia + ' (dias liberados no calendário: ' + (livres.join(', ') || 'nenhum') + '). Confira se a grade do EdiProf bate com a da Sala do Futuro.';
         }
         clicar(alvo);
+        pausa = 2; // a Sala do Futuro recarrega horários e alunos depois da data: espera ~7 s
         return 'clicou';
     }
 
@@ -132,6 +135,7 @@
             clicar(alvo);
             if (!alvo.checked) { alvo.checked = true; alvo.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) window.jQuery(alvo).trigger('change'); }
             log(rotulo + ': horário ' + t.inicio);
+            pausa = 2; // espera a lista de alunos / os cartões carregarem
             return false;
         }
         return true;
@@ -147,7 +151,13 @@
         var rot = 'Chamada ' + t.turma + ' ' + t.inicio;
         if (url.indexOf('frequencia___lancamentodetalhes') >= 0) {
             if (s.salvou) {
-                var erro = todos('h4, .alert-danger, .swal2-title').filter(function (h) { return /ERRO|FALHA|NAO FOI/.test(texto(h)); })[0];
+                var corpoF = norm(document.body.innerText);
+                if (/COM SUCESSO/.test(corpoF) && !s.finalizou && !todos('button, a, input[type=button]').some(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })) {
+                    s.posSalvar = (s.posSalvar || 0) + 1;
+                    if (s.posSalvar >= 2) return 'feito';
+                    return 'andando';
+                }
+                var erro = todos('h4, .alert-danger, .swal2-title').filter(function (h) { var x = texto(h); return /ERRO|FALHA|NAO FOI/.test(x) && !/SUCESSO/.test(x); })[0];
                 if (erro) throw 'Sala do Futuro respondeu: ' + (erro.innerText || '').slice(0, 120);
                 var fin = todos('button, a, input[type=button]').filter(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })[0];
                 if (fin && !s.finalizou) { clicar(fin); s.finalizou = true; log(rot + ': Finalizar'); return 'andando'; }
@@ -233,7 +243,7 @@
                 // Depois do Salvar NUNCA clica de novo (evita registro duplicado): espera a
                 // confirmação ou uma mensagem de erro da Sala do Futuro.
                 var corpo = norm(document.body.innerText);
-                if (corpo.indexOf('REGISTRO SALVO') >= 0 || /SALVO COM SUCESSO|REGISTRADO COM SUCESSO/.test(corpo)
+                if (corpo.indexOf('REGISTRO SALVO') >= 0 || /COM SUCESSO/.test(corpo)
                     || todos('button').some(function (b) { return texto(b) === 'NOVO LANCAMENTO'; })) return 'feito';
                 var msgs = todos('.field-validation-error, .text-danger, .invalid-feedback, .alert-danger, .alert-warning, .swal2-html-container, .swal2-title, .toast-body, .modal.show .modal-body, [role=alert]')
                     .map(function (e) { return (e.innerText || '').trim(); }).filter(function (x) { return x; });
@@ -296,6 +306,7 @@
     }
 
     function passo() {
+        if (pausa > 0) { pausa--; return; }
         if (app('parado')) { log('Parado pela chave de parada.'); clearInterval(timer); return; }
         var tarefas = [];
         try { tarefas = JSON.parse(app('tarefas') || '[]'); } catch (e) { }
