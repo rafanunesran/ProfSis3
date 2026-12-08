@@ -23,7 +23,8 @@ import java.util.Locale
  * Fila do robô da Sala do Futuro no aparelho.
  *
  * O EdiProf (app.js, tarefasRoboSalaFuturo) manda as aulas do dia: turma, horário, faltosos e
- * texto do registro. Aqui elas ficam guardadas, e um alarme toca no fim de cada aula. No
+ * texto do registro. Aqui elas ficam guardadas, e um alarme toca 5 min antes do fim de cada aula
+ * (ou o EdiProf libera na hora, quando o professor salva a chamada: liberar). No
  * alarme o app liga o RoboServico, que lança em segundo plano (ou, se o Android não deixar começar
  * sozinho, mostra um aviso que abre com um toque). Quem preenche a página é o script
  * assets/robo/sala-futuro-acoes.js, rodado em segundo plano pelo RoboServico.
@@ -33,6 +34,7 @@ import java.util.Locale
 object RoboSalaFuturo {
     private const val PREFS = "robo_sala_futuro"
     private const val CANAL = "robo_sala_futuro"
+    private const val ANTES_DO_FIM = 5L * 60 * 1000
     private const val UM_ANO = 365L * 24 * 3600 * 1000
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -47,23 +49,46 @@ object RoboSalaFuturo {
     private fun feitos(ctx: Context): JSONObject =
         try { JSONObject(prefs(ctx).getString("feitos", "{}")) } catch (e: Exception) { JSONObject() }
 
-    private fun fimEmMs(t: JSONObject): Long {
+    private fun horaEmMs(t: JSONObject, campo: String): Long {
         return try {
             val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-            f.parse(t.optString("data") + " " + t.optString("fim"))?.time ?: 0L
+            f.parse(t.optString("data") + " " + t.optString(campo))?.time ?: 0L
         } catch (e: Exception) { 0L }
+    }
+    private fun fimEmMs(t: JSONObject) = horaEmMs(t, "fim")
+
+    /** Quando a aula pode ser lançada: 5 min antes do fim (pedido do professor, 08/12). */
+    private fun liberaEmMs(t: JSONObject): Long { val f = fimEmMs(t); return if (f == 0L) 0L else f - ANTES_DO_FIM }
+
+    private fun liberadas(ctx: Context): JSONObject =
+        try { JSONObject(prefs(ctx).getString("liberadas", "{}")) } catch (e: Exception) { JSONObject() }
+
+    /**
+     * O professor salvou a chamada no EdiProf: as aulas dessa turma nesse dia que já começaram
+     * podem ser lançadas na hora, sem esperar o fim da aula.
+     */
+    fun liberar(ctx: Context, data: String, turmaId: String) {
+        val l = liberadas(ctx)
+        l.put(data + "_" + turmaId, System.currentTimeMillis())
+        val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 7L * 24 * 3600 * 1000))
+        l.keys().asSequence().toList().forEach { if (it.take(10) < limite) l.remove(it) }
+        prefs(ctx).edit().putString("liberadas", l.toString()).apply()
+        log(ctx, "Chamada salva no EdiProf ($data): robô liberado para lançar já.")
     }
 
     /** Tarefas cuja aula já terminou e que ainda não foram concluídas. */
     fun pendentes(ctx: Context): JSONArray {
         val todas = try { JSONArray(prefs(ctx).getString("tarefas", "[]")) } catch (e: Exception) { JSONArray() }
         val f = feitos(ctx)
+        val l = liberadas(ctx)
         val agora = System.currentTimeMillis()
         val out = JSONArray()
         for (i in 0 until todas.length()) {
             val t = todas.optJSONObject(i) ?: continue
-            val fim = fimEmMs(t)
-            if (fim == 0L || fim > agora) continue
+            val libera = liberaEmMs(t)
+            if (libera == 0L) continue
+            val liberadaPeloEdi = l.has(t.optString("data") + "_" + t.optString("turmaId")) && horaEmMs(t, "inicio") <= agora
+            if (libera > agora && !liberadaPeloEdi) continue
             val estado = f.optJSONObject(t.optString("id")) ?: JSONObject()
             if (estado.optBoolean("registro") && estado.optBoolean("chamada")) continue
             t.put("feito", estado)
@@ -179,19 +204,19 @@ object RoboSalaFuturo {
             val t = todas.optJSONObject(i) ?: continue
             val e = f.optJSONObject(t.optString("id")) ?: JSONObject()
             if (e.optBoolean("registro") && e.optBoolean("chamada")) continue
-            val fim = fimEmMs(t)
-            if (fim > agora && fim < proximo) proximo = fim
+            val libera = liberaEmMs(t)
+            if (libera > agora && libera < proximo) proximo = libera
         }
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = PendingIntent.getBroadcast(ctx, 7301, Intent(ctx, RoboAlarme::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         am.cancel(pi)
         if (proximo != Long.MAX_VALUE) {
-            // 1 minuto depois do fim da aula. Alarme EXATO: além da hora certa, é o que permite ao
+            // 5 minutos antes do fim da aula. Alarme EXATO: além da hora certa, é o que permite ao
             // Android começar o serviço em segundo plano (com o celular bloqueado).
             val exato = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
-            if (exato) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 60_000, pi)
-            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 60_000, pi)
+            if (exato) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 5_000, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 5_000, pi)
         }
     }
 

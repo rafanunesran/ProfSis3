@@ -90,4 +90,11 @@ class AppBridge(private val activity: Activity) {
     fun permitirPuxarAtualizar(sim: Boolean) {
         (activity as? com.profsis3.sed.MainActivity)?.puxarPermitido = sim
     }
+
+    /** O professor salvou a chamada no EdiProf: lança essa turma já, em segundo plano. */
+    @JavascriptInterface
+    fun liberarRoboSalaFuturo(data: String, turmaId: String) {
+        RoboSalaFuturo.liberar(activity, data, turmaId)
+        activity.runOnUiThread { RoboSalaFuturo.disparar(activity) }
+    }
 }
