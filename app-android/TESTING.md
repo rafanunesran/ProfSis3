@@ -30,7 +30,12 @@ Ela não preenche nada nem injeta script de lançamento; só registra se o login
 8. **Teste de login da Sala do Futuro**: Meu Perfil › Robô › "📱 Testar login no app" →
    abre a Sala do Futuro → entrar com o gov.br → a barra verde mostra "✅ Login aceito" →
    Fechar → o Perfil mostra a data do login aceito. Se o gov.br recusar o captcha, anotar.
-9. **Crash do renderizador**: sob pressão de memória, a WebView é recriada em vez de o
+9. **Robô em segundo plano**: Perfil › Robô › "🤖 Lançar agora" → notificação fixa
+   "Robô lançando na Sala do Futuro" com o passo atual e ⛔ Parar → bloquear o celular não
+   interrompe → ao fim, aviso "concluído" ou "terminou com N falha(s)". Conferir no
+   "📋 Painel do robô" (Pausar/Retomar, Recomeçar hoje, ↺ por parte, registro com filtros).
+   Se a sessão caiu, chega a notificação para entrar com o gov.br.
+10. **Crash do renderizador**: sob pressão de memória, a WebView é recriada em vez de o
    app fechar (`onRenderProcessGone` → `recreateWebView`).
 
 ## Observação sobre o applicationId
