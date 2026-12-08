@@ -58,6 +58,7 @@ def escutar(cfg, desde):
             except ValueError:
                 continue
             if m.get("event") != "message":
+                yield None, None  # keepalive: dá a vez de conferir se o código mudou
                 continue
             texto = m.get("message", "")
             anexo = (m.get("attachment") or {}).get("url")

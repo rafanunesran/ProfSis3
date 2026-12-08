@@ -3158,17 +3158,10 @@ function renderSecaoRoboPerfil() {
     if (!area) return;
     if (!(currentUser && currentUser.roboSalaFuturo === true)) { area.innerHTML = ''; return; }
     const ok = _roboConfigurado();
-    const config = `
-        <details style="margin-top:10px;" ${ok ? '' : 'open'}>
-            <summary style="font-size:12px; color:#5f6b7f; cursor:pointer;">⚙️ ${ok ? 'Trocar a VM do robô' : 'Ligar o EdiProf ao robô'}</summary>
-            <p style="font-size:12px; color:#5f6b7f; margin:6px 0;">Abra o link que a instalação do robô mostrou, ou cole aqui o código dele.</p>
-            <input type="password" id="roboCodigoPerfil" placeholder="Código do robô" style="width:100%; margin-bottom:6px;">
-            <button class="btn btn-secondary" style="width:100%;" onclick="aplicarCodigoRobo(document.getElementById('roboCodigoPerfil').value)">💾 Salvar</button>
-        </details>`;
     area.innerHTML = `
         <hr style="border: 0; border-top: 1px solid #e3e8ef; margin: 15px 0;">
         <h3>🤖 Robô da Sala do Futuro</h3>
-        <button class="btn btn-primary" style="width:100%;" onclick="conectarSalaFuturoRobo()" ${ok ? '' : 'disabled title="Ligue o EdiProf ao robô antes"'}>🔌 Conectar Sala do Futuro</button>
+        <button class="btn btn-primary" style="width:100%;" onclick="conectarSalaFuturoRobo()">🔌 Conectar Sala do Futuro</button>
         <div id="roboStatusConexao" style="font-size:13px; margin:6px 0 0; font-weight:bold;">${_roboStatusHtml()}</div>
         ${ok ? `
         <label style="display:block; font-size:13px; margin:14px 0 4px;">Período para sincronizar:</label>
@@ -3178,8 +3171,7 @@ function renderSecaoRoboPerfil() {
             <option value="30">Últimos 30 dias</option>
         </select>
         <button class="btn btn-secondary" style="width:100%;" onclick="sincronizarRobo()">🔄 Sincronizar robô</button>
-        <p style="font-size:11px; color:#5f6b7f; margin:6px 0 0;">Confere na SED as aulas registradas aqui e mostra a prévia. Só lança (e finaliza) depois do seu Confirmar.</p>` : ''}
-        ${config}`;
+        <p style="font-size:11px; color:#5f6b7f; margin:6px 0 0;">Confere na SED as aulas registradas aqui e mostra a prévia. Só lança (e finaliza) depois do seu Confirmar.</p>` : ''}`;
 }
 
 // AES-256-GCM, chave = SHA-256(chave do canal): igual ao canal.py do robô.
@@ -3229,6 +3221,10 @@ function _roboDefinirStatus(estado) {
 }
 
 async function conectarSalaFuturoRobo() {
+    if (!_roboConfigurado()) {
+        alert('Falta ligar este EdiProf ao robô: no fim da instalação da VM aparece um link (https://ediprof.vercel.app/#robo=...). Toque nele uma vez com o EdiProf logado; vale para o site e o app.');
+        return;
+    }
     try {
         window._roboLoginDispensado = null; // se a tela já estava aberta, mostra de novo
         await _roboEnviar({ tipo: 'conectar' });

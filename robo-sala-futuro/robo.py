@@ -577,12 +577,23 @@ def tratar_mensagem_app(dados):
                        **({"estado": "nao_conectado"} if tipo == "conectar" else {})})
 
 
+def _assinatura_codigo():
+    aqui = Path(__file__).resolve().parent
+    return tuple((f, (aqui / f).stat().st_mtime) for f in ("robo.py", "sed.py", "tela.py", "canal.py")
+                 if (aqui / f).exists())
+
+
 def escutar():
-    """Serviço: fica ouvindo o tópico de entrada e atende os pedidos do EdiProf."""
+    """Serviço: fica ouvindo o tópico de entrada e atende os pedidos do EdiProf. Sai sozinho
+    quando o código é atualizado (o systemd reinicia já com a versão nova)."""
     import canal
     estado = PASTA / ".canal-ultimo"
     vistos = set()
+    codigo = _assinatura_codigo()
     while True:
+        if _assinatura_codigo() != codigo and not (_sessao_manual["fio"] and _sessao_manual["fio"].is_alive()):
+            log("escutar_reinicia", motivo="código atualizado")
+            sys.exit(0)
         c = config()
         if not (c["ntfy_topico"] and c.get("chave_canal")):
             time.sleep(60)
@@ -590,6 +601,10 @@ def escutar():
         desde = estado.read_text().strip() if estado.exists() else "1m"
         try:
             for id_msg, texto in canal.escutar(c, desde):
+                if id_msg is None:
+                    if _assinatura_codigo() != codigo:
+                        break
+                    continue
                 estado.write_text(id_msg)
                 if id_msg in vistos:
                     continue
