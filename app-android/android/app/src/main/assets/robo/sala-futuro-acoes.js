@@ -26,7 +26,11 @@
     window.__roboSF = true;
 
     var PASSO_MS = 3500;
-    var LIMITE_TENTATIVAS = 25;
+    var LIMITE_TENTATIVAS = 60;
+    // A Sala do Futuro às vezes demora para montar a página: quando falta um elemento, o robô
+    // espera (até ~35 s na mesma página) antes de dar falha. Qualquer clique zera a espera.
+    var esperas = 0;
+    function esperar(motivo) { esperas++; if (esperas > 10) throw motivo; return 'andando'; }
     var CHAVE = 'roboSF_estado';
 
     function app(nome) { try { return window.RoboApp[nome].apply(window.RoboApp, [].slice.call(arguments, 1)); } catch (e) { return null; } }
@@ -37,7 +41,7 @@
     function todos(sel, raiz) { return Array.prototype.slice.call((raiz || document).querySelectorAll(sel)).filter(visivel); }
     function texto(el) { return norm(el && (el.innerText || el.textContent)); }
     function porTexto(sel, t, raiz) { t = norm(t); return todos(sel, raiz).filter(function (e) { return texto(e) === t; })[0]; }
-    function clicar(el) { el.scrollIntoView({ block: 'center' }); el.click(); }
+    function clicar(el) { esperas = 0; el.scrollIntoView({ block: 'center' }); el.click(); }
     function preencher(el, valor) {
         var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, valor);
@@ -81,12 +85,14 @@
     var MESES = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
     function escolherDia(dataIso) {
         var p = dataIso.split('-'), ano = p[0], mes = parseInt(p[1], 10) - 1, dia = String(parseInt(p[2], 10));
+        if (!todos('.ui-datepicker-calendar').length) return 'esperando calendário';
         var selMes = todos('select.ui-datepicker-month')[0], selAno = todos('select.ui-datepicker-year')[0];
         if (selMes && selAno) {
             var mesAtual = norm(selMes.options[selMes.selectedIndex].text).slice(0, 3);
             if (mesAtual !== MESES[mes] || selAno.value !== ano) {
-                if (!escolherOpcao(selAno, function (t) { return t === ano; })) return 'sem ano ' + ano;
-                if (!escolherOpcao(selMes, function (t) { return t.slice(0, 3) === MESES[mes]; })) return 'mês não disponível';
+                if (!escolherOpcao(selAno, function (t) { return t === ano; })) return 'esperar:ano ' + ano + ' não disponível no calendário';
+                if (!escolherOpcao(selMes, function (t) { return t.slice(0, 3) === MESES[mes]; })) return 'esperar:mês não disponível no calendário';
+                esperas = 0;
                 return 'trocou mês';
             }
         }
@@ -95,7 +101,10 @@
         var alvo = todos('.ui-datepicker-calendar a.ui-state-default').filter(function (a) {
             return texto(a) === dia && !a.classList.contains('ui-priority-secondary');
         })[0];
-        if (!alvo) return 'dia ' + dia + ' não disponível';
+        if (!alvo) {
+            var livres = todos('.ui-datepicker-calendar a.ui-state-default').filter(function (a) { return !a.classList.contains('ui-priority-secondary'); }).map(texto);
+            return 'esperar:dia ' + dia + ' não está liberado no calendário da Sala do Futuro (dias liberados: ' + (livres.join(', ') || 'nenhum') + ')';
+        }
         clicar(alvo);
         return 'clicou';
     }
@@ -103,12 +112,12 @@
     // Marca no multi-select o horário que começa em t.inicio. Devolve true se já está certo.
     function escolherHorario(t, rotulo) {
         var botaoHora = todos('.multi-select-button')[0];
-        if (!botaoHora) throw 'Campo de horário não encontrado';
+        if (!botaoHora) return esperar('Campo de horário não encontrado') && false;
         if (norm(botaoHora.innerText).indexOf(t.inicio) >= 0) return true;
         var opcoes = todos('.multi-select-menuitem, .multi-select-menu label');
         if (!opcoes.length) { clicar(botaoHora); log(rotulo + ': abriu horários'); return false; }
         var op = opcoes.filter(function (o) { return norm(o.innerText).indexOf(t.inicio) >= 0; })[0];
-        if (!op) throw 'Horário ' + t.inicio + ' não aparece na Sala do Futuro';
+        if (!op) { esperar('Horário ' + t.inicio + ' não aparece na Sala do Futuro'); return false; }
         clicar(op);
         log(rotulo + ': horário ' + t.inicio);
         return false;
@@ -128,14 +137,14 @@
                 if (erro) throw 'Sala do Futuro respondeu: ' + (erro.innerText || '').slice(0, 120);
                 var fin = todos('button, a, input[type=button]').filter(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })[0];
                 if (fin && !s.finalizou) { clicar(fin); s.finalizou = true; log(rot + ': Finalizar'); return 'andando'; }
-                s.esperas = (s.esperas || 0) + 1;
-                return (s.finalizou || s.esperas >= 2) ? 'feito' : 'andando';
+                s.posSalvar = (s.posSalvar || 0) + 1;
+                return (s.finalizou || s.posSalvar >= 2) ? 'feito' : 'andando';
             }
             var dia = escolherDia(t.data);
-            if (dia !== 'ok') { if (/não|sem/.test(dia)) throw 'Data: ' + dia; log(rot + ': data (' + dia + ')'); return 'andando'; }
+            if (dia !== 'ok') return tratarDia(dia, rot);
             if (!escolherHorario(t, rot)) return 'andando';
             var cards = todos('.card_aluno1, .card_aluno');
-            if (!cards.length) { if (s.tentativas > 8) throw 'Lista de alunos não apareceu'; return 'andando'; }
+            if (!cards.length) return esperar('A lista de alunos não apareceu');
             if (todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; })) {
                 log(rot + ': já estava lançada na Sala do Futuro; não mexi.');
                 return 'feito';
@@ -160,7 +169,7 @@
             var lista = todos('.listagem-alunos')[0] || document;
             var salvar = todos('button, input[type=submit]').filter(function (b) { return /^SALVAR/.test(texto(b) || norm(b.value)); })[0]
                 || todos('button.btn-primary', lista).filter(function (b) { return !b.classList.contains('btn_falta_presenca'); }).pop();
-            if (!salvar) throw 'Botão Salvar da frequência não encontrado';
+            if (!salvar) return esperar('Botão Salvar da frequência não encontrado');
             clicar(salvar);
             s.salvou = true;
             log(rot + ': Salvar (' + faltosos.length + ' falta(s))');
@@ -170,14 +179,20 @@
             var achou = acharTurma(t);
             if (achou.el) { clicar(achou.el); log('Chamada: turma ' + t.turma + ' ' + t.disciplina); return 'andando'; }
             if (achou.ambiguo) throw 'Mais de uma turma parecida com ' + t.turma + ' ' + t.disciplina;
-            if (s.tentativas > 4) throw 'Turma ' + t.turma + ' não encontrada na lista';
-            return 'andando';
+            return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
         }
         if (url.indexOf('diario-classe__home') >= 0) {
-            if (!abrirCard('Frequência', 'Lançamento')) throw 'Card Frequência › Lançamento não encontrado';
+            if (!abrirCard('Frequência', 'Lançamento')) return esperar('Card Frequência › Lançamento não encontrado');
             return 'andando';
         }
         irParaHome();
+        return 'andando';
+    }
+
+    function tratarDia(dia, rotulo) {
+        if (dia === 'esperando calendário') return esperar('O calendário não carregou');
+        if (dia.indexOf('esperar:') === 0) return esperar('Data: ' + dia.slice(8));
+        log(rotulo + ': data (' + dia + ')');
         return 'andando';
     }
 
@@ -203,10 +218,11 @@
             var salvo = todos('h4').filter(function (h) { return texto(h) === 'REGISTRO SALVO'; })[0];
             if (salvo && s.salvou) return 'feito';
             var dia = escolherDia(t.data);
-            if (dia !== 'ok') { if (/não|sem/.test(dia)) throw 'Data: ' + dia; log('Registro ' + t.turma + ': data (' + dia + ')'); return 'andando'; }
+            if (dia !== 'ok') return tratarDia(dia, 'Registro ' + t.turma);
             var bim = todos('select[name="Model.NumeroBimestre"]')[0];
             if (bim && t.bimestre && !norm(bim.options[bim.selectedIndex].text).startsWith(String(t.bimestre))) {
-                if (!escolherOpcao(bim, function (x) { return x.indexOf(String(t.bimestre)) === 0; })) throw 'Bimestre ' + t.bimestre + ' não encontrado';
+                if (!escolherOpcao(bim, function (x) { return x.indexOf(String(t.bimestre)) === 0; })) return esperar('Bimestre ' + t.bimestre + ' não aparece na Sala do Futuro');
+                esperas = 0;
                 log('Registro ' + t.turma + ': bimestre ' + t.bimestre);
                 return 'andando';
             }
@@ -221,14 +237,14 @@
                 return 'andando';
             }
             var area = todos('textarea[name="o.Descricao"]')[0];
-            if (!area) throw 'Campo do registro não encontrado';
+            if (!area) return esperar('Campo do registro não encontrado');
             if (area.value.trim() !== t.registro.trim()) {
-                preencher(area, t.registro);
+                preencher(area, t.registro); esperas = 0;
                 log('Registro ' + t.turma + ': texto (' + t.origemRegistro + ')');
                 return 'andando';
             }
             var salvar = todos('button[type=submit]').filter(function (b) { return texto(b) === 'SALVAR'; })[0];
-            if (!salvar) throw 'Botão Salvar não encontrado';
+            if (!salvar) return esperar('Botão Salvar não encontrado');
             clicar(salvar);
             s.salvou = true;
             log('Registro ' + t.turma + ' ' + t.inicio + ': Salvar');
@@ -238,11 +254,10 @@
             var achou = acharTurma(t);
             if (achou.el) { clicar(achou.el); log('Registro: turma ' + t.turma + ' ' + t.disciplina); return 'andando'; }
             if (achou.ambiguo) throw 'Mais de uma turma parecida com ' + t.turma + ' ' + t.disciplina;
-            if (s.tentativas > 4) throw 'Turma ' + t.turma + ' não encontrada na lista';
-            return 'andando';
+            return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
         }
         if (url.indexOf('diario-classe__home') >= 0) {
-            if (!abrirCard('Registro de Aulas', 'Lançamento')) throw 'Card Registro de Aulas › Lançamento não encontrado';
+            if (!abrirCard('Registro de Aulas', 'Lançamento')) return esperar('Card Registro de Aulas › Lançamento não encontrado');
             return 'andando';
         }
         irParaHome();
@@ -262,8 +277,12 @@
                 if (!t && !feito[pp] && !falhas[tarefas[i].id + ':' + pp]) { t = tarefas[i]; parte = pp; }
             });
         }
-        if (!t) { app('terminou'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
-        if (s.atual !== t.id + ':' + parte) { s = { atual: t.id + ':' + parte, tentativas: 0, falhas: s.falhas || {} }; log('Início: ' + parte + ' ' + t.turma + ' ' + t.data + ' ' + t.inicio); }
+        if (!t) {
+            var nFalhas = Object.keys(falhas).length;
+            app('terminou', nFalhas ? '⚠️ Rodada terminou com ' + nFalhas + ' falha(s). Veja as últimas ações no Perfil do EdiProf.' : '✅ Lançamentos concluídos.');
+            clearInterval(timer); sessionStorage.removeItem(CHAVE); return;
+        }
+        if (s.atual !== t.id + ':' + parte) { esperas = 0; s = { atual: t.id + ':' + parte, tentativas: 0, falhas: s.falhas || {} }; log('Início: ' + parte + ' ' + t.turma + ' ' + t.data + ' ' + t.inicio); }
         s.tentativas++;
         try {
             if (s.tentativas > LIMITE_TENTATIVAS) throw 'Muitas tentativas sem concluir';

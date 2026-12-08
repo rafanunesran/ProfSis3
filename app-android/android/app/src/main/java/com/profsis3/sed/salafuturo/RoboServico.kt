@@ -182,8 +182,8 @@ class RoboServico : Service() {
         @JavascriptInterface fun concluir(id: String, parte: String) = RoboSalaFuturo.concluir(this@RoboServico, id, parte)
         @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) =
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
-        @JavascriptInterface fun terminou() {
-            handler.post { encerrar("✅ Lançamentos concluídos. Veja o resumo no Perfil do EdiProf.") }
+        @JavascriptInterface fun terminou(resumo: String) {
+            handler.post { encerrar(resumo.ifBlank { "Rodada terminou." }) }
         }
     }
 
