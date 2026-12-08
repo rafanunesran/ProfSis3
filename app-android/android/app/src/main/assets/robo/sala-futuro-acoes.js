@@ -450,20 +450,29 @@
         return { colunas: colunas.map(function (c) { return { nome: c.nome, data: c.data, peso: c.peso }; }), alunos: alunos };
     }
 
+    // Pedido "lancar", em duas etapas (a Sala do Futuro pede assim):
+    //  1) cadastrar: confere na tabela quais atividades já existem e cadastra TODAS as que faltam
+    //     numa janela só — preenche uma, clica "Próxima", preenche a seguinte… e "Salvar" na última;
+    //  2) notas: abre cada atividade (Notas e Edição › atividade › Lançar Nota) e lança as notas.
+    // s.fase: 'conferir' (ler a tabela) → 'cadastrar' → 'conferir' de novo → 'notas'.
     function passoNotas(j, s) {
         var url = location.pathname.toLowerCase();
         var rot = (j.tipo === 'ler' ? 'Notas (ler) ' : 'Notas ') + j.turma;
+        var ativs = j.atividades || [];
         var k = -1, a = null;
         if (j.tipo === 'lancar') {
-            (j.atividades || []).some(function (x, i) { if (!x.lancada) { k = i; a = x; return true; } return false; });
-            if (!a) return 'feito';
-            rot += ' "' + a.nome + '"';
-            if (s.k !== k) { s.k = k; s.fase = a.cadastrada ? 'notas' : 'conferir'; s.salvouCad = false; s.salvouNotas = false; s.preencheu = false; }
+            if (!s.fase) s.fase = ativs.every(function (x) { return x.cadastrada; }) ? 'notas' : 'conferir';
+            if (s.fase === 'notas') {
+                ativs.some(function (x, i) { if (!x.lancada) { k = i; a = x; return true; } return false; });
+                if (!a) return 'feito';
+                rot += ' "' + a.nome + '"';
+                if (s.k !== k) { s.k = k; s.salvouNotas = false; s.preencheu = false; s.posSalvar = 0; s.confirmou = 0; }
+            }
         }
 
         // ---- Tela de lançar as notas da atividade
         if (url.indexOf('avalicao___lancamentodetalhes') >= 0) {
-            if (j.tipo !== 'lancar') { irParaHome(); return 'andando'; }
+            if (j.tipo !== 'lancar' || s.fase !== 'notas') { irParaHome(); return 'andando'; }
             if (s.salvouNotas) {
                 var corpo = norm(document.body.innerText);
                 var erro = todos('.alert-danger, .swal2-html-container, .swal2-title, .text-danger, .field-validation-error, .toast-body, [role=alert]')
@@ -476,7 +485,6 @@
                 if (erro.length) throw 'A Sala do Futuro não aceitou as notas: ' + erro.join(' | ').slice(0, 200);
                 s.posSalvar = (s.posSalvar || 0) + 1;
                 if (s.posSalvar > 6) {
-                    // Sem mensagem: confere se os campos continuam com as notas (gravou sem avisar).
                     log(rot + ': a Sala do Futuro não mostrou mensagem depois de Salvar Notas; dou como lançada.');
                     return 'atividadeFeita';
                 }
@@ -526,23 +534,28 @@
                 s.resultado = tab;
                 return 'feito';
             }
-            var existe = tab.colunas.some(function (c) { return mesmoNome(c.nome, a.nome); });
-            if (!existe) {
-                if (a.cadastrada || s.fase === 'notas') {
+            var existe = function (x) { return tab.colunas.some(function (c) { return mesmoNome(c.nome, x.nome); }); };
+            if (s.fase === 'conferir' || s.fase === 'cadastrar') {
+                var faltam = [];
+                ativs.forEach(function (x, i) {
+                    if (existe(x)) { if (!x.cadastrada) { app('marcarNotas', j.id, i, 'cadastrada'); x.cadastrada = true; } }
+                    else faltam.push(i);
+                });
+                if (!faltam.length) { s.fase = 'notas'; log(rot + ': todas as atividades estão cadastradas; agora as notas.'); s.k = -1; irParaHome(); return 'andando'; }
+                if (s.cadastrou) {
                     if ((s.esperouTabela || 0) < 2) { s.esperouTabela = (s.esperouTabela || 0) + 1; return 'andando'; }
-                    throw 'A atividade foi cadastrada, mas não aparece na tabela da Sala do Futuro.';
+                    throw 'Cadastrei, mas não aparecem na tabela da Sala do Futuro: ' + faltam.map(function (i) { return ativs[i].nome; }).join(', ') + '.';
                 }
-                s.fase = 'cadastrar';
-                log(rot + ': ainda não existe na Sala do Futuro; vou cadastrar.');
+                s.fase = 'cadastrar'; s.fila = faltam; s.pos = 0; s.abriuCad = false;
+                log(rot + ': vou cadastrar ' + faltam.length + ' atividade(s): ' + faltam.map(function (i) { return ativs[i].nome; }).join(', '));
                 irParaHome();
                 return 'andando';
             }
-            if (!a.cadastrada) { app('marcarNotas', j.id, k, 'cadastrada'); a.cadastrada = true; }
-            s.fase = 'notas';
+            // fase notas
+            if (!existe(a)) throw 'A atividade "' + a.nome + '" não aparece na tabela da Sala do Futuro.';
             var lancar = todos('#btn_lancar_notas, button').filter(function (b) { return b.id === 'btn_lancar_notas' || /^LANCAR NOTA/.test(texto(b)); })[0];
             if (lancar) {
                 if (/ENGAJAMENTO/.test(texto(lancar))) throw 'Esta atividade na Sala do Futuro é de engajamento, não de nota.';
-                // A janela aberta precisa ser a desta atividade
                 var nomeJanela = (todos('input[name="avaliacao.DescricaoAtividade"]')[0] || {}).value;
                 if (!nomeJanela || mesmoNome(nomeJanela, a.nome)) { clicar(lancar); log(rot + ': Lançar Nota'); return 'andando'; }
             }
@@ -558,10 +571,11 @@
             var nomeCad = todos('input[name="avaliacao.DescricaoAtividade"]')[0];
             if (j.tipo === 'lancar' && s.fase === 'cadastrar' && (nomeCad || s.salvouCad)) {
                 if (s.salvouCad) {
-                    if (todos('h4.text-success').length || /COM SUCESSO|CADASTRAD/.test(norm(document.body.innerText))) {
-                        app('marcarNotas', j.id, k, 'cadastrada'); a.cadastrada = true;
-                        s.fase = 'notas'; s.salvouCad = false;
-                        log(rot + ': atividade cadastrada');
+                    var sucesso = todos('h4.text-success')[0];
+                    if (sucesso || /COM SUCESSO|CADASTRAD/.test(norm(document.body.innerText))) {
+                        var botoesOk = todos('button.btn-icon').map(function (b) { return (b.innerText || '').trim(); }).filter(function (x) { return x; });
+                        log(rot + ': cadastro salvo ("' + ((sucesso && sucesso.innerText) || '').trim().slice(0, 80) + '"' + (botoesOk.length ? '; botões: ' + botoesOk.join(' / ') : '') + ')');
+                        s.cadastrou = true; s.salvouCad = false; s.fase = 'conferir';
                         irParaHome();
                         return 'andando';
                     }
@@ -569,36 +583,50 @@
                         .map(function (e) { return (e.innerText || '').trim(); }).filter(function (x) { return x; });
                     if (errosCad.length) throw 'A Sala do Futuro não aceitou o cadastro: ' + errosCad.join(' | ').slice(0, 200);
                     s.posCad = (s.posCad || 0) + 1;
-                    if (s.posCad > 6) throw 'Cliquei em Salvar no cadastro e a Sala do Futuro não confirmou. Confira se a atividade entrou.';
+                    if (s.posCad > 6) throw 'Cliquei em Salvar no cadastro e a Sala do Futuro não confirmou. Confira se as atividades entraram.';
                     return 'andando';
                 }
+                var idx = s.fila[s.pos], at = ativs[idx];
+                var rc = rot + ' "' + at.nome + '" (' + (s.pos + 1) + '/' + s.fila.length + ')';
                 var bimCad = todos('select[name="avaliacao.Bimestre"]')[0];
-                if (bimCad && !garantirBimestre(bimCad, j.bimestre, rot)) return 'andando';
-                if (nomeCad.value !== a.nome) { preencher(nomeCad, a.nome); esperas = 0; log(rot + ': nome'); return 'andando'; }
+                if (bimCad && !garantirBimestre(bimCad, j.bimestre, rc)) return 'andando';
+                if (nomeCad.value !== at.nome) { preencher(nomeCad, at.nome); esperas = 0; log(rc + ': nome'); return 'andando'; }
                 if (!todos('.ui-datepicker-calendar').length) {
                     var campoData = todos('input.hasDatepicker, input[name*="Data"]')[0];
                     if (campoData && !s.abriuData) { s.abriuData = true; clicar(campoData); if (window.jQuery) try { window.jQuery(campoData).datepicker('show'); } catch (e) { } return 'andando'; }
                 }
                 var dia = escolherDia(j.data);
-                if (dia !== 'ok') return tratarDia(dia, rot);
+                if (dia !== 'ok') return tratarDia(dia, rc);
                 var tipo = todos('select[name="avaliacao.TipoAtividadeId"]')[0];
-                var tipoAlvo = norm(a.tipo || 'Atividade');
+                var tipoAlvo = norm(at.tipo || 'Atividade');
                 if (tipo && norm(tipo.options[tipo.selectedIndex] ? tipo.options[tipo.selectedIndex].text : '') !== tipoAlvo) {
-                    if (!escolherOpcao(tipo, function (x) { return x === tipoAlvo; })) throw 'Tipo "' + a.tipo + '" não existe na Sala do Futuro.';
-                    esperas = 0; log(rot + ': tipo ' + a.tipo); return 'andando';
+                    if (!escolherOpcao(tipo, function (x) { return x === tipoAlvo; })) throw 'Tipo "' + at.tipo + '" não existe na Sala do Futuro.';
+                    esperas = 0; log(rc + ': tipo ' + at.tipo); return 'andando';
                 }
                 var peso = todos('input[name="avaliacao.Peso"]')[0];
-                if (peso && String(parseFloat(peso.value)) !== String(a.peso)) { preencher(peso, String(a.peso)); esperas = 0; log(rot + ': peso ' + a.peso); return 'andando'; }
+                if (peso && String(parseFloat(peso.value)) !== String(at.peso)) { preencher(peso, String(at.peso)); esperas = 0; log(rc + ': peso ' + at.peso); return 'andando'; }
+                if (s.pos < s.fila.length - 1) {
+                    // Há mais para cadastrar: "Próxima" guarda esta e abre a seguinte na mesma janela.
+                    var proxima = document.getElementById('btn_proximo') || todos('button').filter(function (b) { return /^PROXIMA/.test(texto(b)); })[0];
+                    if (!proxima) return esperar('Botão "Próxima" do cadastro não encontrado');
+                    clicar(proxima);
+                    s.pos++; s.abriuData = false; pausa = 1;
+                    sessionStorage.removeItem('roboSF_dia'); // a data da próxima também precisa de clique
+                    log(rc + ': Próxima');
+                    return 'andando';
+                }
                 var salvarCad = todos('button').filter(function (b) { return texto(b) === 'SALVAR'; })[0];
                 if (!salvarCad) return esperar('Botão Salvar do cadastro não encontrado');
                 clicar(salvarCad);
                 s.salvouCad = true; s.posCad = 0;
-                log(rot + ': Salvar (cadastro)');
+                log(rc + ': Salvar (cadastro de ' + s.fila.length + ' atividade(s))');
                 return 'andando';
             }
             var linha = linhaTurmaAvaliacao(j);
             if (!linha) return 'andando';
             if (j.tipo === 'lancar' && s.fase === 'cadastrar') {
+                if (s.abriuCad) return esperar('A janela de cadastro não abriu');
+                s.abriuCad = true;
                 sessionStorage.removeItem('roboSF_dia');
                 clicar(linha.cadastrar); log(rot + ': Cadastrar'); return 'andando';
             }
@@ -619,7 +647,7 @@
             if (r === 'atividadeFeita') {
                 app('marcarNotas', j.id, s.k, 'lancada');
                 log('✅ Notas lançadas: ' + j.turma + ' "' + j.atividades[s.k].nome + '"');
-                s = { atual: s.atual, tentativas: 0, falhas: s.falhas };
+                s = { atual: s.atual, tentativas: 0, falhas: s.falhas, fase: 'notas' };
                 irParaHome();
             } else if (r === 'feito') {
                 var res = j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true };

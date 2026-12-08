@@ -18,12 +18,13 @@ const paginas = {
  <div id="modal" style="display:none"><select name="avaliacao.Bimestre"><option>Selecione ...</option><option>3º Bimestre</option><option>4º Bimestre</option></select>
  <input name="avaliacao.DescricaoAtividade" id="InputNome">${cal}
  <select name="avaliacao.TipoAtividadeId"><option>Selecione...</option><option>Avaliação</option><option>Atividade</option><option>Trabalho</option><option>Outros</option></select>
- <input type="number" name="avaliacao.Peso"><button class="btn btn-primary" onclick="salvar()">Salvar</button><button id="btn_proximo">Próxima</button></div>
+ <input type="number" name="avaliacao.Peso"><button class="btn btn-primary" onclick="salvar()">Salvar</button><button id="btn_proximo" onclick="salvar(true)">Próxima</button></div>
  <h4 class="text-success" id="ok" style="display:none">Avaliação cadastrada com sucesso</h4>
  <script>var turma; function abrir(i){turma=i;document.getElementById('modal').style.display='block'}
- function salvar(){var q=s=>document.querySelector(s);var d=db();var dia=q('.ui-datepicker-calendar a.ui-state-active');
+ function salvar(prox){var q=s=>document.querySelector(s);var d=db();var dia=q('.ui-datepicker-calendar a.ui-state-active');
   if(!dia||q('[name="avaliacao.Bimestre"]').selectedIndex<1||q('[name="avaliacao.TipoAtividadeId"]').value!=='Atividade'){alert('falta');return}
   d.atv[turma]=d.atv[turma]||[];d.atv[turma].push({nome:q('#InputNome').value,peso:q('[name="avaliacao.Peso"]').value,data:dia.textContent+'/12/2026',notas:{}});sdb(d);
+  if(prox){q('#InputNome').value='';q('[name="avaliacao.Peso"]').value='';q('[name="avaliacao.TipoAtividadeId"]').selectedIndex=0;dia.classList.remove('ui-state-active');return}
   q('#modal').style.display='none';q('#ok').style.display='block';}</script></body></html>`,
  '/diario-classe__avalicao___consulta-detalhes': `${head}<script>${db}</script><label class="form-label-dropdown">Bimestre</label><select class="form-select form-control"><option>Selecione...</option><option>3º Bimestre</option><option selected>4º Bimestre</option></select>
  <select id="ddlTipoRelatorio" class="form-select"><option>Exportar</option></select><table id="tableDiarioClasse" class="display table-diariodeclasse-avaliacao"><thead></thead><tbody></tbody></table>
@@ -53,6 +54,7 @@ const roboApp = `window.RoboApp={
   await pg.goto(ORIG + '/diario-classe__home');
   const atividades = [
     { nome: 'Pesquisa + Caderno', tipo: 'Atividade', peso: 34, notas: [{ nome: 'Ana Souza', nota: '8' }, { nome: 'Bruno Lima', nota: '6.5' }] },
+    { nome: 'Seminário', tipo: 'Atividade', peso: 33, notas: [{ nome: 'Carla Dias', nota: '9' }] },
     { nome: 'Prova', tipo: 'Atividade', peso: 33, notas: [{ nome: 'Ana Souza', nota: '7' }, { nome: 'Bruno Lima', nota: '5' }, { nome: 'Carla Dias', nota: '10' }] },
   ];
   // a 2ª já existe na turma EMA (não pode duplicar)
@@ -70,7 +72,9 @@ const roboApp = `window.RoboApp={
   const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALHOU ') + m); if (!c) process.exitCode = 1; };
   const t1 = out.db.atv[1];
   ok(!out.db.atv[0], 'turma Arte (errada) não foi tocada');
-  ok(t1.length === 3, 'cadastrou só a atividade nova (3 na turma)');
+  ok(t1.length === 4, 'cadastrou só as atividades novas (4 na turma)');
+  ok(t1.find(a => a.nome === 'Seminário') && t1.find(a => a.nome === 'Seminário').notas['CARLA DIAS'] === 9, 'Próxima: 2ª atividade cadastrada na mesma janela e com nota');
+  ok(out.log.filter(l => /: Cadastrar$/.test(l)).length === 1 && out.log.some(l => /Próxima$/.test(l)), 'uma janela de cadastro só, com Próxima');
   const pc = t1.find(a => a.nome === 'Pesquisa + Caderno');
   ok(pc && pc.peso === '34' && pc.data === '8/12/2026', 'cadastro com peso e data');
   ok(pc && pc.notas['ANA SOUZA'] === 8 && pc.notas['BRUNO LIMA'] === 6.5 && !('CARLA DIAS' in pc.notas), 'notas da nova atividade (sem nota fica em branco)');
@@ -78,7 +82,7 @@ const roboApp = `window.RoboApp={
   ok(pv.notas['ANA SOUZA'] === 7 && pv.notas['CARLA DIAS'] === 10, 'notas da atividade existente atualizadas');
   ok(out.res.L1 && out.res.L1.ok, 'pedido de lançar concluído');
   const tab = out.res.R1 && out.res.R1.tabela;
-  ok(tab && tab.colunas.length === 3 && tab.colunas[1].nome === 'Tarefa SP 1' && tab.colunas[1].peso === 10, 'leitura: colunas com nome e peso');
+  ok(tab && tab.colunas.length === 4 && tab.colunas[1].nome === 'Tarefa SP 1' && tab.colunas[1].peso === 10, 'leitura: colunas com nome e peso');
   ok(tab && tab.alunos.find(a => a.nome === 'ANA SOUZA').notas[1] === 9.5, 'leitura: nota com vírgula vira número');
   await b.close();
 })();
