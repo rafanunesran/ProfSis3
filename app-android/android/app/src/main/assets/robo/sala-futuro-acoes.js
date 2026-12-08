@@ -577,8 +577,16 @@
                     if ((s.esperouTabela || 0) < 2) { s.esperouTabela = (s.esperouTabela || 0) + 1; return 'andando'; }
                     throw 'Cadastrei, mas não aparecem na tabela da Sala do Futuro: ' + faltam.map(function (i) { return ativs[i].nome; }).join(', ') + '.';
                 }
+                // Pesos: a Sala do Futuro não deixa passar de 100%. As atividades novas dividem o
+                // que SOBRA depois das que já estão lá (Tarefa SP, as que o professor criou...).
+                var ocupado = tab.colunas.reduce(function (acc, c) { return acc + (c.peso > 0 ? c.peso : 0); }, 0);
+                var sobra = Math.round((100 - ocupado) * 100) / 100;
+                if (sobra < faltam.length) throw 'As atividades que já estão na Sala do Futuro somam ' + ocupado + '% de peso (' + tab.colunas.map(function (c) { return c.nome + ' ' + c.peso + '%'; }).join(', ') + '). Não sobra peso para cadastrar ' + faltam.length + ' atividade(s). Diminua algum peso lá ou apague uma atividade.';
+                var base = Math.floor(sobra / faltam.length), resto = Math.round(sobra - base * faltam.length);
+                s.pesos = {};
+                faltam.forEach(function (i, n) { s.pesos[i] = base + (n < resto ? 1 : 0); });
                 s.fase = 'cadastrar'; s.fila = faltam; s.pos = 0; s.abriuCad = false;
-                log(rot + ': vou cadastrar ' + faltam.length + ' atividade(s): ' + faltam.map(function (i) { return ativs[i].nome; }).join(', '));
+                log(rot + ': já há ' + ocupado + '% de peso na Sala do Futuro; vou cadastrar ' + faltam.length + ' atividade(s) dividindo ' + sobra + '%: ' + faltam.map(function (i) { return ativs[i].nome + ' (' + s.pesos[i] + '%)'; }).join(', '));
                 irParaHome();
                 return 'andando';
             }
@@ -602,10 +610,19 @@
             var nomeCad = todos('input[name="avaliacao.DescricaoAtividade"]')[0];
             if (j.tipo === 'lancar' && s.fase === 'cadastrar' && (nomeCad || s.salvouCad)) {
                 if (s.salvouCad) {
-                    var sucesso = todos('h4.text-success')[0];
-                    if (sucesso || /COM SUCESSO|CADASTRAD/.test(norm(document.body.innerText))) {
+                    // Só conta como salvo com mensagem de sucesso escrita. Antes, uma janela de AVISO
+                    // (com o botão OK e o título vazio) foi tomada por sucesso.
+                    var janelaCad = todos('.modal.show, .modal.in, .swal2-popup, [role=dialog]').filter(function (m) { return !m.querySelector('input[name="avaliacao.DescricaoAtividade"]') || !visivel(m.querySelector('input[name="avaliacao.DescricaoAtividade"]')); })[0];
+                    var textoJanela = ((janelaCad && janelaCad.innerText) || todos('h4.text-success').map(function (h) { return h.innerText; }).join(' ') || '').replace(/\s+/g, ' ').trim();
+                    var okSucesso = /SUCESSO|CADASTRAD|SALV[AO]/.test(norm(textoJanela)) || /COM SUCESSO/.test(norm(document.body.innerText));
+                    if (textoJanela && !okSucesso && !s.logouAviso) {
+                        s.logouAviso = true;
+                        diagnostico(rot + ': janela depois de Salvar o cadastro');
+                        throw 'A Sala do Futuro respondeu ao cadastro: "' + textoJanela.slice(0, 200) + '"';
+                    }
+                    if (okSucesso) {
                         var botoesOk = todos('button.btn-icon').map(function (b) { return (b.innerText || '').trim(); }).filter(function (x) { return x; });
-                        log(rot + ': cadastro salvo ("' + ((sucesso && sucesso.innerText) || '').trim().slice(0, 80) + '"' + (botoesOk.length ? '; botões: ' + botoesOk.join(' / ') : '') + ')');
+                        log(rot + ': cadastro salvo ("' + textoJanela.slice(0, 120) + '"' + (botoesOk.length ? '; botões: ' + botoesOk.join(' / ') : '') + ')');
                         s.cadastrou = true; s.salvouCad = false; s.fase = 'conferir';
                         irParaHome();
                         return 'andando';
@@ -617,7 +634,8 @@
                     if (s.posCad > 6) throw 'Cliquei em Salvar no cadastro e a Sala do Futuro não confirmou. Confira se as atividades entraram.';
                     return 'andando';
                 }
-                var idx = s.fila[s.pos], at = ativs[idx];
+                var idx = s.fila[s.pos], at = Object.assign({}, ativs[idx]);
+                if (s.pesos && s.pesos[idx] != null) at.peso = s.pesos[idx];
                 var rc = rot + ' "' + at.nome + '" (' + (s.pos + 1) + '/' + s.fila.length + ')';
                 // Cada campo é preenchido UMA vez por atividade (antes o robô comparava o valor e,
                 // se a Sala do Futuro mudasse o texto — maiúsculas, limite de letras —, preenchia

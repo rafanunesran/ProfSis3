@@ -5506,9 +5506,13 @@ function nomeAtividadeSF(grupo, k) {
     return nome.length > 40 ? nome.slice(0, 39).trim() + '…' : nome;
 }
 
-function pesosIguaisSF(n) {
-    const base = Math.floor(100 / n);
-    return Array.from({ length: n }, (_, k) => base + (k < 100 - base * n ? 1 : 0));
+// A Sala do Futuro não aceita passar de 100% de peso: as atividades da sugestão dividem o
+// que sobra depois das que já estão lá (as 🏫 trazidas, ex.: Tarefa SP). O robô confere de
+// novo na tabela da Sala do Futuro antes de cadastrar e usa o que encontrar lá.
+function pesosIguaisSF(n, total) {
+    total = total === undefined ? 100 : total;
+    const base = Math.floor(total / n);
+    return Array.from({ length: n }, (_, k) => base + (k < total - base * n ? 1 : 0));
 }
 
 function pedirLancamentoNotasSF() {
@@ -5519,7 +5523,10 @@ function pedirLancamentoNotasSF() {
     const trabalhos = trabalhosPlanilhaTrabalhos();
     const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
     if (!grupos.some(g => g.length)) return alert('Não há atividades com peso neste bimestre para resumir.');
-    const pesos = pesosIguaisSF(grupos.length);
+    const ocupado = trabalhos.filter(t => t.origemSalaFuturo).reduce((acc, t) => acc + (parseFloat(t.peso) || 0), 0);
+    const sobra = 100 - ocupado;
+    if (sobra < grupos.length) return alert(`As atividades que já estão na Sala do Futuro (🏫) somam ${ocupado}% de peso. Não sobra peso para mais ${grupos.length} atividade(s): a Sala do Futuro não deixa passar de 100%. Diminua algum peso lá, traga as notas de novo e tente outra vez.`);
+    const pesos = pesosIguaisSF(grupos.length, sobra);
     const atividades = grupos.map((g, k) => ({ nome: nomeAtividadeSF(g, k), tipo: 'Atividade', peso: pesos[k], notas: [] }));
     let comNota = 0;
     estudantesPlanilhaTrabalhos().forEach(e => {
@@ -5529,7 +5536,8 @@ function pedirLancamentoNotasSF() {
         sug.notas.forEach((n, k) => atividades[k].notas.push({ nome: e.nome_completo, nota: String(n) }));
     });
     if (!comNota) return alert('Nenhum estudante tem nota para lançar.');
-    const lista = atividades.map(a => `• "${a.nome}" (Atividade, peso ${a.peso}%)`).join('\n');
+    const lista = atividades.map(a => `• "${a.nome}" (Atividade, peso ${a.peso}%)`).join('\n')
+        + (ocupado ? `\n\n(${ocupado}% já estão ocupados pelas atividades 🏫 que vieram da Sala do Futuro; as novas dividem os ${sobra}% que sobram. O robô confere lá antes de cadastrar.)` : '');
     if (!confirm(`O robô vai lançar na Sala do Futuro, em ${turma.nome || turma.ano_serie} (${turma.disciplina || ''}), ${bim}º bimestre:\n\n${lista}\n\ncom as notas sugeridas de ${comNota} estudante(s). Atividade que já existir lá com o mesmo nome só recebe as notas.\n\nPode lançar?`)) return;
     if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
     data.notasSFEnviadas[`${turma.id}_${bim}`] = atividades.map(a => a.nome);

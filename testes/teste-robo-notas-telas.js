@@ -76,7 +76,7 @@ const roboApp = `window.RoboApp={
   ok(t1.find(a => a.nome === 'Seminário') && t1.find(a => a.nome === 'Seminário').notas['CARLA DIAS'] === 9, 'Próxima: 2ª atividade cadastrada na mesma janela e com nota');
   ok(out.log.filter(l => /: Cadastrar$/.test(l)).length === 1 && out.log.some(l => /Próxima$/.test(l)), 'uma janela de cadastro só, com Próxima');
   const pc = t1.find(a => a.nome === 'Pesquisa + Caderno');
-  ok(pc && pc.peso === '34' && pc.data === '8/12/2026', 'cadastro com peso e data');
+  ok(pc && pc.peso === '29' && t1.find(a => a.nome === 'Seminário').peso === '28' && pc.data === '8/12/2026', 'cadastro com data e pesos dividindo o que sobra (100 - 33 - 10 = 57 → 29 + 28)');
   ok(pc && pc.notas['ANA SOUZA'] === 8 && pc.notas['BRUNO LIMA'] === 6.5 && !('CARLA DIAS' in pc.notas), 'notas da nova atividade (sem nota fica em branco)');
   const pv = t1.find(a => a.nome === 'Prova');
   ok(pv.notas['ANA SOUZA'] === 7 && pv.notas['CARLA DIAS'] === 10, 'notas da atividade existente atualizadas');

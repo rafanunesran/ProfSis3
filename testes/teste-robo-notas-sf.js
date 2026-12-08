@@ -103,7 +103,7 @@ const FAKE = () => {
   const ok = (c, m) => { console.log((c ? 'OK    ' : 'FALHOU') + ' ' + m); if (!c) process.exitCode = 1; };
   ok(r.semChave && r.comChave, 'botões do robô só com a chave 🤖 do usuário');
   ok(r.pedido.tipo === 'lancar' && r.pedido.bim === 4, 'pedido de lançar no bimestre aberto');
-  ok(JSON.stringify(r.pedido.pesos) === '[34,33,33]', 'pesos somam 100: ' + r.pedido.pesos);
+  ok(JSON.stringify(r.pedido.pesos) === '[30,30,30]', 'pesos dividem o que sobra depois da 🏫 de 10%: ' + r.pedido.pesos);
   ok(r.pedido.nomes.length === 3 && r.pedido.nomes.join('|') === 'At1|At2|At3', 'nomes das colunas: ' + r.pedido.nomes.join(' | '));
   ok(r.pedido.notas.every(n => !/,\d/.test(n.replace(/,[A-Z]/g, ''))), 'notas com ponto (campo numérico): ' + r.pedido.notas.join(' / '));
   ok(r.aguardando, 'painel mostra o robô lançando');
