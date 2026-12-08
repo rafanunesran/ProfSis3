@@ -36,6 +36,12 @@
             android:name=".salafuturo.RoboAlarme"
             android:exported="false" />
 
+        <!-- Robô em segundo plano (WebView invisível, notificação fixa com botão Parar). -->
+        <service
+            android:name=".salafuturo.RoboServico"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -52,6 +58,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Aviso "aulas para lançar" do robô da Sala do Futuro (Android 13+ pede ao usuário). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Robô em segundo plano: serviço com notificação, CPU acordada com a tela bloqueada e
+         alarme na hora exata do fim da aula. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <!-- Necessaria para o UpdateChecker abrir o instalador do Android sozinho depois de
          baixar um APK mais novo (ver com.profsis3.sed.update.UpdateChecker). O Android
          ainda pede confirmacao do usuario na tela do instalador do sistema - essa

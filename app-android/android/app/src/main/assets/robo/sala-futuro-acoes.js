@@ -32,7 +32,8 @@
     function app(nome) { try { return window.RoboApp[nome].apply(window.RoboApp, [].slice.call(arguments, 1)); } catch (e) { return null; } }
     function log(t) { app('log', t); }
     function norm(s) { return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase(); }
-    function visivel(el) { if (!el) return false; var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+    // Em segundo plano a WebView não tem janela; se a página não tiver tamanho, considera tudo visível.
+    function visivel(el) { if (!el) return false; if (!window.innerWidth) return true; var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
     function todos(sel, raiz) { return Array.prototype.slice.call((raiz || document).querySelectorAll(sel)).filter(visivel); }
     function texto(el) { return norm(el && (el.innerText || el.textContent)); }
     function porTexto(sel, t, raiz) { t = norm(t); return todos(sel, raiz).filter(function (e) { return texto(e) === t; })[0]; }

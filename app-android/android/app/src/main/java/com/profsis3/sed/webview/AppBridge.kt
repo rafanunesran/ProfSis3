@@ -59,8 +59,6 @@ class AppBridge(private val activity: Activity) {
     /** Lança agora as aulas que já terminaram (botão do Perfil). */
     @JavascriptInterface
     fun rodarRoboSalaFuturo() {
-        activity.runOnUiThread {
-            activity.startActivity(Intent(activity, SalaFuturoActivity::class.java).putExtra(SalaFuturoActivity.EXTRA_EXECUTAR, true))
-        }
+        activity.runOnUiThread { com.profsis3.sed.salafuturo.RoboServico.iniciar(activity) }
     }
 }

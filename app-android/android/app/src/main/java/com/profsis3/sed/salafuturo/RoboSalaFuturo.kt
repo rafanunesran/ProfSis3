@@ -24,9 +24,9 @@ import java.util.Locale
  *
  * O EdiProf (app.js, tarefasRoboSalaFuturo) manda as aulas do dia: turma, horário, faltosos e
  * texto do registro. Aqui elas ficam guardadas, e um alarme toca no fim de cada aula. No
- * alarme o app abre a Sala do Futuro em modo "executar" (ou, se o Android não deixar abrir
+ * alarme o app liga o RoboServico, que lança em segundo plano (ou, se o Android não deixar começar
  * sozinho, mostra um aviso que abre com um toque). Quem preenche a página é o script
- * assets/robo/sala-futuro-acoes.js, injetado pela SalaFuturoActivity.
+ * assets/robo/sala-futuro-acoes.js, rodado em segundo plano pelo RoboServico.
  *
  * Também guarda o registro (log) de cada ação, por 12 meses, e a chave de parada.
  */
@@ -135,20 +135,24 @@ object RoboSalaFuturo {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         am.cancel(pi)
         if (proximo != Long.MAX_VALUE) {
-            // 1 minuto depois do fim da aula. Alarme "inexato" não precisa de permissão especial;
-            // o Android pode atrasar alguns minutos para poupar bateria.
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 60_000, pi)
+            // 1 minuto depois do fim da aula. Alarme EXATO: além da hora certa, é o que permite ao
+            // Android começar o serviço em segundo plano (com o celular bloqueado).
+            val exato = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+            if (exato) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 60_000, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 60_000, pi)
         }
     }
 
     /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
     fun disparar(ctx: Context) {
         if (parado(ctx) || pendentes(ctx).length() == 0) { agendarProximo(ctx); return }
-        val abrir = Intent(ctx, SalaFuturoActivity::class.java)
-            .putExtra(SalaFuturoActivity.EXTRA_EXECUTAR, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        try { ctx.startActivity(abrir) } catch (e: Exception) { }
-        notificar(ctx, abrir)
+        try {
+            RoboServico.iniciar(ctx)
+        } catch (e: Exception) {
+            // Android barrou começar em segundo plano: avisa, e um toque abre a tela (que liga o robô).
+            log(ctx, "Android não deixou começar sozinho: ${e.javaClass.simpleName}")
+            notificar(ctx, Intent(ctx, SalaFuturoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
         agendarProximo(ctx)
     }
 
