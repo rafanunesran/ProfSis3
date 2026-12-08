@@ -334,17 +334,18 @@ sed.desligado_cb = lambda: desligado()
 ESCRITA = set(sed.ESCRITA)
 
 
-def executar():
-    """Roda os pedidos confirmados. A trava é solta no fim, mesmo no serviço que não sai."""
+def executar(sessao_externa=None):
+    """Roda os pedidos confirmados. A trava é solta no fim, mesmo no serviço que não sai.
+    Com sessao_externa (o navegador de plantão do serviço), usa ela e não a fecha."""
     travas = []
     try:
-        return _executar(travas)
+        return _executar(travas, sessao_externa)
     finally:
         for t in travas:
             t.close()
 
 
-def _executar(travas):
+def _executar(travas, sessao_externa=None):
     c = config()
     if desligado():
         log("execucao_bloqueada", motivo="desligado")
@@ -354,18 +355,12 @@ def _executar(travas):
         log("execucao_bloqueada", motivo="fora da janela", janela=c["janela"])
         print(f"Fora da janela de horário ({c['janela']}).")
         return f"fora da janela {c['janela']}"
-    trava = open(PASTA / ".trava", "w")
-    travas.append(trava)
-    try:
-        if WINDOWS:
-            import msvcrt
-            msvcrt.locking(trava.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        print("Já há uma execução em andamento (sessão única).")
-        return "já há uma execução em andamento; o pedido roda em seguida"
+    if sessao_externa is None:  # o plantão já segura a trava
+        trava = open(PASTA / ".trava", "w")
+        travas.append(trava)
+        if not travar(trava):
+            print("Já há uma execução em andamento (sessão única).")
+            return "já há uma execução em andamento; o pedido roda em seguida"
     if execucoes_hoje() >= c["max_execucoes_por_dia"]:
         log("execucao_bloqueada", motivo="limite diário")
         return f"limite de {c['max_execucoes_por_dia']} execuções por dia atingido"
@@ -373,8 +368,8 @@ def _executar(travas):
     if not pedidos:
         return
     log("execucao_inicio", pedidos=len(pedidos))
-    ritmo = Ritmo(c["intervalo_segundos"])
-    sessao = None
+    ritmo = sessao_externa.ritmo if sessao_externa is not None else Ritmo(c["intervalo_segundos"])
+    sessao = sessao_externa
     try:
         for p in pedidos:
             item = json.loads(p.read_text(encoding="utf-8"))
@@ -435,7 +430,8 @@ def _executar(travas):
             try:
                 enviar_listas(sessao)
             finally:
-                sessao.__exit__(None, None, None)
+                if sessao_externa is None:
+                    sessao.__exit__(None, None, None)
     log("execucao_fim")
 
 
@@ -473,44 +469,170 @@ def notificar_app(dados):
         log("canal_falhou", erro=str(e))
 
 
-_sessao_manual = {"fio": None, "parar": None}
-
-
-def sessao_manual(parar):
-    """Conectar pelo EdiProf: abre a Sala do Futuro no navegador da VM e entrega a tela ao
-    professor. Ele faz tudo à mão; o robô não clica nem digita. Usa a mesma trava (sessão única)."""
-    c = config()
-    if desligado():
-        notificar_app({"tipo": "resultado", "estado": "nao_conectado", "texto": "O robô está desligado (kill switch)."})
-        return
-    trava = open(PASTA / ".trava", "w")
-    entrou = False
+def travar(arquivo):
     try:
-        try:
-            if WINDOWS:
-                import msvcrt
-                msvcrt.locking(trava.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        if WINDOWS:
+            import msvcrt
+            msvcrt.locking(arquivo.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(arquivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+class Plantao:
+    """Navegador de plantão do serviço: fica aberto e logado na Sala do Futuro para o professor
+    não precisar entrar toda hora. Uma única sessão (segura a trava enquanto existe).
+    Fecha sozinho depois de 48 h sem uso, quando a Sala do Futuro pede login de novo, ou com
+    o botão de desligar. Tudo que mexe no navegador roda nesta thread (o Playwright exige)."""
+
+    def __init__(self):
+        import queue
+        import threading
+        self.fila = queue.Queue()
+        self.parar_tela = threading.Event()
+        self.sessao = None
+        self.trava = None
+        self.ultimo_uso = 0.0
+        self.tela_aberta = False
+        threading.Thread(target=self._rodar, daemon=True).start()
+
+    def pedir(self, tarefa):
+        if tarefa == "fechar_tela":
+            self.parar_tela.set()
+        elif tarefa == "conectar" and self.tela_aberta:
+            notificar_app({"tipo": "resultado", "texto": "A tela da Sala do Futuro já está aberta."})
+        else:
+            self.fila.put(tarefa)
+
+    def ocupado(self):
+        return self.tela_aberta or not self.fila.empty()
+
+    # ----- dentro da thread -----
+    def _abrir(self):
+        if self.sessao is not None:
+            return True
+        self.trava = open(PASTA / ".trava", "w")
+        if not travar(self.trava):
+            self.trava.close()
+            self.trava = None
             notificar_app({"tipo": "resultado", "estado": "nao_conectado",
-                           "texto": "O robô está lançando agora. Tente conectar em alguns minutos."})
+                           "texto": "O robô está lançando agora. Tente em alguns minutos."})
+            return False
+        c = config()
+        self.sessao = sed.Sessao(dict(c, login_manual=True), Ritmo(c["intervalo_segundos"]), None,
+                                 PASTA, log, notificar).__enter__()
+        log("plantao_aberto")
+        return True
+
+    def _fechar(self, estado, texto):
+        if self.sessao is not None:
+            try:
+                self.sessao.__exit__(None, None, None)
+            except Exception:
+                pass
+            self.sessao = None
+            log("plantao_fechado", motivo=texto)
+            notificar_app({"tipo": "resultado", "estado": estado, "texto": texto})
+        if self.trava:
+            self.trava.close()
+            self.trava = None
+
+    def _conectar(self):
+        if not self._abrir():
             return
-        notificar_app({"tipo": "resultado", "estado": "conectando",
-                       "texto": "Abrindo a Sala do Futuro na VM... a tela aparece aqui em alguns segundos."})
-        cfg = dict(c, login_manual=True)
-        with sed.Sessao(cfg, Ritmo(c["intervalo_segundos"]), None, PASTA, log, notificar) as s:
-            entrou = s.tela_manual(parar, minutos=int(c.get("sessao_minutos", 60)),
-                                   ao_entrar=lambda: notificar_app({"tipo": "resultado", "estado": "conectado",
-                                                                    "texto": "✅ Conectado à Sala do Futuro."}))
-    except Exception as e:
-        log("sessao_manual_falhou", erro=f"{type(e).__name__}: {e}")
-        notificar_app({"tipo": "resultado", "texto": f"Não consegui abrir a tela: {str(e)[:200]}"})
-    finally:
-        trava.close()
-        notificar_app({"tipo": "resultado", "estado": "desconectado" if entrou else "nao_conectado",
-                       "texto": "Sessão da Sala do Futuro encerrada."})
+        self.ultimo_uso = time.time()
+        self.parar_tela.clear()
+        self.tela_aberta = True
+        if not self.sessao.logado:
+            notificar_app({"tipo": "resultado", "estado": "conectando",
+                           "texto": "Abrindo a Sala do Futuro na VM... a tela aparece aqui em alguns segundos."})
+        try:
+            self.sessao.tela_manual(self.parar_tela, minutos=int(config().get("tela_minutos", 120)),
+                                    ao_entrar=lambda: notificar_app({"tipo": "resultado", "estado": "conectado",
+                                                                     "texto": "✅ Conectado à Sala do Futuro."}))
+        finally:
+            self.tela_aberta = False
+            self.ultimo_uso = time.time()
+        if not self.sessao.logado:
+            self._fechar("nao_conectado", "Login não concluído. Toque em Conectar para tentar de novo.")
+        else:
+            notificar_app({"tipo": "resultado", "estado": "conectado",
+                           "texto": "Tela fechada. O robô continua conectado (fecha sozinho após 48 h sem uso)."})
+
+    def _executar(self):
+        if not (FILA / "confirmados").exists() or not any((FILA / "confirmados").glob("*.json")):
+            return
+        if self.sessao is None or not self.sessao.logado:
+            if self.sessao is None and not self._abrir():
+                return
+            # sem login: o próprio robô abre a tela e espera o professor (entrar_manual)
+        elif not self.sessao.ainda_logado():
+            notificar_app({"tipo": "resultado", "estado": "nao_conectado",
+                           "texto": "A Sala do Futuro pediu login de novo. Toque em Conectar quando quiser."})
+        self.ultimo_uso = time.time()
+        motivo = executar(self.sessao)
+        if motivo:
+            notificar_app({"tipo": "resultado", "texto": f"O robô não rodou agora: {motivo}."})
+        self.ultimo_uso = time.time()
+        if self.sessao is not None and self.sessao.logado:
+            notificar_app({"tipo": "resultado", "estado": "conectado", "texto": "Robô terminou; continua conectado."})
+
+    def _rodar(self):
+        import queue
+        conferir = float(config().get("conferir_minutos", 20)) * 60
+        proxima_conferencia = time.time() + conferir
+        proxima_execucao = time.time() + 30 * 60
+        while True:
+            try:
+                tarefa = self.fila.get(timeout=min(30, conferir / 2))
+            except queue.Empty:
+                tarefa = None
+            try:
+                (PASTA / ".plantao-vivo").write_text(str(int(time.time())))
+            except Exception:
+                pass
+            try:
+                if desligado():
+                    self._fechar("desconectado", "Robô desligado (kill switch).")
+                    continue
+                if tarefa == "conectar":
+                    self._conectar()
+                elif tarefa == "executar":
+                    self._executar()
+                elif tarefa == "desconectar":
+                    self._fechar("desconectado", "Desconectado da Sala do Futuro.")
+                if self.sessao is None:
+                    continue
+                horas = float(config().get("desligar_apos_horas", 48))
+                if time.time() - self.ultimo_uso > horas * 3600:
+                    self._fechar("desconectado", f"Desconectado: {horas:g} h sem uso.")
+                    continue
+                if time.time() >= proxima_execucao:
+                    proxima_execucao = time.time() + 30 * 60
+                    if na_janela(config()):
+                        self._executar()
+                if self.sessao is not None and time.time() >= proxima_conferencia:
+                    # Mantém a sessão viva e percebe quando a Sala do Futuro derruba o login:
+                    # uma abertura da página inicial a cada 20 min, sem clicar em nada.
+                    proxima_conferencia = time.time() + conferir
+                    if self.sessao.logado and not self.sessao.ainda_logado():
+                        self._fechar("nao_conectado", "A Sala do Futuro pediu login de novo. Toque em Conectar.")
+            except Exception as e:
+                log("plantao_erro", erro=f"{type(e).__name__}: {e}"[:300])
+                self._fechar("nao_conectado", f"O navegador do robô parou: {str(e)[:150]}")
+
+
+_plantao = None
+
+
+def plantao():
+    global _plantao
+    if _plantao is None:
+        _plantao = Plantao()
+    return _plantao
 
 
 def enviar_listas(sessao):
@@ -530,18 +652,15 @@ def tratar_mensagem_app(dados):
         return
     tipo = dados.get("tipo")
     if tipo == "conectar":
-        if _sessao_manual["fio"] and _sessao_manual["fio"].is_alive():
-            notificar_app({"tipo": "resultado", "texto": "A tela da Sala do Futuro já está aberta."})
-            return
-        import threading
-        _sessao_manual["parar"] = threading.Event()
-        _sessao_manual["fio"] = threading.Thread(target=sessao_manual, args=(_sessao_manual["parar"],), daemon=True)
-        _sessao_manual["fio"].start()
+        plantao().pedir("conectar")
         log("pedido_ediprof", tipo=tipo)
         return
+    elif tipo == "fechar_tela":
+        plantao().pedir("fechar_tela")
+        return
     elif tipo == "desconectar":
-        if _sessao_manual["parar"]:
-            _sessao_manual["parar"].set()
+        plantao().pedir("fechar_tela")
+        plantao().pedir("desconectar")
         return
     elif tipo == "sincronizar":
         itens = [x for x in dados.get("itens", []) if x.get("turma") and x.get("data")]
@@ -568,13 +687,10 @@ def tratar_mensagem_app(dados):
         (FILA / "confirmados" / p.name).write_text(json.dumps(item, ensure_ascii=False, indent=1), encoding="utf-8")
         p.unlink()
         log("confirmado", id=item["id"], hash=item["hash_confirmado"], via="ediprof")
-        notificar_app({"tipo": "resultado", "texto": f"Confirmado. O robô lança na janela {c['janela']} e pede seu login."})
+        notificar_app({"tipo": "resultado", "texto": f"Confirmado. O robô lança na janela {c['janela']} (se não estiver conectado, pede seu login)."})
     else:
         return
-    motivo = executar()
-    if motivo:
-        notificar_app({"tipo": "resultado", "texto": f"O robô não rodou agora: {motivo}.",
-                       **({"estado": "nao_conectado"} if tipo == "conectar" else {})})
+    plantao().pedir("executar")
 
 
 def _assinatura_codigo():
@@ -590,8 +706,13 @@ def escutar():
     estado = PASTA / ".canal-ultimo"
     vistos = set()
     codigo = _assinatura_codigo()
+    plantao()  # liga o navegador de plantão (só abre o Chromium quando for usado)
+
+    def deve_reiniciar():
+        # Não reinicia com o navegador logado: espera ele fechar (uso ou 48 h sem uso).
+        return _assinatura_codigo() != codigo and not (_plantao and (_plantao.ocupado() or _plantao.sessao))
     while True:
-        if _assinatura_codigo() != codigo and not (_sessao_manual["fio"] and _sessao_manual["fio"].is_alive()):
+        if deve_reiniciar():
             log("escutar_reinicia", motivo="código atualizado")
             sys.exit(0)
         c = config()
@@ -602,7 +723,7 @@ def escutar():
         try:
             for id_msg, texto in canal.escutar(c, desde):
                 if id_msg is None:
-                    if _assinatura_codigo() != codigo:
+                    if deve_reiniciar():
                         break
                     continue
                 estado.write_text(id_msg)
@@ -710,7 +831,11 @@ def main(args):
     elif cmd == "senha" and WINDOWS:
         cadastrar_senha_windows()
     elif cmd == "executar":
-        executar()
+        vivo = PASTA / ".plantao-vivo"
+        if vivo.exists() and time.time() - vivo.stat().st_mtime < 120:
+            print("O serviço (escutar) está no ar e cuida da fila com o navegador de plantão.")
+        else:
+            executar()
     elif cmd == "escutar":
         escutar()
     elif cmd == "chave":

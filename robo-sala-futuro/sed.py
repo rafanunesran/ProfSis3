@@ -159,15 +159,44 @@ class Sessao:
             if visor:
                 visor.fechar(entrou=self.logado)
 
+    def pede_login(self):
+        """True se a Sala do Futuro está pedindo login (sessão caiu ou nunca entrou)."""
+        try:
+            url = self.p.url or ""
+            senha = self.p.locator("input[type=password]").first.is_visible()
+        except Exception:
+            return True
+        dominio = re.sub(r"^https?://([^/]+).*", r"\1", self.urls["inicio"])
+        return senha or "gov.br" in url or "login" in url.lower() or dominio not in url
+
+    def ainda_logado(self):
+        """Confere, com uma única abertura da página inicial, se a sessão continua valendo."""
+        if not self.logado:
+            return False
+        self.ritmo.passo("conferir se a sessão continua aberta")
+        try:
+            self.p.goto(self.urls["inicio"])
+            self.esperar()
+        except Exception:
+            pass
+        if self.pede_login():
+            self.logado = False
+            self.log("sessao_caiu")
+        return self.logado
+
     def tela_manual(self, parar, minutos=60, ao_entrar=None):
-        """Conectar: abre a Sala do Futuro no navegador da VM e passa a tela para o professor
-        (como um TeamViewer). O robô não clica nem digita nada; só espera ele encerrar."""
+        """Conectar: mostra ao professor a tela do navegador da VM (como um TeamViewer). Se
+        ainda não entrou, abre a Sala do Futuro para o login. O robô não clica nem digita; só
+        espera ele fechar a tela. O navegador continua aberto (e logado) depois."""
         import tela
-        self.p.goto(self.urls["inicio"])
+        if not self.logado:
+            self.p.goto(self.urls["inicio"])
         dominio = re.sub(r"^https?://([^/]+).*", r"\1", self.urls["inicio"])
         visor = tela.Visualizador(self.pasta, self.notificar, self.log,
                                   tunel=self.cfg.get("tunel", True)).__enter__()
-        self.log("sessao_manual_inicio")
+        self.log("tela_aberta", logado=self.logado)
+        if self.logado and ao_entrar:
+            ao_entrar()
         fim = time.time() + minutos * 60
         viu_login = False
         try:
@@ -181,13 +210,12 @@ class Sessao:
                     viu_login = viu_login or senha_visivel or "gov.br" in url
                     if viu_login and not senha_visivel and dominio in url and "login" not in url.lower():
                         self.logado = True
-                        self.log("login_ok", modo="sessao_manual")
+                        self.log("login_ok", modo="tela")
                         if ao_entrar:
                             ao_entrar()
                 parar.wait(2)
         finally:
-            motivo = "encerrada" if parar.is_set() else ("desligado" if desligado_cb() else "tempo")
-            self.log("sessao_manual_fim", motivo=motivo, logado=self.logado)
+            self.log("tela_fechada", motivo="fechada" if parar.is_set() else "tempo", logado=self.logado)
             # O EdiProf (site e app) fecha a tela quando vê esta mensagem.
             self.notificar("EdiProf: sessão encerrada.")
             visor.fechar()

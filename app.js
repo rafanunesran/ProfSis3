@@ -3163,6 +3163,7 @@ function renderSecaoRoboPerfil() {
         <h3>🤖 Robô da Sala do Futuro</h3>
         <button class="btn btn-primary" style="width:100%;" onclick="conectarSalaFuturoRobo()">🔌 Conectar Sala do Futuro</button>
         <div id="roboStatusConexao" style="font-size:13px; margin:6px 0 0; font-weight:bold;">${_roboStatusHtml()}</div>
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Fica conectado até 48 h sem uso, ou até a Sala do Futuro pedir login de novo. <a href="#" onclick="desconectarRobo(); return false;">Desconectar agora</a></p>
         ${ok ? `
         <label style="display:block; font-size:13px; margin:14px 0 4px;">Período para sincronizar:</label>
         <select id="roboPeriodoPerfil" style="width:100%; margin-bottom:6px;">
@@ -3209,15 +3210,20 @@ function _roboStatusHtml() {
     try { st = JSON.parse(localStorage.getItem(ROBO_STATUS_CHAVE) || 'null'); } catch (e) { }
     if (!st) return '<span style="color:#5f6b7f;">⚪ Não conectado (nenhum teste ainda)</span>';
     const hora = new Date(st.ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    if (st.estado === 'conectado') return `<span style="color:#2f855a;">🟢 Conectado (desde ${hora})</span>`;
+    if (st.estado === 'conectado') return `<span style="color:#2f855a;">🟢 Conectado (${hora})</span>`;
     if (st.estado === 'conectando') return `<span style="color:#b7791f;">🟡 Conectando... (${hora})</span>`;
-    if (st.estado === 'desconectado') return `<span style="color:#5f6b7f;">⚪ Desconectado (sessão encerrada ${hora})</span>`;
+    if (st.estado === 'desconectado') return `<span style="color:#5f6b7f;">⚪ Desconectado (${hora})</span>`;
     return `<span style="color:#c53030;">🔴 Não conectado (${hora})</span>`;
 }
 function _roboDefinirStatus(estado) {
     localStorage.setItem(ROBO_STATUS_CHAVE, JSON.stringify({ estado: estado, ts: Date.now() }));
     const el = document.getElementById('roboStatusConexao');
     if (el) el.innerHTML = _roboStatusHtml();
+}
+
+async function desconectarRobo() {
+    try { await _roboEnviar({ tipo: 'desconectar' }); _roboDefinirStatus('desconectado'); }
+    catch (e) { alert('Não consegui falar com o robô: ' + e.message); }
 }
 
 async function conectarSalaFuturoRobo() {
@@ -3414,17 +3420,14 @@ function abrirTelaLoginRobo(pedido) {
     fundo.innerHTML = `
         <div style="background:#2f855a; color:#fff; padding:8px 12px; display:flex; gap:10px; align-items:center; font-size:14px;">
             <strong style="flex:1;">🤖 Sala do Futuro (navegador da VM): entre com o gov.br e use normalmente.</strong>
-            <button class="btn btn-sm btn-secondary" id="btnOcultarLoginRobo" title="Esconde a tela; a sessão continua aberta">Ocultar</button>
-            <button class="btn btn-sm btn-danger" id="btnFecharLoginRobo">Encerrar sessão</button>
+            <button class="btn btn-sm btn-secondary" id="btnFecharLoginRobo" title="Fecha a tela; o robô continua conectado (até 48 h sem uso)">Fechar tela</button>
         </div>
         <iframe src="${src.replace(/"/g, '&quot;')}" style="flex:1; width:100%; border:0; background:#fff;" allow="clipboard-read; clipboard-write"></iframe>`;
     document.body.appendChild(fundo);
-    document.getElementById('btnOcultarLoginRobo').onclick = () => { window._roboLoginDispensado = pedido.id; fecharTelaLoginRobo(); };
     document.getElementById('btnFecharLoginRobo').onclick = async () => {
         window._roboLoginDispensado = pedido.id;
         fecharTelaLoginRobo();
-        try { await _roboEnviar({ tipo: 'desconectar' }); } catch (e) { }
-        _roboDefinirStatus('desconectado');
+        try { await _roboEnviar({ tipo: 'fechar_tela' }); } catch (e) { }
     };
 }
 

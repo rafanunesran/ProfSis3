@@ -210,8 +210,11 @@ app. A chave cifra as mensagens (AES-256-GCM); o ntfy só vê texto embaralhado.
 
 - **🔌 Conectar Sala do Futuro**: a VM abre a Sala do Futuro no navegador dela e o EdiProf mostra
   a tela (como um TeamViewer). Você faz o gov.br e usa normalmente; o robô não clica nem digita.
-  **Encerrar sessão** fecha o navegador da VM (fecha sozinho depois de 60 min,
-  `sessao_minutos` no config.json). O status aparece embaixo do botão.
+  **Fechar tela** só esconde a tela: o navegador da VM **continua logado** (navegador de
+  plantão do serviço `escutar`), e os lançamentos usam essa mesma sessão. Ele fecha sozinho
+  depois de **48 h sem uso** (`desligar_apos_horas`), quando a Sala do Futuro pede login de novo
+  (conferido com uma abertura da página inicial a cada 20 min, `conferir_minutos`), no
+  "Desconectar agora" do Perfil ou com `robo desligar`. O status aparece embaixo do botão.
 - **🔄 Sincronizar robô**: o robô só **lê** a SED e responde com a prévia. Nada é gravado até
   **✅ Confirmar lançamento e finalizar**; a confirmação vale só para aquela prévia (hash).
   Ao lançar, o robô salva e **finaliza** cada chamada/registro de aula (pedido do professor).
