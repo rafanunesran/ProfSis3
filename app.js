@@ -5460,11 +5460,11 @@ function painelRoboNotasSF() {
     if (!roboNotasSFDisponivel()) return '';
     const pend = pedidosNotasSFPendentes().filter(p => String(p.turmaId) === String(turmaAtual));
     const aviso = pend.length
-        ? `<span style="font-size:12px; color:#b7791f;">⏳ O robô está ${pend.some(p => p.tipo === 'lancar') ? 'lançando' : 'lendo'} as notas desta turma. <a href="#" onclick="cancelarPedidosNotasSF(); return false;">cancelar</a></span>`
+        ? `<span style="font-size:12px; color:#b7791f;">⏳ O robô está ${pend.some(p => p.tipo === 'lancar') ? 'cadastrando as atividades' : 'lendo as notas'} as notas desta turma. <a href="#" onclick="cancelarPedidosNotasSF(); return false;">cancelar</a></span>`
         : '';
     return `<div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px; padding:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px;">
             <button type="button" class="btn btn-xs btn-secondary" onclick="pedirLeituraNotasSF()" title="O robô lê as notas da Sala do Futuro desta turma e traz para cá, sem apagar nenhuma nota sua">🤖 Trazer notas da Sala do Futuro</button>
-            <button type="button" class="btn btn-xs btn-primary" onclick="pedirLancamentoNotasSF()" title="O robô cadastra estas atividades na Sala do Futuro e lança as notas sugeridas">🤖 Lançar estas notas na Sala do Futuro</button>
+            <button type="button" class="btn btn-xs btn-primary" onclick="pedirLancamentoNotasSF()" title="O robô cadastra estas atividades (nome, data, tipo e peso) na Sala do Futuro. As notas você digita lá: a Sala do Futuro recusa notas preenchidas por robô.">🤖 Cadastrar estas atividades na Sala do Futuro</button>
             ${aviso}
         </div>`;
 }
@@ -5538,7 +5538,7 @@ function pedirLancamentoNotasSF() {
     if (!comNota) return alert('Nenhum estudante tem nota para lançar.');
     const lista = atividades.map(a => `• "${a.nome}" (Atividade, peso ${a.peso}%)`).join('\n')
         + (ocupado ? `\n\n(${ocupado}% já estão ocupados pelas atividades 🏫 que vieram da Sala do Futuro; as novas dividem os ${sobra}% que sobram. O robô confere lá antes de cadastrar.)` : '');
-    if (!confirm(`O robô vai lançar na Sala do Futuro, em ${turma.nome || turma.ano_serie} (${turma.disciplina || ''}), ${bim}º bimestre:\n\n${lista}\n\ncom as notas sugeridas de ${comNota} estudante(s). Atividade que já existir lá com o mesmo nome só recebe as notas.\n\nPode lançar?`)) return;
+    if (!confirm(`O robô vai cadastrar na Sala do Futuro, em ${turma.nome || turma.ano_serie} (${turma.disciplina || ''}), ${bim}º bimestre:\n\n${lista}\n\nAtividade que já existir lá com o mesmo nome não é cadastrada de novo.\n\nAs NOTAS você digita na Sala do Futuro (a tabela abaixo mostra as notas sugeridas): ela recusa notas preenchidas por robô.\n\nPode cadastrar?`)) return;
     if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
     data.notasSFEnviadas[`${turma.id}_${bim}`] = atividades.map(a => a.nome);
     persistirDados();
@@ -5546,7 +5546,7 @@ function pedirLancamentoNotasSF() {
         id: `notas_lancar_${turma.id}_${bim}_${Date.now()}`, tipo: 'lancar', data: _diaUtilRoboNotas(),
         turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim,
         atividades, idsColunas: grupos.map(g => g.map(t => t.id))
-    })) alert('Pronto: o robô começou a lançar (veja a notificação). Quando terminar, as colunas ficam marcadas como lançadas.');
+    })) alert('Pronto: o robô começou a cadastrar as atividades (veja a notificação). Depois é só digitar as notas sugeridas na Sala do Futuro e marcar a caixa da coluna aqui.');
 }
 
 function cancelarPedidosNotasSF() {
@@ -5633,6 +5633,8 @@ async function verificarResultadosNotasSF() {
             avisos.push(`✅ Notas da Sala do Futuro (${nomeTurma}, ${p.bimestre}º bim.): ${x.criadas} atividade(s) criada(s), ${x.preenchidas} nota(s) trazida(s)` +
                 (x.mantidas ? `, ${x.mantidas} mantida(s) como estavam no EdiProf` : '') +
                 (x.semEstudante ? `, ${x.semEstudante} estudante(s) da Sala do Futuro sem par no EdiProf` : '') + '.');
+        } else if (p.tipo === 'lancar' && res.soCadastro) {
+            avisos.push(`✅ Atividades cadastradas na Sala do Futuro: ${nomeTurma}, ${p.bimestre}º bimestre.\nAgora digite lá as notas sugeridas (a Sala do Futuro não aceita notas preenchidas por robô) e marque a caixa da coluna aqui quando terminar.`);
         } else if (p.tipo === 'lancar') {
             (p.idsColunas || []).forEach(ids => ids.forEach(id => {
                 const t = (data.trabalhos || []).find(x => String(x.id) === String(id));

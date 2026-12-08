@@ -66,7 +66,7 @@ const FAKE = () => {
     const ped = window.__pedidos[0];
     out.pedido = { tipo: ped.tipo, bim: ped.bimestre, nomes: ped.atividades.map(a => a.nome), pesos: ped.atividades.map(a => a.peso),
       notas: ped.atividades.map(a => a.notas.map(n => n.nome + '=' + n.nota).join(',')) };
-    out.aguardando = /O robô está lançando/.test(document.getElementById('tabTrabalhos').innerText);
+    out.aguardando = /O robô está cadastrando as atividades/.test(document.getElementById('tabTrabalhos').innerText);
     // robô termina o lançamento
     window.__pedidos = [];
     window.__resultados[ped.id] = { ok: true, pedido: ped };
@@ -113,6 +113,6 @@ const FAKE = () => {
   ok(!r.ler.colunaLancadaVoltou && !r.ler.vaziaCriada, 'coluna lançada pelo EdiProf e coluna vazia não viram atividade');
   ok(Math.abs(r.ler.media[1] - (9*10+10*20+8*34)/69) < 0.01 && Math.abs(r.ler.media[2] - (4*10+5*34)/69) < 0.01, 'média ponderada da Sala do Futuro ' + JSON.stringify(r.ler.media));
   ok(r.colunaMediaSF && r.avisoOrigem && r.sp2ForaDaSugestao && r.icone, 'painel: coluna da média da SF, aviso e 🏫; trazida fica fora da sugestão');
-  ok(dialogos.some(d => /Pode lançar\?/.test(d)) && dialogos.some(d => /1 estudante\(s\) da Sala do Futuro sem par/.test(d)), 'confirmação antes de lançar e resumo da importação');
+  ok(dialogos.some(d => /Pode cadastrar\?/.test(d)) && dialogos.some(d => /1 estudante\(s\) da Sala do Futuro sem par/.test(d)), 'confirmação antes de lançar e resumo da importação');
   await b.close();
 })();

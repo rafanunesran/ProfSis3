@@ -486,6 +486,7 @@
     //     numa janela só — preenche uma, clica "Próxima", preenche a seguinte… e "Salvar" na última;
     //  2) notas: abre cada atividade (Notas e Edição › atividade › Lançar Nota) e lança as notas.
     // s.fase: 'conferir' (ler a tabela) → 'cadastrar' → 'conferir' de novo → 'notas'.
+    var NOTAS_PELO_ROBO = false;
     function passoNotas(j, s) {
         var url = location.pathname.toLowerCase();
         var rot = (j.tipo === 'ler' ? 'Notas (ler) ' : 'Notas ') + j.turma;
@@ -493,6 +494,10 @@
         var k = -1, a = null;
         if (j.tipo === 'lancar') {
             if (!s.fase) s.fase = ativs.every(function (x) { return x.cadastrada; }) ? 'notas' : 'conferir';
+            // A Sala do Futuro RECUSA notas preenchidas por automação ("foram identificadas
+            // interações automatizadas no preenchimento... realize o preenchimento manualmente",
+            // 08/12/2026). O robô respeita: só cadastra as atividades; as notas o professor digita.
+            if (s.fase === 'notas' && !NOTAS_PELO_ROBO) return 'feito';
             if (s.fase === 'notas') {
                 ativs.some(function (x, i) { if (!x.lancada) { k = i; a = x; return true; } return false; });
                 if (!a) return 'feito';
@@ -760,9 +765,9 @@
                 s = { atual: s.atual, tentativas: 0, falhas: s.falhas, fase: 'notas' };
                 irParaHome();
             } else if (r === 'feito') {
-                var res = j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true };
+                var res = j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
-                log('✅ ' + (j.tipo === 'ler' ? 'Notas lidas' : 'Notas lançadas') + ': ' + j.turma + ' ' + j.disciplina);
+                log('✅ ' + (j.tipo === 'ler' ? 'Notas lidas' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();
             }
