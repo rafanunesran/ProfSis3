@@ -14,7 +14,7 @@
  *  - lista de turmas (frequência/registro): a.item com "8° Ano C Integral 9H Anual 8466 - Disciplina".
  *  - registrodeaulas___Detalhes: datepicker jQuery UI, select[name="Model.NumeroBimestre"],
  *    .multi-select-button (horário), textarea[name="o.Descricao"], botão submit "Salvar";
- *    depois de salvar aparece h4 "Registro salvo".
+ *    depois de salvar aparece h4 "Registro salvo". Cartões de conteúdo: label "Aula N - ...".
  *  - frequencia___lancamentoDetalhes: mesmo datepicker e horário (label.multi-select-menuitem
  *    com input#inputAula_N); cartões .card_aluno1 com p.nome_aluno ("NN - NOME") e a caixa
  *    em .card_aluno__falta (marcada = PRESENTE, como na extensão antiga). "Excluir" visível =
@@ -252,15 +252,21 @@
                 return 'andando';
             }
             if (!escolherHorario(t, 'Registro ' + t.turma, s)) return 'andando';
-            // "Sempre seleciona um card": se houver cartões com caixa de marcar no formulário e
-            // nenhum marcado, marca o primeiro.
-            var form = (todos('textarea[name="o.Descricao"]')[0] || document.body).closest('form') || document.body;
-            var caixasCard = todos('[class*=card] input[type=checkbox], [class*=card] input[type=radio]', form);
-            if (caixasCard.length && !caixasCard.some(function (c) { return c.checked; })) {
-                clicar(caixasCard[0]);
-                log('Registro ' + t.turma + ': selecionou um card');
+            // "Sempre seleciona um card": depois do horário aparecem os cartões do conteúdo
+            // (rótulos "Aula 1 - Fundamentos do teatro de animação", mapa de 08/12). Se nenhum
+            // estiver marcado, marca o primeiro.
+            var cartoes = todos('label').filter(function (l) { return /^AULA \d+/.test(texto(l)); });
+            var caixaDo = function (l) { return (l.htmlFor && document.getElementById(l.htmlFor)) || l.querySelector('input'); };
+            var marcado = cartoes.some(function (l) { var c = caixaDo(l); return c ? c.checked : /active|selected|checked/.test(l.className); });
+            if (cartoes.length && !marcado && !s.marcouCard) {
+                clicar(cartoes[0]);
+                var cx = caixaDo(cartoes[0]);
+                if (cx && !cx.checked) clicar(cx);
+                s.marcouCard = true;
+                log('Registro ' + t.turma + ': card "' + (cartoes[0].innerText || '').trim().slice(0, 60) + '"');
                 return 'andando';
             }
+            if (!cartoes.length && !s.esperouCard) { s.esperouCard = true; return 'andando'; } // dá tempo de os cartões aparecerem
             var area = todos('textarea[name="o.Descricao"]')[0];
             if (!area) return esperar('Campo do registro não encontrado');
             if (area.value.trim() !== t.registro.trim()) {
