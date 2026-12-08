@@ -3094,8 +3094,11 @@ function renderSecaoRoboPerfil() {
         <hr style="border: 0; border-top: 1px solid #e3e8ef; margin: 15px 0;">
         <h3>🤖 Robô da Sala do Futuro</h3>
         ${noApp ? `
-        <button class="btn btn-primary" style="width:100%;" onclick="testarLoginSalaFuturoApp()">📱 Testar login no app</button>
+        <button class="btn btn-primary" style="width:100%;" onclick="testarLoginSalaFuturoApp()">📱 Abrir a Sala do Futuro no app</button>
         <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>
+        ${typeof window.EdiProfApp.rodarRoboSalaFuturo === 'function' ? `
+        <button class="btn btn-success" style="width:100%; margin-top:8px;" onclick="rodarRoboSalaFuturoAgora()">🤖 Lançar agora as aulas que já terminaram</button>
+        <div id="roboEstadoApp" style="font-size:12px; margin:4px 0 0;">${_roboEstadoAppHtml()}</div>` : ''}
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Nada é lançado.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
@@ -3113,6 +3116,30 @@ function _roboTesteAppHtml() {
     return '<span style="color:#5f6b7f;">Ainda não testado no app</span>';
 }
 
+function _roboEstadoAppHtml() {
+    let e = {};
+    try { e = JSON.parse(window.EdiProfApp.estadoRoboSalaFuturo() || '{}'); } catch (x) { return ''; }
+    const hoje = (typeof tarefasRoboSalaFuturo === 'function') ? tarefasRoboSalaFuturo() : [];
+    const feitos = e.feitos || {};
+    const linhas = hoje.map(t => {
+        const f = feitos[t.id] || {};
+        return `${t.inicio} ${escapeHtmlColar(t.turma)} — registro ${f.registro ? '✅' : '⏳'} · faltosos: ${t.faltosos.length}`;
+    });
+    const log = (e.log || []).slice(-8).reverse().map(l =>
+        `${new Date(l.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ${escapeHtmlColar(l.t)}`);
+    return `${e.parado ? '<b style="color:#c53030;">⛔ Parado pelo botão de parada.</b><br>' : ''}`
+        + (linhas.length ? `<b>Aulas de hoje</b><br>${linhas.join('<br>')}` : 'Sem aulas na grade hoje.')
+        + (log.length ? `<details style="margin-top:4px;"><summary>Últimas ações</summary>${log.join('<br>')}</details>` : '');
+}
+
+function rodarRoboSalaFuturoAgora() {
+    enviarTarefasRoboApp();
+    try { window.EdiProfApp.rodarRoboSalaFuturo(); } catch (x) { alert('Atualize o app.'); return; }
+    document.addEventListener('visibilitychange', function f() {
+        if (!document.hidden) { const el = document.getElementById('roboEstadoApp'); if (el) el.innerHTML = _roboEstadoAppHtml(); document.removeEventListener('visibilitychange', f); }
+    });
+}
+
 function testarLoginSalaFuturoApp() {
     try { window.EdiProfApp.abrirSalaFuturo(); } catch (x) { alert('Atualize o app para usar o teste.'); return; }
     // Ao voltar para o EdiProf, mostra o resultado.
@@ -3120,6 +3147,95 @@ function testarLoginSalaFuturoApp() {
     document.addEventListener('visibilitychange', function f() { if (!document.hidden) { atualizar(); document.removeEventListener('visibilitychange', f); } });
     setTimeout(atualizar, 3000);
 }
+
+// ============================================================================
+// ROBÔ DA SALA DO FUTURO — tarefas do dia (montadas aqui, executadas pelo app Android)
+// Regras combinadas com o professor (08/12/2026):
+//  - Começa no fim de cada aula da grade.
+//  - Chamada: na Sala do Futuro só os FALTOSOS (registro "Faltoso" vigente, Faltoso A
+//    ou abaixo da presença mínima) levam falta, salvo se o professor deu presença a ele no
+//    Edi naquele dia. Faltas dadas no Edi a quem não é faltoso ficam só no Edi.
+//  - Registro de aula: texto do dia; senão, o da semana na mesma turma; senão, genérico.
+// Os nomes saem só para o app no próprio aparelho; nada disto vai para o banco.
+// ============================================================================
+function _normRobo(s) { return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase(); }
+
+function _inicioDaSemana(dataStr) {
+    const d = new Date(dataStr + 'T12:00:00');
+    const dia = d.getDay() || 7; // segunda = 1 ... domingo = 7
+    d.setDate(d.getDate() - (dia - 1));
+    return d.toISOString().slice(0, 10);
+}
+
+function _conteudoRegistroRobo(turmaId, dataStr, ordemNaSemana) {
+    const regs = (data.registrosAula || []).filter(r => r.id_turma == turmaId && (r.conteudo || '').trim());
+    const doDia = regs.find(r => r.data === dataStr);
+    if (doDia) return { texto: doDia.conteudo.trim(), origem: 'dia' };
+    const ini = _inicioDaSemana(dataStr);
+    const fimSemana = new Date(ini + 'T12:00:00'); fimSemana.setDate(fimSemana.getDate() + 6);
+    const fim = fimSemana.toISOString().slice(0, 10);
+    const daSemana = regs.filter(r => r.data >= ini && r.data <= fim).sort((a, b) => (a.data < b.data ? 1 : -1))[0];
+    if (daSemana) return { texto: daSemana.conteudo.trim(), origem: 'semana' };
+    const genericos = ['Desenvolvimento das atividades propostas para a aula.',
+        'Retomada dos conteúdos trabalhados nas aulas anteriores.',
+        'Revisão dos conteúdos trabalhados, com resolução de atividades.'];
+    return { texto: genericos[ordemNaSemana % genericos.length], origem: 'generico' };
+}
+
+function _faltososDaTurmaRobo(turmaId, dataStr) {
+    const ativos = (data.estudantes || []).filter(e => e.id_turma == turmaId && estudanteAtivo(e));
+    const vigentes = (data.registrosAdministrativos || []).filter(r => r.tipo === 'Faltoso' && !r.arquivado);
+    const baixa = new Set((data.baixaFrequencia || []).map(b => String(b.id)));
+    const ehFaltoso = e => baixa.has(String(e.id)) || vigentes.some(r =>
+        String(r.estudanteId) === String(e.id) || (r.nomeEstudante && _normRobo(r.nomeEstudante) === _normRobo(e.nome_completo)));
+    const presenteNoEdi = e => (data.presencas || []).some(p => p.id_estudante == e.id && p.data === dataStr && p.status === 'presente');
+    return ativos.filter(e => ehFaltoso(e) && !presenteNoEdi(e)).map(e => e.nome_completo);
+}
+
+// Lista de tarefas de um dia: uma por aula (bloco da grade) de turma regular do professor.
+function tarefasRoboSalaFuturo(dataStr) {
+    dataStr = dataStr || getTodayString();
+    const d = new Date(dataStr + 'T12:00:00');
+    const diaSemana = d.getDay();
+    if (diaSemana === 0 || diaSemana === 6) return [];
+    const grade = data.schoolGrade || data.gradeHoraria || [];
+    const excecao = (data.schoolExceptions || data.gradeHorariaExcecoes || []).find(e => e.data === dataStr);
+    const blocos = (excecao ? (excecao.blocos || []) : grade.filter(g => g.diaSemana == diaSemana))
+        .slice().sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
+    const minhas = data.horariosAulas || [];
+    const configs = (data.configBimestres || []).filter(c => c && c.inicio && c.fim);
+    const bim = (configs.find(c => dataStr >= c.inicio && dataStr <= c.fim) || {}).bim || 0;
+    const tarefas = [];
+    const ordem = {};
+    blocos.forEach(b => {
+        const aula = minhas.find(a => a.id_bloco == b.id && a.tipo === 'aula');
+        if (!aula) return;
+        const turma = (data.turmas || []).find(t => String(t.id) === String(aula.id_turma));
+        if (!turma || turma.tipo === 'eletiva') return;
+        ordem[turma.id] = (ordem[turma.id] || 0);
+        const ordemSemana = (data.registrosAula || []).filter(r => r.id_turma == turma.id && r.data >= _inicioDaSemana(dataStr) && r.data < dataStr).length + ordem[turma.id]++;
+        const reg = _conteudoRegistroRobo(turma.id, dataStr, ordemSemana);
+        tarefas.push({
+            id: `${dataStr}_${b.id}_${turma.id}`,
+            data: dataStr, inicio: b.inicio, fim: b.fim, bimestre: bim,
+            turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '',
+            faltosos: _faltososDaTurmaRobo(turma.id, dataStr),
+            registro: reg.texto, origemRegistro: reg.origem
+        });
+    });
+    return tarefas;
+}
+
+// Manda ao app as tarefas de hoje (o app agenda cada uma para o fim da aula). Roda ao abrir
+// o EdiProf e a cada 10 minutos, para pegar chamadas feitas depois.
+function enviarTarefasRoboApp() {
+    if (!window.EdiProfApp || typeof window.EdiProfApp.agendarRoboSalaFuturo !== 'function') return;
+    if (!(currentUser && currentUser.roboSalaFuturo === true) || !data) return;
+    try { window.EdiProfApp.agendarRoboSalaFuturo(JSON.stringify(tarefasRoboSalaFuturo())); } catch (e) { console.warn('Robô: tarefas não enviadas', e); }
+}
+setInterval(enviarTarefasRoboApp, 10 * 60 * 1000);
+setTimeout(enviarTarefasRoboApp, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(enviarTarefasRoboApp, 1500); });
 
 // Modo mapear: o app guarda cada tela mapeada numa fila; ao voltar para o EdiProf, ela vai
 // para system/robo_mapa_<hora> (só estrutura da página; nomes, e-mails e RA já saem

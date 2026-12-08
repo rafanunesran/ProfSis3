@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.webkit.JavascriptInterface
 import com.profsis3.sed.BuildConfig
+import com.profsis3.sed.salafuturo.RoboSalaFuturo
 import com.profsis3.sed.salafuturo.SalaFuturoActivity
 import com.profsis3.sed.update.UpdateChecker
 
@@ -40,4 +41,26 @@ class AppBridge(private val activity: Activity) {
     /** O EdiProf avisa quais mapas (lista de mapeadoEm) já foram gravados no banco. */
     @JavascriptInterface
     fun confirmarMapasSalaFuturo(enviados: String) = SalaFuturoActivity.confirmarMapas(activity, enviados)
+
+    /** Tarefas do robô (lista JSON montada por app.js, tarefasRoboSalaFuturo). Agenda o fim das aulas. */
+    @JavascriptInterface
+    fun agendarRoboSalaFuturo(json: String) {
+        RoboSalaFuturo.agendar(activity, json)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            activity.runOnUiThread { activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7304) }
+        }
+    }
+
+    /** Situação do robô: pendentes, parado e últimas linhas do registro (JSON). */
+    @JavascriptInterface
+    fun estadoRoboSalaFuturo(): String = RoboSalaFuturo.estado(activity)
+
+    /** Lança agora as aulas que já terminaram (botão do Perfil). */
+    @JavascriptInterface
+    fun rodarRoboSalaFuturo() {
+        activity.runOnUiThread {
+            activity.startActivity(Intent(activity, SalaFuturoActivity::class.java).putExtra(SalaFuturoActivity.EXTRA_EXECUTAR, true))
+        }
+    }
 }

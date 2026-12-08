@@ -31,6 +31,11 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:exported="false" />
 
+        <!-- Alarme do fim da aula: abre o robô da Sala do Futuro (RoboSalaFuturo). -->
+        <receiver
+            android:name=".salafuturo.RoboAlarme"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -45,6 +50,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Aviso "aulas para lançar" do robô da Sala do Futuro (Android 13+ pede ao usuário). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Necessaria para o UpdateChecker abrir o instalador do Android sozinho depois de
          baixar um APK mais novo (ver com.profsis3.sed.update.UpdateChecker). O Android
          ainda pede confirmacao do usuario na tela do instalador do sistema - essa

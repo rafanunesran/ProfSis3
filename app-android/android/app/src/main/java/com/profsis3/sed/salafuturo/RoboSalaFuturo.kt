@@ -1,0 +1,183 @@
+package com.profsis3.sed.salafuturo
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Fila do robô da Sala do Futuro no aparelho.
+ *
+ * O EdiProf (app.js, tarefasRoboSalaFuturo) manda as aulas do dia: turma, horário, faltosos e
+ * texto do registro. Aqui elas ficam guardadas, e um alarme toca no fim de cada aula. No
+ * alarme o app abre a Sala do Futuro em modo "executar" (ou, se o Android não deixar abrir
+ * sozinho, mostra um aviso que abre com um toque). Quem preenche a página é o script
+ * assets/robo/sala-futuro-acoes.js, injetado pela SalaFuturoActivity.
+ *
+ * Também guarda o registro (log) de cada ação, por 12 meses, e a chave de parada.
+ */
+object RoboSalaFuturo {
+    private const val PREFS = "robo_sala_futuro"
+    private const val CANAL = "robo_sala_futuro"
+    private const val UM_ANO = 365L * 24 * 3600 * 1000
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Recebe as tarefas do dia (lista JSON) e agenda o próximo alarme. */
+    fun agendar(ctx: Context, json: String) {
+        val novas = try { JSONArray(json) } catch (e: Exception) { return }
+        prefs(ctx).edit().putString("tarefas", novas.toString()).apply()
+        agendarProximo(ctx)
+    }
+
+    private fun feitos(ctx: Context): JSONObject =
+        try { JSONObject(prefs(ctx).getString("feitos", "{}")) } catch (e: Exception) { JSONObject() }
+
+    private fun fimEmMs(t: JSONObject): Long {
+        return try {
+            val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            f.parse(t.optString("data") + " " + t.optString("fim"))?.time ?: 0L
+        } catch (e: Exception) { 0L }
+    }
+
+    /** Tarefas cuja aula já terminou e que ainda não foram concluídas. */
+    fun pendentes(ctx: Context): JSONArray {
+        val todas = try { JSONArray(prefs(ctx).getString("tarefas", "[]")) } catch (e: Exception) { JSONArray() }
+        val f = feitos(ctx)
+        val agora = System.currentTimeMillis()
+        val out = JSONArray()
+        for (i in 0 until todas.length()) {
+            val t = todas.optJSONObject(i) ?: continue
+            val fim = fimEmMs(t)
+            if (fim == 0L || fim > agora) continue
+            val estado = f.optJSONObject(t.optString("id")) ?: JSONObject()
+            if (estado.optBoolean("registro") && estado.optBoolean("chamada")) continue
+            t.put("feito", estado)
+            out.put(t)
+        }
+        return out
+    }
+
+    /** Marca uma parte (registro ou chamada) da tarefa como concluída. */
+    fun concluir(ctx: Context, id: String, parte: String) {
+        val f = feitos(ctx)
+        val e = f.optJSONObject(id) ?: JSONObject()
+        e.put(parte, true)
+        f.put(id, e)
+        // Só guarda as marcas dos últimos 30 dias.
+        val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 30L * 24 * 3600 * 1000))
+        val chaves = f.keys().asSequence().toList()
+        chaves.forEach { if (it.take(10) < limite) f.remove(it) }
+        prefs(ctx).edit().putString("feitos", f.toString()).apply()
+    }
+
+    fun parado(ctx: Context) = prefs(ctx).getBoolean("parado", false)
+    fun parar(ctx: Context, sim: Boolean) { prefs(ctx).edit().putBoolean("parado", sim).apply() }
+
+    /** Registro das ações (12 meses), uma linha por ação: "aaaa-mm-dd hh:mm:ss  texto". */
+    fun log(ctx: Context, texto: String) {
+        val p = prefs(ctx)
+        val lista = try { JSONArray(p.getString("log", "[]")) } catch (e: Exception) { JSONArray() }
+        lista.put(JSONObject().put("em", System.currentTimeMillis()).put("t", texto.take(300)))
+        val corte = System.currentTimeMillis() - UM_ANO
+        val resto = JSONArray()
+        for (i in 0 until lista.length()) {
+            val o = lista.optJSONObject(i) ?: continue
+            if (o.optLong("em") >= corte) resto.put(o)
+        }
+        while (resto.length() > 5000) resto.remove(0)
+        p.edit().putString("log", resto.toString()).apply()
+    }
+
+    /** Últimas linhas do registro, para o EdiProf mostrar no Perfil. */
+    fun estado(ctx: Context): String {
+        val p = prefs(ctx)
+        val lista = try { JSONArray(p.getString("log", "[]")) } catch (e: Exception) { JSONArray() }
+        val ultimas = JSONArray()
+        for (i in maxOf(0, lista.length() - 30) until lista.length()) ultimas.put(lista.get(i))
+        return JSONObject()
+            .put("parado", parado(ctx))
+            .put("pendentes", pendentes(ctx).length())
+            .put("feitos", feitos(ctx))
+            .put("log", ultimas)
+            .toString()
+    }
+
+    /** Agenda o alarme para o fim da próxima aula; se já há aula vencida pendente, toca já. */
+    fun agendarProximo(ctx: Context) {
+        val todas = try { JSONArray(prefs(ctx).getString("tarefas", "[]")) } catch (e: Exception) { JSONArray() }
+        val f = feitos(ctx)
+        val agora = System.currentTimeMillis()
+        var proximo = Long.MAX_VALUE
+        for (i in 0 until todas.length()) {
+            val t = todas.optJSONObject(i) ?: continue
+            val e = f.optJSONObject(t.optString("id")) ?: JSONObject()
+            if (e.optBoolean("registro") && e.optBoolean("chamada")) continue
+            val fim = fimEmMs(t)
+            if (fim > agora && fim < proximo) proximo = fim
+        }
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(ctx, 7301, Intent(ctx, RoboAlarme::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        am.cancel(pi)
+        if (proximo != Long.MAX_VALUE) {
+            // 1 minuto depois do fim da aula. Alarme "inexato" não precisa de permissão especial;
+            // o Android pode atrasar alguns minutos para poupar bateria.
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 60_000, pi)
+        }
+    }
+
+    /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
+    fun disparar(ctx: Context) {
+        if (parado(ctx) || pendentes(ctx).length() == 0) { agendarProximo(ctx); return }
+        val abrir = Intent(ctx, SalaFuturoActivity::class.java)
+            .putExtra(SalaFuturoActivity.EXTRA_EXECUTAR, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        try { ctx.startActivity(abrir) } catch (e: Exception) { }
+        notificar(ctx, abrir)
+        agendarProximo(ctx)
+    }
+
+    private fun notificar(ctx: Context, abrir: Intent) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(CANAL, "Robô da Sala do Futuro", NotificationManager.IMPORTANCE_HIGH))
+        }
+        val n = pendentes(ctx).length()
+        val pi = PendingIntent.getActivity(ctx, 7302, abrir, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notif = NotificationCompat.Builder(ctx, CANAL)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("Robô da Sala do Futuro")
+            .setContentText("$n aula(s) para lançar. Toque se a tela não abriu sozinha.")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        nm.notify(7303, notif)
+    }
+
+    fun hojeIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+}
+
+/** Alarme do fim da aula. */
+class RoboAlarme : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        RoboSalaFuturo.disparar(ctx)
+    }
+}

@@ -11,6 +11,7 @@ import android.os.Message
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -24,11 +25,12 @@ import com.profsis3.sed.webview.ProfSisWebViewClient
 import org.json.JSONObject
 
 /**
- * Etapa 1 do plano "robô no app": só TESTA se o gov.br aceita o login da Sala do Futuro
- * dentro do app. É uma WebView comum, com o navegador padrão do Android: o professor entra
- * com o gov.br e resolve o captcha ele mesmo. Esta tela NÃO preenche nada, NÃO injeta
- * script de lançamento e NÃO disfarça o navegador. Só observa, pelo endereço da página, se o
- * login terminou, e guarda o resultado (com data) para o EdiProf mostrar no Perfil.
+ * Sala do Futuro dentro do app. É uma WebView comum, com o navegador padrão do Android: o
+ * professor entra com o gov.br e resolve o captcha ele mesmo (o app não disfarça o navegador).
+ * Modo normal: só observa se o login terminou e oferece o botão Mapear (só leitura).
+ * Modo executar (EXTRA_EXECUTAR, aberto pelo alarme do fim da aula): depois do login, injeta
+ * assets/robo/sala-futuro-acoes.js, que lança as aulas pendentes (RoboSalaFuturo) com uma
+ * ação a cada 3,5 s. O botão ⛔ é a chave de parada.
  */
 class SalaFuturoActivity : AppCompatActivity() {
 
@@ -40,6 +42,9 @@ class SalaFuturoActivity : AppCompatActivity() {
     private var passouPeloGovBr = false
     private val erros = ArrayDeque<String>()
     private var ultimaUrl = ""
+    // Modo executar: aberto pelo alarme do fim da aula (RoboSalaFuturo) ou pelo botão do Perfil.
+    private var executar = false
+    private var scriptAcoes: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +55,18 @@ class SalaFuturoActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             textSize = 14f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        executar = intent.getBooleanExtra(EXTRA_EXECUTAR, false)
+        if (executar) RoboSalaFuturo.parar(this, false)
+        val parar = Button(this).apply {
+            text = "⛔"
+            setOnClickListener {
+                RoboSalaFuturo.parar(this@SalaFuturoActivity, true)
+                RoboSalaFuturo.log(this@SalaFuturoActivity, "Parado pelo professor (botão ⛔).")
+                executar = false
+                webView.evaluateJavascript("window.__roboSF=true;", null)
+                status.text = "⛔ Robô parado. Nada mais será lançado agora."
+            }
         }
         val fechar = Button(this).apply {
             text = "Fechar"
@@ -73,6 +90,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#2F855A"))
             setPadding(24, 12, 12, 12)
             addView(status)
+            if (executar) addView(parar)
             addView(mapear)
             addView(info)
             addView(recarregar)
@@ -113,6 +131,7 @@ class SalaFuturoActivity : AppCompatActivity() {
                     return false
                 }
             }
+            addJavascriptInterface(PonteRobo(), "RoboApp")
             webViewClient = ProfSisWebViewClient(onPageFinishedExtra = { v, url -> conferir(v, url) })
         }
         CookieManager.getInstance().setAcceptCookie(true)
@@ -124,6 +143,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             addView(webView)
         })
 
+        if (executar) status.text = "🤖 Robô: abrindo a Sala do Futuro. Se pedir, entre com o gov.br."
         registrar(this, "aberto", "")
         if (savedInstanceState == null) webView.loadUrl(INICIO)
     }
@@ -137,34 +157,62 @@ class SalaFuturoActivity : AppCompatActivity() {
             status.text = "Tela do gov.br: entre e resolva o captcha."
             return
         }
-        if (!host.contains(DOMINIO) || url.lowercase().contains("login") || !passouPeloGovBr) {
-            if (host.contains(DOMINIO)) status.text = "Sala do Futuro aberta. Toque em Entrar/Acessar (ou no menu ⋮) para ir ao gov.br."
-            return
-        }
-        v.evaluateJavascript("!!document.querySelector('input[type=password]')") { temSenha ->
-            if (temSenha == "false") {
-                status.text = "✅ Login aceito! Pode fechar esta tela."
+        if (!host.contains(DOMINIO) || url.lowercase().contains("login")) return
+        // Logado = área interna da Sala do Futuro: tem o link "Sair" do menu e nenhum campo de
+        // senha. (A página inicial antes do login não tem o "Sair"; foi ela que deu o falso
+        // "login aceito" da 1ª versão.) Sessão ainda válida também conta, sem passar pelo gov.br.
+        v.evaluateJavascript("!!document.querySelector('a.nav-link[class*=sair]') && !document.querySelector('input[type=password]')") { dentro ->
+            if (dentro == "true") {
                 registrar(this, "logado", host)
+                if (executar) injetarRobo(v) else status.text = "✅ Login aceito! Pode fechar esta tela."
+            } else if (!passouPeloGovBr) {
+                status.text = "Sala do Futuro aberta. Toque em Entrar/Acessar (ou no menu ⋮) para ir ao gov.br."
             }
         }
     }
 
-    /**
-     * Modo mapear (só leitura): lista os campos, botões e links visíveis da tela atual da Sala do
-     * Futuro, para calibrar a automação. Não clica nem salva nada na Sala do Futuro. Nomes de
-     * estudantes, e-mails e números longos (RA) são trocados por marcadores antes de sair do
-     * aparelho. O mapa fica numa fila e o EdiProf o envia ao banco quando a tela principal volta
-     * (AppBridge.mapasSalaFuturo / confirmarMapasSalaFuturo).
-     */
-    private fun mapearTela() {
-        webView.evaluateJavascript(JS_MAPEAR) { json ->
-            val texto = try { org.json.JSONTokener(json).nextValue().toString() } catch (e: Exception) { "" }
-            if (texto.isBlank() || !texto.startsWith("{")) {
-                Toast.makeText(this, "Não consegui ler esta tela.", Toast.LENGTH_SHORT).show()
-                return@evaluateJavascript
-            }
-            guardarMapa(this, texto)
-            Toast.makeText(this, "Tela mapeada. Será enviada ao EdiProf ao fechar esta tela.", Toast.LENGTH_LONG).show()
+    override fun onNewIntent(novo: android.content.Intent) {
+        super.onNewIntent(novo)
+        if (novo.getBooleanExtra(EXTRA_EXECUTAR, false) && !executar) {
+            executar = true
+            RoboSalaFuturo.parar(this, false)
+            webView.loadUrl(INICIO)
+        }
+    }
+
+    /** Injeta assets/robo/sala-futuro-acoes.js. O script se protege contra ser injetado 2x. */
+    private fun injetarRobo(v: WebView) {
+        if (!executar || RoboSalaFuturo.parado(this)) return
+        val js = scriptAcoes ?: try { assets.open("robo/sala-futuro-acoes.js").bufferedReader().use { it.readText() } } catch (e: Exception) { null }
+        if (js == null) { status.text = "Script do robô não encontrado no app."; return }
+        scriptAcoes = js
+        v.evaluateJavascript(js, null)
+    }
+
+    /** Ponte usada pelo script do robô (window.RoboApp). Roda fora da thread da tela. */
+    private inner class PonteRobo {
+        @JavascriptInterface
+        fun tarefas(): String = if (executar) RoboSalaFuturo.pendentes(this@SalaFuturoActivity).toString() else "[]"
+
+        @JavascriptInterface
+        fun parado(): Boolean = !executar || RoboSalaFuturo.parado(this@SalaFuturoActivity)
+
+        @JavascriptInterface
+        fun log(texto: String) {
+            RoboSalaFuturo.log(this@SalaFuturoActivity, texto)
+            runOnUiThread { status.text = "🤖 " + texto.take(90) }
+        }
+
+        @JavascriptInterface
+        fun concluir(id: String, parte: String) = RoboSalaFuturo.concluir(this@SalaFuturoActivity, id, parte)
+
+        @JavascriptInterface
+        fun falhou(id: String, parte: String, motivo: String) =
+            RoboSalaFuturo.log(this@SalaFuturoActivity, "FALHA $parte $id: $motivo")
+
+        @JavascriptInterface
+        fun terminou() {
+            runOnUiThread { status.text = "✅ Robô: nada mais para lançar agora. Pode fechar." }
         }
     }
 
@@ -216,6 +264,7 @@ class SalaFuturoActivity : AppCompatActivity() {
   return JSON.stringify({url: location.href.replace(/\d{6,}/g,'#'), titulo: document.title, quadros: frames, contagem: vistos, elementos: out});
 })()"""
 
+        const val EXTRA_EXECUTAR = "executar"
         const val INICIO = "https://saladofuturoprofessor.educacao.sp.gov.br/"
         private const val DOMINIO = "saladofuturoprofessor.educacao.sp.gov.br"
         private const val PREFS = "sala_futuro_teste2" // v1 tinha um falso "login aceito"
