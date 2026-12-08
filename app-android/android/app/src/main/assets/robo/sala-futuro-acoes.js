@@ -247,6 +247,7 @@
 
     // ---- Telas
     function irParaHome() {
+        if (location.pathname.toLowerCase().indexOf('diario-classe__home') >= 0) { location.reload(); return; }
         location.href = location.origin + '/diario-classe__home';
     }
     function abrirCard(titulo, link) {
@@ -361,6 +362,18 @@
                 irParaHome();
             }
         } catch (erro) {
+            // 1º erro: recarrega (volta ao início do Diário) e refaz a parte do zero. Não refaz
+            // o registro depois de já ter clicado em Salvar (poderia duplicar), nem quando a
+            // turma é ambígua (recarregar não resolve).
+            var podeRepetir = !s.repetiu && !(parte === 'registro' && s.salvou) && String(erro).indexOf('Não sei qual turma') < 0;
+            if (podeRepetir) {
+                log('↻ ' + parte + ' ' + t.turma + ' ' + t.inicio + ': ' + erro + ' Recarregando para tentar de novo.');
+                s = { atual: s.atual, tentativas: 0, falhas: s.falhas, repetiu: true };
+                salvarEstado(s);
+                esperas = 0;
+                irParaHome();
+                return;
+            }
             s.falhas[t.id + ':' + parte] = String(erro);
             app('falhou', t.id, parte, String(erro));
             log('❌ ' + parte + ' ' + t.turma + ' ' + t.inicio + ': ' + erro);
