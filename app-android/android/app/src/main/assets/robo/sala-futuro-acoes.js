@@ -30,6 +30,7 @@
     // A Sala do Futuro às vezes demora para montar a página: quando falta um elemento, o robô
     // espera (até ~35 s na mesma página) antes de dar falha. Qualquer clique zera a espera.
     var esperas = 0;
+    var abriuHorarios = false; // por página (o script recomeça a cada página carregada)
     function esperar(motivo) { esperas++; if (esperas > 10) throw motivo; return 'andando'; }
     var CHAVE = 'roboSF_estado';
 
@@ -109,18 +110,31 @@
         return 'clicou';
     }
 
-    // Marca no multi-select o horário que começa em t.inicio. Devolve true se já está certo.
-    function escolherHorario(t, rotulo) {
-        var botaoHora = todos('.multi-select-button')[0];
-        if (!botaoHora) return esperar('Campo de horário não encontrado') && false;
-        if (norm(botaoHora.innerText).indexOf(t.inicio) >= 0) return true;
-        var opcoes = todos('.multi-select-menuitem, .multi-select-menu label');
-        if (!opcoes.length) { clicar(botaoHora); log(rotulo + ': abriu horários'); return false; }
-        var op = opcoes.filter(function (o) { return norm(o.innerText).indexOf(t.inicio) >= 0; })[0];
-        if (!op) { esperar('Horário ' + t.inicio + ' não aparece na Sala do Futuro'); return false; }
-        clicar(op);
-        log(rotulo + ': horário ' + t.inicio);
-        return false;
+    // Marca no multi-select o horário que começa em t.inicio. Devolve true quando está marcado.
+    // Olha a CAIXA de cada horário (input#inputAula_N dentro de label.multi-select-menuitem), não
+    // o texto do botão, e não depende da lista estar aberta: antes o robô abria e fechava a
+    // lista a cada passo sem nunca marcar.
+    function escolherHorario(t, rotulo, s) {
+        var caixas = Array.prototype.slice.call(document.querySelectorAll('.multi-select-menuitem input[type=checkbox], input[id^=inputAula]'));
+        if (!caixas.length) {
+            var botaoHora = todos('.multi-select-button')[0];
+            if (botaoHora && !abriuHorarios) { abriuHorarios = true; clicar(botaoHora); log(rotulo + ': abriu horários'); return false; }
+            esperar('Lista de horários não apareceu');
+            return false;
+        }
+        var rotuloDe = function (c) { var l = c.closest('label') || c.parentElement; return norm(l ? l.textContent : ''); };
+        var alvo = caixas.filter(function (c) { return rotuloDe(c).indexOf(t.inicio) >= 0; })[0];
+        if (!alvo) {
+            esperar('Horário ' + t.inicio + ' não aparece na Sala do Futuro (horários: ' + caixas.map(rotuloDe).join('; ').slice(0, 150) + ')');
+            return false;
+        }
+        if (!alvo.checked) {
+            clicar(alvo);
+            if (!alvo.checked) { alvo.checked = true; alvo.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) window.jQuery(alvo).trigger('change'); }
+            log(rotulo + ': horário ' + t.inicio);
+            return false;
+        }
+        return true;
     }
 
     function nomeCartao(card) {
@@ -142,7 +156,7 @@
             }
             var dia = escolherDia(t.data);
             if (dia !== 'ok') return tratarDia(dia, rot);
-            if (!escolherHorario(t, rot)) return 'andando';
+            if (!escolherHorario(t, rot, s)) return 'andando';
             var cards = todos('.card_aluno1, .card_aluno');
             if (!cards.length) return esperar('A lista de alunos não apareceu');
             if (todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; })) {
@@ -226,7 +240,7 @@
                 log('Registro ' + t.turma + ': bimestre ' + t.bimestre);
                 return 'andando';
             }
-            if (!escolherHorario(t, 'Registro ' + t.turma)) return 'andando';
+            if (!escolherHorario(t, 'Registro ' + t.turma, s)) return 'andando';
             // "Sempre seleciona um card": se houver cartões com caixa de marcar no formulário e
             // nenhum marcado, marca o primeiro.
             var form = (todos('textarea[name="o.Descricao"]')[0] || document.body).closest('form') || document.body;
