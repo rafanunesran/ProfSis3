@@ -3,6 +3,7 @@ package com.profsis3.sed.salafuturo
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -58,6 +59,10 @@ class SalaFuturoActivity : AppCompatActivity() {
             text = "↻"
             setOnClickListener { webView.reload() }
         }
+        val mapear = Button(this).apply {
+            text = "Mapear"
+            setOnClickListener { mapearTela() }
+        }
         val info = Button(this).apply {
             text = "?"
             setOnClickListener { mostrarDiagnostico() }
@@ -68,6 +73,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#2F855A"))
             setPadding(24, 12, 12, 12)
             addView(status)
+            addView(mapear)
             addView(info)
             addView(recarregar)
             addView(fechar)
@@ -143,6 +149,24 @@ class SalaFuturoActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Modo mapear (só leitura): lista os campos, botões e links visíveis da tela atual da Sala do
+     * Futuro, para calibrar a automação. Não clica nem salva nada. Nomes de estudantes e números
+     * longos (RA) são trocados por marcadores antes de sair do aparelho. O professor envia o
+     * resultado pelo compartilhar do Android.
+     */
+    private fun mapearTela() {
+        webView.evaluateJavascript(JS_MAPEAR) { json ->
+            val texto = try { org.json.JSONTokener(json).nextValue().toString() } catch (e: Exception) { json }
+            val envio = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Mapa da Sala do Futuro")
+                putExtra(Intent.EXTRA_TEXT, texto)
+            }
+            startActivity(Intent.createChooser(envio, "Enviar o mapa desta tela"))
+        }
+    }
+
     private fun mostrarDiagnostico() {
         val texto = "Endereço: $ultimaUrl\n\nPassou pelo gov.br: ${if (passouPeloGovBr) "sim" else "não"}\n\n" +
             "Erros da página:\n" + (if (erros.isEmpty()) "(nenhum)" else erros.joinToString("\n• ", "• ")) +
@@ -161,6 +185,29 @@ class SalaFuturoActivity : AppCompatActivity() {
     }
 
     companion object {
+        // Só estrutura: tag, id, name, classes, tipo e um texto curto. Cartões e linhas de
+        // estudante viram "(estudante)"; sequências de 6+ dígitos viram "#".
+        private const val JS_MAPEAR = """
+(function(){
+  function limpa(t){ return (t||'').replace(/\s+/g,' ').trim().replace(/\d{6,}/g,'#').slice(0,50); }
+  var sel = 'a,button,input,select,textarea,label,[role=button],[role=tab],[role=menuitem],[onclick],h1,h2,h3,h4,table,th,li,.card,[class*=card],[class*=aluno],[class*=estudante]';
+  var vistos = {}, out = [];
+  document.querySelectorAll(sel).forEach(function(e){
+    if (out.length >= 700) return;
+    var r = e.getBoundingClientRect(); if (!r.width || !r.height) return;
+    var cls = (typeof e.className === 'string' ? e.className : '').trim().slice(0,80);
+    var chave = e.tagName + '|' + cls + '|' + (e.getAttribute('name')||'');
+    vistos[chave] = (vistos[chave]||0) + 1; if (vistos[chave] > 4) return;
+    var pessoa = /aluno|estudante|student/i.test(cls) || !!e.closest('[class*=aluno],[class*=estudante]');
+    out.push({tag:e.tagName.toLowerCase(), id:e.id||'', name:e.getAttribute('name')||'', type:e.getAttribute('type')||'',
+      classe:cls, texto: pessoa ? '(estudante)' : limpa(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('placeholder')),
+      href:(e.getAttribute('href')||'').slice(0,120), checked: e.type==='checkbox' ? e.checked : undefined,
+      repete: undefined});
+  });
+  var frames = Array.prototype.map.call(document.querySelectorAll('iframe'), function(f){ return (f.src||'').slice(0,150); });
+  return JSON.stringify({url: location.href.replace(/\d{6,}/g,'#'), titulo: document.title, quadros: frames, contagem: vistos, elementos: out});
+})()"""
+
         const val INICIO = "https://saladofuturoprofessor.educacao.sp.gov.br/"
         private const val DOMINIO = "saladofuturoprofessor.educacao.sp.gov.br"
         private const val PREFS = "sala_futuro_teste2" // v1 tinha um falso "login aceito"
