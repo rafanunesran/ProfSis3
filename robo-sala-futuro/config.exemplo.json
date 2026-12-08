@@ -1,9 +1,0 @@
-{
- "janela": "19:00-23:00",
- "intervalo_segundos": 3,
- "max_execucoes_por_dia": 4,
- "ntfy_topico": "",
- "ntfy_servidor": "https://ntfy.sh",
- "avisar_dias_antes": [7, 2, 0],
- "uids_permitidos": []
-}

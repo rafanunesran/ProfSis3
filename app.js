@@ -3074,7 +3074,6 @@ async function renderChamada() {
         </div>
 
         <button class="btn btn-success" id="btnSalvarChamada" onclick="salvarChamadaManual()" style="width:100%; margin-top:15px; padding: 12px; font-size: 16px;">💾 Confirmar e Salvar Chamada</button>
-        ${currentUser && currentUser.roboSalaFuturo === true && !isGestor ? `<div style="display:flex; gap:8px; margin-top:8px;"><button class="btn btn-secondary" onclick="baixarPedidoRoboFrequencia()" style="flex:1;" title="Gera o arquivo do pedido para o robô da Sala do Futuro (salve a chamada antes)">🤖 Pedido para o robô (Sala do Futuro)</button></div>` : ''}
     `;
     document.getElementById('tabChamada').innerHTML = html;
     
@@ -3082,152 +3081,29 @@ async function renderChamada() {
     setTimeout(() => validarDataChamada(diasPermitidos), 100);
 }
 
-// Pedido de frequência para o robô da Sala do Futuro (pasta robo-sala-futuro/). Só aparece
-// para contas com o robô ligado no Super Admin. Usa a chamada JÁ SALVA do dia; o robô ainda
-// mostra a prévia na máquina e só lança depois da confirmação do professor.
-function baixarPedidoRoboFrequencia() {
-    const dataSel = document.getElementById('chamadaData') ? document.getElementById('chamadaData').value : getTodayString();
-    const turma = (data.turmas || []).find(t => t.id == turmaAtual) || {};
-    const estudantes = (data.estudantes || []).filter(e => e.id_turma == turmaAtual && estudanteAtivo(e));
-    const faltas = estudantes
-        .filter(e => (data.presencas || []).some(p => p.id_estudante == e.id && p.data == dataSel && p.status === 'falta'))
-        .map(e => e.nome_completo);
-    const registro = (data.registrosAula || []).find(r => r.id_turma == turmaAtual && r.data == dataSel);
-    const pedido = {
-        rotina: 'frequencia',
-        uid: currentUser.uid || currentUser.id,
-        turma: turma.nomeSED || turma.nome || '',
-        descricao: 'Chamada de ' + dataSel.split('-').reverse().join('/') + ' — ' + (turma.nome || ''),
-        itens: [{ data: dataSel, faltas: faltas, conteudo: registro ? registro.conteudo : '' }]
-    };
-    const blob = new Blob([JSON.stringify(pedido, null, 1)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'robo-frequencia-' + (turma.nome || 'turma').replace(/[^\w-]+/g, '_') + '-' + dataSel + '.json';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
-
-// --- ROBÔ DA SALA DO FUTURO: tela da VM dentro do EdiProf (site e app) ---
-// O robô (pasta robo-sala-futuro/, na VM) abre uma tela remota temporária e avisa no tópico do
-// ntfy. Para contas com o robô ligado no Super Admin, o EdiProf lê esse tópico e mostra a tela
-// aqui (como um TeamViewer). Tópico e chave do canal ficam nos dados da própria conta
-// (data.roboConexao), para valer no site e no app; a configuração é um link que a instalação
-// do robô mostra (#robo=TOPICO.CHAVE), aberto uma vez.
-const ROBO_TOPICO_CHAVE = 'ediprof_robo_topico';
-const ROBO_CHAVE_CANAL = 'ediprof_robo_chave';
-
-function _roboTopico() {
-    return localStorage.getItem(ROBO_TOPICO_CHAVE) || ((typeof data !== 'undefined' && data && data.roboConexao) || {}).topico || '';
-}
-function _roboChave() {
-    return localStorage.getItem(ROBO_CHAVE_CANAL) || ((typeof data !== 'undefined' && data && data.roboConexao) || {}).chave || '';
-}
-function _roboConfigurado() { return !!(_roboTopico() && _roboChave()); }
-
-// Aceita "TOPICO.CHAVE" ou o link inteiro (…#robo=TOPICO.CHAVE).
-async function aplicarCodigoRobo(codigo) {
-    const m = String(codigo || '').trim().match(/(?:#robo=)?([A-Za-z0-9_-]{8,64})\.([A-Za-z0-9_-]{16,128})\s*$/);
-    if (!m) { alert('Código do robô inválido. Use o link ou o código que a instalação do robô mostrou.'); return false; }
-    localStorage.setItem(ROBO_TOPICO_CHAVE, m[1]);
-    localStorage.setItem(ROBO_CHAVE_CANAL, m[2]);
-    if (typeof data !== 'undefined' && data && window.dadosCarregados) {
-        data.roboConexao = { topico: m[1], chave: m[2] };
-        try { await persistirDados(); } catch (e) { }
-    }
-    renderSecaoRoboPerfil();
-    return true;
-}
-
-// Link de configuração vindo da instalação: guarda e limpa o endereço.
-(function () {
-    const espera = setInterval(async () => {
-        if (!/^#robo=/.test(location.hash)) { clearInterval(espera); return; }
-        if (!(typeof currentUser !== 'undefined' && currentUser && window.dadosCarregados)) return;
-        clearInterval(espera);
-        const codigo = location.hash;
-        history.replaceState(null, '', location.pathname + location.search);
-        if (currentUser.roboSalaFuturo !== true) { alert('O robô da Sala do Futuro não está ligado nesta conta (Super Admin › Usuários › 🤖).'); return; }
-        if (await aplicarCodigoRobo(codigo)) avisoRobo('EdiProf ligado ao robô. Use Meu Perfil › 🔌 Conectar Sala do Futuro.');
-    }, 1000);
-})();
-
-// Seção do robô no Meu Perfil (só para contas com o robô ligado no Super Admin).
+// --- ROBÔ DA SALA DO FUTURO NO APP (plano "robô no app") ---
+// A versão na VM da Oracle foi retirada: o gov.br recusa o login vindo de lá. Agora o
+// caminho é o app Android: o professor entra numa tela comum do app (SalaFuturoActivity).
+// Etapa 1 = só testar o login; nada é lançado. Só contas com o robô ligado no Super Admin.
 function renderSecaoRoboPerfil() {
-    let area = document.getElementById('secaoRoboPerfil');
+    const area = document.getElementById('secaoRoboPerfil');
     if (!area) return;
     if (!(currentUser && currentUser.roboSalaFuturo === true)) { area.innerHTML = ''; return; }
-    const ok = _roboConfigurado();
+    const noApp = window.EdiProfApp && typeof window.EdiProfApp.abrirSalaFuturo === 'function';
     area.innerHTML = `
         <hr style="border: 0; border-top: 1px solid #e3e8ef; margin: 15px 0;">
         <h3>🤖 Robô da Sala do Futuro</h3>
-        <button class="btn btn-primary" style="width:100%;" onclick="conectarSalaFuturoRobo()">🔌 Conectar Sala do Futuro</button>
-        <div id="roboStatusConexao" style="font-size:13px; margin:6px 0 0; font-weight:bold;">${_roboStatusHtml()}</div>
-        ${(window.EdiProfApp && typeof window.EdiProfApp.abrirSalaFuturo === 'function') ? `
-        <button class="btn btn-secondary" style="width:100%; margin-top:10px;" onclick="testarLoginSalaFuturoApp()">📱 Testar login no app</button>
-        <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>` : (/android/i.test(navigator.userAgent) ? `
-        <a class="btn btn-secondary" style="display:block; width:100%; margin-top:10px; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
-        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste de login só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : '')}
-        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Fica conectado até 48 h sem uso, ou até a Sala do Futuro pedir login de novo. <a href="#" onclick="desconectarRobo(); return false;">Desconectar agora</a></p>
-        ${ok ? `
-        <label style="display:block; font-size:13px; margin:14px 0 4px;">Período para sincronizar:</label>
-        <select id="roboPeriodoPerfil" style="width:100%; margin-bottom:6px;">
-            <option value="bimestre">Bimestre atual (até hoje)</option>
-            <option value="7">Últimos 7 dias</option>
-            <option value="30">Últimos 30 dias</option>
-        </select>
-        <button class="btn btn-secondary" style="width:100%;" onclick="sincronizarRobo()">🔄 Sincronizar robô</button>
-        <p style="font-size:11px; color:#5f6b7f; margin:6px 0 0;">Confere na SED as aulas registradas aqui e mostra a prévia. Só lança (e finaliza) depois do seu Confirmar.</p>` : ''}`;
+        ${noApp ? `
+        <button class="btn btn-primary" style="width:100%;" onclick="testarLoginSalaFuturoApp()">📱 Testar login no app</button>
+        <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Só testa se o gov.br aceita o login dentro do app. Nada é lançado.</p>` : (/android/i.test(navigator.userAgent) ? `
+        <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
+        <p style="font-size:12px; color:#5f6b7f; margin:0;">Por enquanto o robô funciona só no app Android (abra o EdiProf no celular).</p>`)}`;
 }
 
-// AES-256-GCM, chave = SHA-256(chave do canal): igual ao canal.py do robô.
-async function _roboChaveCripto() {
-    const segredo = _roboChave();
-    const bruto = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(segredo));
-    return crypto.subtle.importKey('raw', bruto, 'AES-GCM', false, ['encrypt', 'decrypt']);
-}
-async function _roboCifrar(dados) {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await _roboChaveCripto(),
-        new TextEncoder().encode(JSON.stringify(dados))));
-    const tudo = new Uint8Array(12 + ct.length); tudo.set(iv); tudo.set(ct, 12);
-    let bin = ''; tudo.forEach(b => bin += String.fromCharCode(b));
-    return 'EDIPROF1:' + btoa(bin);
-}
-async function _roboDecifrar(texto) {
-    if (!texto || !texto.startsWith('EDIPROF1:')) return null;
-    try {
-        const tudo = Uint8Array.from(atob(texto.slice(9)), c => c.charCodeAt(0));
-        const claro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: tudo.slice(0, 12) }, await _roboChaveCripto(), tudo.slice(12));
-        return JSON.parse(new TextDecoder().decode(claro));
-    } catch (e) { return null; }
-}
-async function _roboEnviar(dados) {
-    const topico = _roboTopico();
-    const corpo = await _roboCifrar(Object.assign({}, dados, { ts: Date.now(), uid: currentUser.uid || currentUser.id }));
-    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topico) + '-in', { method: 'POST', body: corpo });
-    if (!r.ok) throw new Error('ntfy respondeu ' + r.status);
-}
-
-const ROBO_STATUS_CHAVE = 'ediprof_robo_status';
-function _roboStatusHtml() {
-    let st = null;
-    try { st = JSON.parse(localStorage.getItem(ROBO_STATUS_CHAVE) || 'null'); } catch (e) { }
-    if (!st) return '<span style="color:#5f6b7f;">⚪ Não conectado (nenhum teste ainda)</span>';
-    const hora = new Date(st.ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    if (st.estado === 'conectado') return `<span style="color:#2f855a;">🟢 Conectado (${hora})</span>`;
-    if (st.estado === 'conectando') return `<span style="color:#b7791f;">🟡 Conectando... (${hora})</span>`;
-    if (st.estado === 'desconectado') return `<span style="color:#5f6b7f;">⚪ Desconectado (${hora})</span>`;
-    return `<span style="color:#c53030;">🔴 Não conectado (${hora})</span>`;
-}
-function _roboDefinirStatus(estado) {
-    localStorage.setItem(ROBO_STATUS_CHAVE, JSON.stringify({ estado: estado, ts: Date.now() }));
-    const el = document.getElementById('roboStatusConexao');
-    if (el) el.innerHTML = _roboStatusHtml();
-}
-
-// Etapa 1 do plano "robô no app": o app Android abre a Sala do Futuro numa tela comum e
-// só registra se o login do gov.br foi aceito. Nada é lançado.
+// Etapa 1: o app Android abre a Sala do Futuro numa tela comum e só registra se o login
+// do gov.br terminou.
 function _roboTesteAppHtml() {
     let e = {};
     try { e = JSON.parse(window.EdiProfApp.estadoSalaFuturo() || '{}'); } catch (x) { }
@@ -3236,6 +3112,7 @@ function _roboTesteAppHtml() {
     if (e.ultimoEventoEm) return `<span style="color:#c53030;">Último teste em ${quando(e.ultimoEventoEm)}: login não concluído</span>`;
     return '<span style="color:#5f6b7f;">Ainda não testado no app</span>';
 }
+
 function testarLoginSalaFuturoApp() {
     try { window.EdiProfApp.abrirSalaFuturo(); } catch (x) { alert('Atualize o app para usar o teste.'); return; }
     // Ao voltar para o EdiProf, mostra o resultado.
@@ -3251,93 +3128,9 @@ function avisoApkRobo() {
         'Depois, abra o app EdiProf (o ícone novo) e entre em Meu Perfil › Robô › 📱 Testar login no app.'), 500);
 }
 
-async function desconectarRobo() {
-    try { await _roboEnviar({ tipo: 'desconectar' }); _roboDefinirStatus('desconectado'); }
-    catch (e) { alert('Não consegui falar com o robô: ' + e.message); }
-}
-
-async function conectarSalaFuturoRobo() {
-    if (!_roboConfigurado()) {
-        alert('Falta ligar este EdiProf ao robô: no fim da instalação da VM aparece um link (https://ediprof.vercel.app/#robo=...). Toque nele uma vez com o EdiProf logado; vale para o site e o app.');
-        return;
-    }
-    try {
-        window._roboLoginDispensado = null; // se a tela já estava aberta, mostra de novo
-        await _roboEnviar({ tipo: 'conectar' });
-        _roboDefinirStatus('conectando');
-        avisoRobo('Abrindo a Sala do Futuro na VM. A tela aparece aqui em alguns segundos.');
-        // Confere logo, em vez de esperar o ciclo de 15 s.
-        for (let t = 3000; t <= 90000; t += 4000) setTimeout(() => { checarLoginRobo(); checarMensagensRobo(); }, t);
-    } catch (e) {
-        _roboDefinirStatus('nao_conectado');
-        alert('Não consegui falar com o robô: ' + e.message);
-    }
-}
-
-async function sincronizarRobo() {
-    const periodo = (document.getElementById('roboPeriodoPerfil') || {}).value || 'bimestre';
-    const hoje = getTodayString();
-    let inicio;
-    if (periodo === 'bimestre') {
-        const c = (data.configBimestres || []).find(b => hoje >= b.inicio && hoje <= b.fim);
-        if (!c) { alert('Hoje não está dentro de nenhum bimestre configurado.'); return; }
-        inicio = c.inicio;
-    } else {
-        const d = new Date(); d.setDate(d.getDate() - parseInt(periodo, 10));
-        inicio = d.toISOString().slice(0, 10);
-    }
-    const turmas = data.turmas || [];
-    const itens = [];
-    (data.registrosAula || []).filter(r => r.data >= inicio && r.data <= hoje).forEach(r => {
-        const turma = turmas.find(t => t.id == r.id_turma);
-        if (!turma) return;
-        const estudantes = (data.estudantes || []).filter(e => e.id_turma == turma.id && estudanteAtivo(e));
-        const faltas = estudantes.filter(e => (data.presencas || []).some(p => p.id_estudante == e.id && p.data == r.data && p.status === 'falta'))
-            .map(e => e.nome_completo);
-        itens.push({ turma: turma.nomeSED || turma.nome, data: r.data, faltas: faltas, conteudo: r.conteudo || '' });
-    });
-    if (!itens.length) { alert('Nenhuma aula registrada no período.'); return; }
-    if (!confirm(itens.length + ' aula(s) registrada(s) de ' + inicio.split('-').reverse().join('/') + ' até hoje.\n\n' +
-        'O robô vai conferir na SED (vai pedir seu login) e mostrar aqui o que falta lançar. Continuar?')) return;
-    try {
-        await _roboEnviar({ tipo: 'sincronizar', periodo: periodo, itens: itens });
-        alert('Enviado. Fique de olho: a tela de login e depois a prévia aparecem aqui no EdiProf.');
-    } catch (e) { alert('Não consegui falar com o robô: ' + e.message); }
-}
-
-function _roboVistos() { try { return JSON.parse(localStorage.getItem('ediprof_robo_vistos') || '[]'); } catch (e) { return []; } }
-function _roboMarcarVisto(id) { const v = _roboVistos(); v.push(id); localStorage.setItem('ediprof_robo_vistos', JSON.stringify(v.slice(-200))); }
-
-async function checarMensagensRobo() {
-    const topico = _roboTopico();
-    if (!topico || !_roboChave()) return;
-    let texto;
-    try {
-        const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topico) + '-app/json?poll=1&since=12h', { cache: 'no-store' });
-        if (!r.ok) return;
-        texto = await r.text();
-    } catch (e) { return; }
-    const vistos = _roboVistos();
-    for (const linha of texto.split('\n')) {
-        let m; try { m = JSON.parse(linha); } catch (e) { continue; }
-        if (!m || m.event !== 'message' || vistos.includes(m.id)) continue;
-        let corpo = m.message;
-        if (m.attachment && m.attachment.url) { try { corpo = await (await fetch(m.attachment.url)).text(); } catch (e) { continue; } }
-        const d = await _roboDecifrar(corpo);
-        _roboMarcarVisto(m.id);
-        if (!d) continue;
-        if (d.tipo === 'previa') mostrarPreviaRobo(d);
-        else if (d.tipo === 'lista') atualizarListaTurmaRobo(d);
-        else if (d.tipo === 'resultado') {
-            avisoRobo(d.texto);
-            if (d.estado) _roboDefinirStatus(d.estado);
-        }
-    }
-}
-
-// Lista da turma como a SED mostrou: cria quem falta, atualiza situação e marca quem saiu.
-// Quem sai e está ativo em outra turma sua = remanejado; quem entra vindo de outra turma sua
-// também (a origem fica "Remanejado"). Sem RA, nascimento ou e-mail: só nome e situação.
+// Lista da turma como a SED mostra (nome e situação): será alimentada pelo app na etapa 4.
+// Cria quem falta, atualiza a situação e marca quem saiu; quem sai e está ativo em outra turma
+// regular do professor vira Remanejado. Sem RA, nascimento ou e-mail.
 async function atualizarListaTurmaRobo(d) {
     if (!d || !Array.isArray(d.alunos) || !d.alunos.length || typeof aplicarArquivoImportMassa !== 'function') return;
     const alvo = normalizarNomeImportMassa(d.turma);
@@ -3390,84 +3183,6 @@ function avisoRobo(texto) {
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 9000);
 }
-
-function mostrarPreviaRobo(d) {
-    const fundo = document.createElement('div');
-    fundo.style.cssText = 'position:fixed; inset:0; z-index:100001; background:rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; padding:10px;';
-    const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    fundo.innerHTML = `<div style="background:#fff; border-radius:8px; max-width:640px; width:100%; max-height:90vh; overflow:auto; padding:16px;">
-        <h3 style="margin-top:0;">🤖 Prévia: ${d.itens.length} aula(s) faltando na SED</h3>
-        <p style="font-size:12px; color:#5f6b7f;">${d.ja_lancadas || 0} já estavam lançadas.${(d.sem_aula || []).length ? ' ' + d.sem_aula.length + ' dia(s) sem aula no calendário da SED (ignorados).' : ''} Confira antes de confirmar: o robô vai lançar exatamente isto e <strong>finalizar</strong> cada chamada e registro.</p>
-        <table style="width:100%; font-size:12px; border-collapse:collapse;">
-            <tr><th style="text-align:left;">Turma</th><th style="text-align:left;">Data</th><th style="text-align:left;">Faltas</th><th style="text-align:left;">Conteúdo</th></tr>
-            ${d.itens.map(i => `<tr style="border-top:1px solid #e3e8ef;"><td>${esc(i.turma)}</td><td>${esc(i.data.split('-').reverse().join('/'))}</td><td>${(i.faltas || []).map(esc).join(', ') || '—'}</td><td>${esc((i.conteudo || '').slice(0, 80))}</td></tr>`).join('')}
-        </table>
-        <div style="display:flex; gap:8px; margin-top:12px;">
-            <button class="btn btn-secondary" style="flex:1;" data-acao="depois">Agora não</button>
-            <button class="btn btn-success" style="flex:1;" data-acao="confirmar">✅ Confirmar lançamento e finalizar</button>
-        </div></div>`;
-    document.body.appendChild(fundo);
-    fundo.querySelector('[data-acao="depois"]').onclick = () => fundo.remove();
-    fundo.querySelector('[data-acao="confirmar"]').onclick = async () => {
-        try {
-            await _roboEnviar({ tipo: 'confirmar', id: d.id, hash: d.hash });
-            fundo.remove();
-            alert('Confirmado. O robô vai pedir seu login e lançar.');
-        } catch (e) { alert('Não consegui falar com o robô: ' + e.message); }
-    };
-}
-
-async function checarLoginRobo() {
-    if (!(currentUser && currentUser.roboSalaFuturo === true)) return;
-    const topico = _roboTopico();
-    if (!topico) return;
-    let texto;
-    try {
-        const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topico) + '/json?poll=1&since=15m', { cache: 'no-store' });
-        if (!r.ok) return;
-        texto = await r.text();
-    } catch (e) { return; }
-    let pedido = null;
-    texto.split('\n').forEach(linha => {
-        let m; try { m = JSON.parse(linha); } catch (e) { return; }
-        if (!m || m.event !== 'message' || !m.message) return;
-        const url = (m.message.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\/vnc\.html\S*/) || [])[0];
-        const senha = (m.message.match(/Senha da tela:\s*(\d{8})/) || [])[1];
-        if (url && senha) pedido = { id: m.id, url: url, senha: senha };
-        else if (/EdiProf: (login (não )?concluído|sessão encerrada)/.test(m.message)) pedido = null;
-    });
-    if (pedido && window._roboLoginAberto !== pedido.id && window._roboLoginDispensado !== pedido.id) abrirTelaLoginRobo(pedido);
-    if (!pedido && window._roboLoginAberto) fecharTelaLoginRobo();
-}
-
-function abrirTelaLoginRobo(pedido) {
-    fecharTelaLoginRobo();
-    window._roboLoginAberto = pedido.id;
-    const fundo = document.createElement('div');
-    fundo.id = 'telaLoginRobo';
-    fundo.style.cssText = 'position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.75); display:flex; flex-direction:column;';
-    const src = pedido.url + (pedido.url.includes('?') ? '&' : '?') + 'password=' + encodeURIComponent(pedido.senha);
-    fundo.innerHTML = `
-        <div style="background:#2f855a; color:#fff; padding:8px 12px; display:flex; gap:10px; align-items:center; font-size:14px;">
-            <strong style="flex:1;">🤖 Sala do Futuro (navegador da VM): entre com o gov.br e use normalmente.</strong>
-            <button class="btn btn-sm btn-secondary" id="btnFecharLoginRobo" title="Fecha a tela; o robô continua conectado (até 48 h sem uso)">Fechar tela</button>
-        </div>
-        <iframe src="${src.replace(/"/g, '&quot;')}" style="flex:1; width:100%; border:0; background:#fff;" allow="clipboard-read; clipboard-write"></iframe>`;
-    document.body.appendChild(fundo);
-    document.getElementById('btnFecharLoginRobo').onclick = async () => {
-        window._roboLoginDispensado = pedido.id;
-        fecharTelaLoginRobo();
-        try { await _roboEnviar({ tipo: 'fechar_tela' }); } catch (e) { }
-    };
-}
-
-function fecharTelaLoginRobo() {
-    const t = document.getElementById('telaLoginRobo');
-    if (t) t.remove();
-    window._roboLoginAberto = null;
-}
-
-setInterval(() => { checarLoginRobo(); if (currentUser && currentUser.roboSalaFuturo === true) checarMensagensRobo(); }, 15000);
 
 function validarDataChamada(diasPermitidos) {
     const input = document.getElementById('chamadaData');

@@ -545,10 +545,9 @@ async function alternarContribuinteAdmin(id) {
     renderListaUsuariosAdmin();
 }
 
-// Liga/desliga o robô da Sala do Futuro numa conta (pasta robo-sala-futuro/). Serve para
-// marcar quais contas são do próprio dono do robô (ele usa outras para teste). O parecer
-// SEI 015.00482917/2026-41-C01 só autoriza o uso pessoal: a máquina do robô ainda confere
-// o uid numa lista própria (config.json -> uids_permitidos) e recusa qualquer outro.
+// Liga/desliga o robô da Sala do Futuro numa conta (no app Android: Meu Perfil › Robô). Serve
+// para marcar quais contas são do próprio dono do robô (ele usa outras para teste). O parecer
+// SEI 015.00482917/2026-41-C01 só autoriza o uso pessoal.
 async function alternarRoboSalaFuturoAdmin(id) {
     const data = await getData('system', 'users_list');
     const users = (data && data.list && Array.isArray(data.list)) ? data.list : [];
@@ -556,8 +555,7 @@ async function alternarRoboSalaFuturoAdmin(id) {
     if (!u) return;
     const ligar = !(u.roboSalaFuturo === true);
     if (ligar && !confirm('Ligar o robô da Sala do Futuro para ' + (u.nome || u.email) + '?\n\n' +
-        'Use só nas SUAS contas: a autorização da SEDUC é para uso pessoal, com as suas credenciais e as suas turmas.\n' +
-        'O uid desta conta também precisa estar em uids_permitidos no config.json da máquina do robô:\n\n' + (u.uid || '(conta sem uid)'))) return;
+        'Use só nas SUAS contas: a autorização da SEDUC é para uso pessoal, com as suas credenciais e as suas turmas.')) return;
     u.roboSalaFuturo = ligar;
     await saveData('system', 'users_list', { list: users });
     renderListaUsuariosAdmin();
