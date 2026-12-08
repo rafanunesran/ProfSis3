@@ -3165,7 +3165,9 @@ function renderSecaoRoboPerfil() {
         <div id="roboStatusConexao" style="font-size:13px; margin:6px 0 0; font-weight:bold;">${_roboStatusHtml()}</div>
         ${(window.EdiProfApp && typeof window.EdiProfApp.abrirSalaFuturo === 'function') ? `
         <button class="btn btn-secondary" style="width:100%; margin-top:10px;" onclick="testarLoginSalaFuturoApp()">📱 Testar login no app</button>
-        <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>` : ''}
+        <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>` : (/android/i.test(navigator.userAgent) ? `
+        <a class="btn btn-secondary" style="display:block; width:100%; margin-top:10px; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste de login só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : '')}
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Fica conectado até 48 h sem uso, ou até a Sala do Futuro pedir login de novo. <a href="#" onclick="desconectarRobo(); return false;">Desconectar agora</a></p>
         ${ok ? `
         <label style="display:block; font-size:13px; margin:14px 0 4px;">Período para sincronizar:</label>
@@ -3240,6 +3242,13 @@ function testarLoginSalaFuturoApp() {
     const atualizar = () => { const el = document.getElementById('roboTesteApp'); if (el) el.innerHTML = _roboTesteAppHtml(); };
     document.addEventListener('visibilitychange', function f() { if (!document.hidden) { atualizar(); document.removeEventListener('visibilitychange', f); } });
     setTimeout(atualizar, 3000);
+}
+
+function avisoApkRobo() {
+    setTimeout(() => alert('Quando o download terminar, toque no arquivo profsis3-debug.apk.\n\n' +
+        'Se o Android bloquear: toque em Configurações na mensagem e ligue "Permitir desta fonte" para o Chrome, depois volte e toque em Instalar.\n' +
+        'Se o Play Protect avisar, toque em "Instalar mesmo assim".\n\n' +
+        'Depois, abra o app EdiProf (o ícone novo) e entre em Meu Perfil › Robô › 📱 Testar login no app.'), 500);
 }
 
 async function desconectarRobo() {
