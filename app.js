@@ -3123,7 +3123,7 @@ function _roboEstadoAppHtml() {
     const feitos = e.feitos || {};
     const linhas = hoje.map(t => {
         const f = feitos[t.id] || {};
-        return `${t.inicio} ${escapeHtmlColar(t.turma)} — registro ${f.registro ? '✅' : '⏳'} · faltosos: ${t.faltosos.length}`;
+        return `${t.inicio} ${escapeHtmlColar(t.turma)} — chamada ${f.chamada ? "✅" : "⏳"} · registro ${f.registro ? "✅" : "⏳"} · faltosos: ${t.faltosos.length}`;
     });
     const log = (e.log || []).slice(-8).reverse().map(l =>
         `${new Date(l.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ${escapeHtmlColar(l.t)}`);
