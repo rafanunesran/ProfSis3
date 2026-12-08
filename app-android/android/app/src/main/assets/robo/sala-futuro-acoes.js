@@ -31,7 +31,7 @@
     // espera (até ~35 s na mesma página) antes de dar falha. Qualquer clique zera a espera.
     var esperas = 0;
     var pausa = 0; // passos de espera depois de escolher data ou horário
-    var abriuHorarios = false; // por página (o script recomeça a cada página carregada)
+    var abriuHorarios = false;
     function esperar(motivo) { esperas++; if (esperas > 10) throw motivo; return 'andando'; }
     var CHAVE = 'roboSF_estado';
 
@@ -123,8 +123,10 @@
                 return 'trocou mês';
             }
         }
+        // Só conta como escolhido depois de o robô CLICAR no dia nesta página: hoje já vem
+        // destacado no calendário, mas a Sala do Futuro só carrega os horários com o clique.
         var ativo = todos('.ui-datepicker-calendar a.ui-state-active')[0];
-        if (ativo && texto(ativo) === dia) return 'ok';
+        if (sessionStorage.getItem('roboSF_dia') === location.pathname + dataIso && ativo && texto(ativo) === dia) return 'ok';
         var alvo = todos('.ui-datepicker-calendar a.ui-state-default').filter(function (a) {
             return texto(a) === dia && !a.classList.contains('ui-priority-secondary');
         })[0];
@@ -134,6 +136,7 @@
             return 'esperar:a Sala do Futuro não tem aula desta turma no dia ' + dia + ' (dias liberados no calendário: ' + (livres.join(', ') || 'nenhum') + '). Confira se a grade do EdiProf bate com a da Sala do Futuro.';
         }
         clicar(alvo);
+        sessionStorage.setItem('roboSF_dia', location.pathname + dataIso); // sobrevive se o clique recarregar a página
         pausa = 2; // a Sala do Futuro recarrega horários e alunos depois da data: espera ~7 s
         return 'clicou';
     }
@@ -226,7 +229,7 @@
         }
         if (url.indexOf('frequencia___lancamento') >= 0) {
             var achou = acharTurma(t);
-            if (achou.el) { clicar(achou.el); log('Chamada: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
+            if (achou.el) { sessionStorage.removeItem('roboSF_dia'); clicar(achou.el); log('Chamada: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
             if (achou.ambiguo) throw 'Não sei qual turma da Sala do Futuro é ' + t.turma + ' ' + t.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
             return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
         }
@@ -247,6 +250,7 @@
 
     // ---- Telas
     function irParaHome() {
+        sessionStorage.removeItem('roboSF_dia');
         if (location.pathname.toLowerCase().indexOf('diario-classe__home') >= 0) { location.reload(); return; }
         location.href = location.origin + '/diario-classe__home';
     }
@@ -319,7 +323,7 @@
         }
         if (url.indexOf('registrodeaulas') >= 0) {
             var achou = acharTurma(t);
-            if (achou.el) { clicar(achou.el); log('Registro: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
+            if (achou.el) { sessionStorage.removeItem('roboSF_dia'); clicar(achou.el); log('Registro: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
             if (achou.ambiguo) throw 'Não sei qual turma da Sala do Futuro é ' + t.turma + ' ' + t.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
             return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
         }

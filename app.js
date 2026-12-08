@@ -3138,6 +3138,20 @@ function _roboEstadoAppHtml() {
 // registro de operações. "Limpar" só esconde da tela: o registro fica guardado no aparelho
 // por 12 meses (condicionante do parecer da COEGD).
 // ---------------------------------------------------------------------------
+// App Android: puxar para baixo recarrega a página só quando faz sentido. Com uma janela
+// (modal) aberta, ou com o dedo numa área rolada para baixo, o gesto deve rolar a área.
+(function () {
+    if (!window.EdiProfApp || typeof window.EdiProfApp.permitirPuxarAtualizar !== 'function') return;
+    let ultimo = true;
+    document.addEventListener('touchstart', (ev) => {
+        let pode = !document.querySelector('.modal.active');
+        for (let el = ev.target; pode && el && el !== document.body && el.nodeType === 1; el = el.parentElement) {
+            if (el.scrollTop > 0) pode = false;
+        }
+        if (pode !== ultimo) { ultimo = pode; try { window.EdiProfApp.permitirPuxarAtualizar(pode); } catch (x) { } }
+    }, { passive: true, capture: true });
+})();
+
 let _painelRoboTimer = null;
 let _painelRoboFiltro = 'todas';
 let _painelRoboTudo = false;
@@ -3148,7 +3162,7 @@ function abrirPainelRobo() {
         modal = document.createElement('div');
         modal.id = 'modalPainelRobo';
         modal.className = 'modal';
-        modal.innerHTML = `<div class="modal-content" style="max-width:720px;">
+        modal.innerHTML = `<div class="modal-content" style="max-width:720px; overscroll-behavior:contain;">
             <div class="modal-header"><h2>🤖 Painel do robô</h2><button class="close-btn" onclick="fecharPainelRobo()">×</button></div>
             <div id="painelRoboCorpo"></div></div>`;
         document.body.appendChild(modal);
@@ -3227,7 +3241,7 @@ function renderPainelRobo() {
         return `${cab}<div style="color:${cor};"><span style="color:#8a94a6;">${hora(l.em)}</span> ${escapeHtmlColar(l.t)}</div>`;
     }).join('');
 
-    corpo.innerHTML = `
+    const html = `
         <p style="margin:0 0 8px;">${situacao}</p>
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">
             ${e.pausado ? `<button class="btn btn-success" onclick="pausarRoboPainel(false)">▶️ Retomar</button>`
@@ -3250,8 +3264,19 @@ function renderPainelRobo() {
             </select>
             <label style="display:flex; gap:4px; align-items:center;"><input type="checkbox" ${_painelRoboTudo ? 'checked' : ''} onchange="_painelRoboTudo=this.checked; renderPainelRobo();"> Mostrar também o que já foi limpo</label>
         </div>
-        <div style="max-height:40vh; overflow:auto; font-size:12px; border:1px solid #e3e8ef; border-radius:6px; padding:6px 8px;">${htmlLog || '<span style="color:#8a94a6;">Nada por aqui.</span>'}</div>
+        <div class="painel-robo-log" style="max-height:40vh; overflow:auto; overscroll-behavior:contain; font-size:12px; border:1px solid #e3e8ef; border-radius:6px; padding:6px 8px;">${htmlLog || '<span style="color:#8a94a6;">Nada por aqui.</span>'}</div>
         <p style="font-size:11px; color:#5f6b7f; margin:6px 0 0;">"Limpar a tela" só esconde as linhas daqui. O registro completo fica guardado no celular por 12 meses, como pede o parecer da SEDUC (${e.totalLog || 0} linhas hoje).</p>`;
+    // Atualiza a cada 5 s sem pular a rolagem: só redesenha se mudou, e devolve a posição.
+    if (corpo._html === html) return;
+    const caixa = corpo.closest('.modal-content');
+    const topo = caixa ? caixa.scrollTop : 0;
+    const logAntes = corpo.querySelector('.painel-robo-log');
+    const topoLog = logAntes ? logAntes.scrollTop : 0;
+    corpo.innerHTML = html;
+    corpo._html = html;
+    if (caixa) caixa.scrollTop = topo;
+    const logDepois = corpo.querySelector('.painel-robo-log');
+    if (logDepois) logDepois.scrollTop = topoLog;
 }
 
 function pausarRoboPainel(sim) {

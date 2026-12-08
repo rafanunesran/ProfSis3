@@ -37,6 +37,10 @@ class MainActivity : AppCompatActivity() {
     // SwipeRefreshLayout só dispara o gesto quando a WebView está no topo (canChildScrollUp usa
     // WebView.canScrollVertically), então não atrapalha a rolagem normal da página.
     private lateinit var refresh: SwipeRefreshLayout
+
+    // O site avisa (AppBridge.permitirPuxarAtualizar) quando o dedo está numa janela (modal)
+    // ou numa área rolada para baixo: aí puxar para baixo deve rolar a área, não recarregar.
+    @Volatile var puxarPermitido = true
     private lateinit var webContainer: FrameLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,6 +125,7 @@ class MainActivity : AppCompatActivity() {
             )
             addView(webView)
             setOnRefreshListener { this@MainActivity.webView.reload() }
+            setOnChildScrollUpCallback { _, _ -> !puxarPermitido || this@MainActivity.webView.canScrollVertically(-1) }
         }
     }
 

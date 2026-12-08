@@ -84,4 +84,10 @@ class AppBridge(private val activity: Activity) {
         RoboSalaFuturo.concluir(activity, id, parte)
         RoboSalaFuturo.log(activity, "✔ Professor marcou $parte da aula $id como já lançada.")
     }
+
+    /** false enquanto o dedo está numa janela/área rolável que não está no topo (sem recarregar). */
+    @JavascriptInterface
+    fun permitirPuxarAtualizar(sim: Boolean) {
+        (activity as? com.profsis3.sed.MainActivity)?.puxarPermitido = sim
+    }
 }
