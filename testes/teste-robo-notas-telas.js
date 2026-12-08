@@ -33,9 +33,10 @@ const paginas = {
  document.querySelector('thead').innerHTML='<tr><th>N°</th><th>Situação</th><th>Nome</th>'+at.map((a,i)=>'<th><a class="table-link-avaliacao" href="javascript:void(0)" onclick="A='+i+';document.getElementById(\\'InputNome\\').value=\\''+a.nome+'\\';document.getElementById(\\'modal\\').style.display=\\'block\\'">'+a.nome+' '+a.data+' Peso: '+a.peso+'%</a></th>').join('')+'</tr>';
  document.querySelector('tbody').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<tr><td>'+(k+1)+'</td><td>Ativo</td><td>'+n+'</td>'+at.map(a=>'<td>'+(a.notas[n]!=null?String(a.notas[n]).replace('.',','):'')+'</td>').join('')+'</tr>').join('');</script></body></html>`,
  '/diario-classe__avalicao___lancamentoDetalhes': `${head}<script>${db}</script><label>Bimestre:</label><select class="form-select"><option>Selecione...</option><option>1º Bimestre</option><option>4º Bimestre</option></select>
- <h3 class="titulo-tabela">Avaliações e Notas</h3>${ALUNOS.map((n,k)=>`<div class="card_aluno_avaliacao"><div class="card_aluno__numero">${k+1}</div><p class="nome_aluno">${String(k+1).padStart(2,'0')} - ${n}</p><input type="number" class="form-control nota" name="n.NotaAtribuida"></div>`).join('')}
- <button class="btn btn-primary" onclick="sal()">Salvar Notas</button><div id="msg"></div>
- <script>var p=new URLSearchParams(location.search);function sal(){var d=db();var a=d.atv[p.get('t')][p.get('a')];document.querySelectorAll('.card_aluno_avaliacao').forEach(c=>{var v=c.querySelector('input').value;if(v!=='')a.notas[c.querySelector('p').textContent.replace(/^\\d+ - /,'')]=parseFloat(v)});sdb(d);document.getElementById('msg').innerHTML='<div class="alert alert-success">Notas salvas com sucesso</div>'}</script></body></html>`,
+ <h3 class="titulo-tabela">Avaliações e Notas</h3>${ALUNOS.map((n,k)=>`<div class="card_aluno_avaliacao"><div class="card_aluno__numero">${k+1}</div><p class="nome_aluno">${String(k+1).padStart(2,'0')} - ${n}</p><input type="number" class="form-control nota" name="n.NotaAtribuida" onkeyup="this.dataset.digitou=1"></div>`).join('')}
+ <button class="btn btn-primary" onclick="document.getElementById('perg').classList.add('show')">Salvar Notas</button><div id="msg"></div>
+ <div id="perg" class="modal" style="display:block"><p>Deseja salvar as notas?</p><button onclick="this.parentNode.classList.remove('show')">Cancelar</button><button onclick="this.parentNode.classList.remove('show');sal()">Sim</button></div>
+ <script>var p=new URLSearchParams(location.search);function sal(){var d=db();var a=d.atv[p.get('t')][p.get('a')];document.querySelectorAll('.card_aluno_avaliacao').forEach(c=>{var inp=c.querySelector('input'),v=inp.value;if(v!==''&&inp.dataset.digitou)a.notas[c.querySelector('p').textContent.replace(/^\\d+ - /,'')]=parseFloat(v)});sdb(d);document.getElementById('msg').innerHTML='<div class="alert alert-success">Notas salvas com sucesso</div>'}</script></body></html>`,
 };
 const roboApp = `window.RoboApp={
  _g(k,d){return JSON.parse(localStorage.getItem(k)||d)},_s(k,v){localStorage.setItem(k,JSON.stringify(v))},
@@ -81,6 +82,7 @@ const roboApp = `window.RoboApp={
   const pv = t1.find(a => a.nome === 'Prova');
   ok(pv.notas['ANA SOUZA'] === 7 && pv.notas['CARLA DIAS'] === 10, 'notas da atividade existente atualizadas');
   ok(out.res.L1 && out.res.L1.ok, 'pedido de lançar concluído');
+  ok(out.log.filter(l => /conferido na tabela/.test(l)).length === 3 && out.log.some(l => /clicou "Sim"/.test(l)), 'confirma a pergunta e confere cada atividade na tabela');
   const tab = out.res.R1 && out.res.R1.tabela;
   ok(tab && tab.colunas.length === 4 && tab.colunas[1].nome === 'Tarefa SP 1' && tab.colunas[1].peso === 10, 'leitura: colunas com nome e peso');
   ok(tab && tab.alunos.find(a => a.nome === 'ANA SOUZA').notas[1] === 9.5, 'leitura: nota com vírgula vira número');

@@ -497,28 +497,35 @@
                 ativs.some(function (x, i) { if (!x.lancada) { k = i; a = x; return true; } return false; });
                 if (!a) return 'feito';
                 rot += ' "' + a.nome + '"';
-                if (s.k !== k) { s.k = k; s.salvouNotas = false; s.preencheu = false; s.posSalvar = 0; s.confirmou = 0; }
+                if (s.k !== k) { s.k = k; s.salvouNotas = false; s.preencheu = false; s.posSalvar = 0; s.confirmou = 0; s.conferir = false; s.refez = false; s.ultimaJanela = ''; }
             }
         }
 
         // ---- Tela de lançar as notas da atividade
         if (url.indexOf('avalicao___lancamentodetalhes') >= 0) {
-            if (j.tipo !== 'lancar' || s.fase !== 'notas') { irParaHome(); return 'andando'; }
+            if (j.tipo !== 'lancar' || s.fase !== 'notas' || s.conferir) { irParaHome(); return 'andando'; }
             if (s.salvouNotas) {
-                var corpo = norm(document.body.innerText);
-                var erro = todos('.alert-danger, .swal2-html-container, .swal2-title, .text-danger, .field-validation-error, .toast-body, [role=alert]')
-                    .map(function (e) { return (e.innerText || '').trim(); }).filter(function (x) { return x && !/sucesso/i.test(x); });
-                var confirma = todos('.modal.show button, .swal2-popup button, [role=dialog] button').filter(function (b) {
-                    var x = texto(b); return /\b(SIM|CONFIRMAR|OK|CONTINUAR|SALVAR)$/.test(x) && !/CANCELAR|FECHAR|VOLTAR|NAO\b/.test(x);
-                })[0];
-                if (confirma && (s.confirmou || 0) < 3) { s.confirmou = (s.confirmou || 0) + 1; clicar(confirma); log(rot + ': confirmou "' + (confirma.innerText || '').trim() + '"'); return 'andando'; }
-                if (/SUCESSO|SALVA|REGISTRAD|GRAVAD/.test(corpo) && (s.posSalvar || 0) >= 1) return 'atividadeFeita';
-                if (erro.length) throw 'A Sala do Futuro não aceitou as notas: ' + erro.join(' | ').slice(0, 200);
-                s.posSalvar = (s.posSalvar || 0) + 1;
-                if (s.posSalvar > 6) {
-                    log(rot + ': a Sala do Futuro não mostrou mensagem depois de Salvar Notas; dou como lançada.');
-                    return 'atividadeFeita';
+                // Depois de "Salvar Notas": registra o texto de cada janela que aparecer, confirma
+                // perguntas (Sim/Confirmar/OK) e, quando a tela sossega, CONFERE na tabela de
+                // Notas e Edição se as notas ficaram gravadas (antes o robô via a palavra "Salvar"
+                // do próprio botão e dava como lançado sem conferir).
+                var janela = todos('.modal.show, .modal.in, .swal2-popup, [role=dialog]').filter(function (m) { return (m.innerText || '').trim(); })[0];
+                if (janela) {
+                    var txtJ = (janela.innerText || '').replace(/\s+/g, ' ').trim();
+                    if (s.ultimaJanela !== txtJ) { s.ultimaJanela = txtJ; log(rot + ': a Sala do Futuro mostrou: "' + txtJ.slice(0, 220) + '"'); diagnostico(rot + ': janela depois de Salvar Notas'); }
+                    var confirma = Array.prototype.slice.call(janela.querySelectorAll('button, a.btn')).filter(visivel).filter(function (b) {
+                        var x = texto(b); return /\b(SIM|CONFIRMAR|OK|CONTINUAR|SALVAR|FINALIZAR|LANCAR)\b/.test(x) && !/CANCELAR|FECHAR|VOLTAR|NAO\b|HOME/.test(x);
+                    })[0];
+                    if (confirma && (s.confirmou || 0) < 4) { s.confirmou = (s.confirmou || 0) + 1; s.posSalvar = 0; clicar(confirma); log(rot + ': clicou "' + (confirma.innerText || '').trim() + '"'); return 'andando'; }
                 }
+                var erro = todos('.alert-danger, .text-danger, .field-validation-error, .invalid-feedback, .toast-body')
+                    .map(function (e) { return (e.innerText || '').trim(); }).filter(function (x) { return x && !/sucesso/i.test(x); });
+                if (erro.length) { diagnostico(rot + ': erro depois de Salvar Notas'); throw 'A Sala do Futuro não aceitou as notas: ' + erro.join(' | ').slice(0, 200); }
+                s.posSalvar = (s.posSalvar || 0) + 1;
+                if (s.posSalvar < 3) return 'andando';
+                s.conferir = true;
+                log(rot + ': vou conferir na tabela se as notas ficaram gravadas');
+                irParaHome();
                 return 'andando';
             }
             var selDet = todos('select.form-select').filter(function (x) { return /BIMESTRE/.test(norm(x.innerText || x.textContent)); })[0];
@@ -537,7 +544,13 @@
                 campos.forEach(function (c) {
                     if (!(c.nome in mapa)) { fora++; return; }
                     var v = String(mapa[c.nome]);
-                    if (c.input.value !== v) preencher(c.input, v);
+                    if (c.input.value !== v) {
+                        try { c.input.focus(); } catch (e) { }
+                        preencher(c.input, v);
+                        ['keydown', 'keypress', 'keyup'].forEach(function (ev) { c.input.dispatchEvent(new KeyboardEvent(ev, { bubbles: true, key: v.slice(-1) })); });
+                        c.input.dispatchEvent(new Event('blur', { bubbles: true }));
+                        if (window.jQuery) try { window.jQuery(c.input).trigger('input').trigger('change').trigger('keyup').trigger('blur'); } catch (e) { }
+                    }
                     postas++;
                 });
                 s.preencheu = true;
@@ -592,6 +605,26 @@
             }
             // fase notas
             if (!existe(a)) throw 'A atividade "' + a.nome + '" não aparece na tabela da Sala do Futuro.';
+            if (s.conferir) {
+                var ic = -1;
+                tab.colunas.forEach(function (c, i) { if (ic < 0 && mesmoNome(c.nome, a.nome)) ic = i; });
+                var esperado = {}, total = 0, certas = 0, vistas = [];
+                (a.notas || []).forEach(function (n) { esperado[norm(n.nome)] = parseFloat(String(n.nota).replace(',', '.')); });
+                tab.alunos.forEach(function (al) {
+                    var e = esperado[norm(al.nome)];
+                    if (e === undefined || isNaN(e)) return;
+                    total++;
+                    if (al.notas[ic] !== null && Math.abs(al.notas[ic] - e) < 0.01) certas++;
+                    if (vistas.length < 5) vistas.push(al.notas[ic]);
+                });
+                s.conferir = false;
+                if (total && certas >= total * 0.9) { log(rot + ': conferido na tabela: ' + certas + ' de ' + total + ' nota(s) gravada(s)'); return 'atividadeFeita'; }
+                diagnostico(rot + ': conferência falhou (' + certas + ' de ' + total + '; primeiras na tabela: ' + vistas.join(', ') + ')');
+                if (!s.refez) {
+                    s.refez = true; s.salvouNotas = false; s.preencheu = false; s.confirmou = 0; s.posSalvar = 0; s.ultimaJanela = '';
+                    log(rot + ': só ' + certas + ' de ' + total + ' nota(s) aparecem na tabela; vou lançar de novo.');
+                } else throw 'Lancei duas vezes e só ' + certas + ' de ' + total + ' nota(s) de "' + a.nome + '" aparecem na tabela da Sala do Futuro.';
+            }
             var lancar = todos('#btn_lancar_notas, button').filter(function (b) { return b.id === 'btn_lancar_notas' || /^LANCAR NOTA/.test(texto(b)); })[0];
             if (lancar) {
                 if (/ENGAJAMENTO/.test(texto(lancar))) throw 'Esta atividade na Sala do Futuro é de engajamento, não de nota.';
