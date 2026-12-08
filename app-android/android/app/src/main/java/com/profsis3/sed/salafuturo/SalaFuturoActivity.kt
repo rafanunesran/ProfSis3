@@ -180,6 +180,25 @@ class SalaFuturoActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Modo mapear (só leitura): lista os campos, botões e links visíveis da tela atual da Sala do
+     * Futuro, para calibrar a automação. Não clica nem salva nada na Sala do Futuro. Nomes de
+     * estudantes, e-mails e números longos (RA) são trocados por marcadores antes de sair do
+     * aparelho. O mapa fica numa fila e o EdiProf o envia ao banco quando a tela principal volta
+     * (AppBridge.mapasSalaFuturo / confirmarMapasSalaFuturo).
+     */
+    private fun mapearTela() {
+        webView.evaluateJavascript(JS_MAPEAR) { json ->
+            val texto = try { org.json.JSONTokener(json).nextValue().toString() } catch (e: Exception) { "" }
+            if (texto.isBlank() || !texto.startsWith("{")) {
+                Toast.makeText(this, "Não consegui ler esta tela.", Toast.LENGTH_SHORT).show()
+                return@evaluateJavascript
+            }
+            guardarMapa(this, texto)
+            Toast.makeText(this, "Tela mapeada. Será enviada ao EdiProf ao fechar esta tela.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     /** Injeta assets/robo/sala-futuro-acoes.js. O script se protege contra ser injetado 2x. */
     private fun injetarRobo(v: WebView) {
         if (!executar || RoboSalaFuturo.parado(this)) return
