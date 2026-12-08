@@ -3,7 +3,7 @@ package com.profsis3.sed.salafuturo
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
+import android.widget.Toast
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -151,19 +151,20 @@ class SalaFuturoActivity : AppCompatActivity() {
 
     /**
      * Modo mapear (só leitura): lista os campos, botões e links visíveis da tela atual da Sala do
-     * Futuro, para calibrar a automação. Não clica nem salva nada. Nomes de estudantes e números
-     * longos (RA) são trocados por marcadores antes de sair do aparelho. O professor envia o
-     * resultado pelo compartilhar do Android.
+     * Futuro, para calibrar a automação. Não clica nem salva nada na Sala do Futuro. Nomes de
+     * estudantes, e-mails e números longos (RA) são trocados por marcadores antes de sair do
+     * aparelho. O mapa fica numa fila e o EdiProf o envia ao banco quando a tela principal volta
+     * (AppBridge.mapasSalaFuturo / confirmarMapasSalaFuturo).
      */
     private fun mapearTela() {
         webView.evaluateJavascript(JS_MAPEAR) { json ->
-            val texto = try { org.json.JSONTokener(json).nextValue().toString() } catch (e: Exception) { json }
-            val envio = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Mapa da Sala do Futuro")
-                putExtra(Intent.EXTRA_TEXT, texto)
+            val texto = try { org.json.JSONTokener(json).nextValue().toString() } catch (e: Exception) { "" }
+            if (texto.isBlank() || !texto.startsWith("{")) {
+                Toast.makeText(this, "Não consegui ler esta tela.", Toast.LENGTH_SHORT).show()
+                return@evaluateJavascript
             }
-            startActivity(Intent.createChooser(envio, "Enviar o mapa desta tela"))
+            guardarMapa(this, texto)
+            Toast.makeText(this, "Tela mapeada. Será enviada ao EdiProf ao fechar esta tela.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -190,6 +191,13 @@ class SalaFuturoActivity : AppCompatActivity() {
         private const val JS_MAPEAR = """
 (function(){
   function limpa(t){ return (t||'').replace(/\s+/g,' ').trim().replace(/\d{6,}/g,'#').slice(0,50); }
+  function nome(t, e){
+    t = t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g,'(e-mail)');
+    var p = t.split(' ');
+    if (p.length >= 2 && (p.length >= 3 || e.closest('table,li,ul,ol')) && /^[A-ZÀ-Ú' ]+$/.test(t) && t.length > 8) return '(nome)';
+    if (p.length >= 3 && e.closest('table,li,ul,ol') && p.every(function(w){ return /^([A-ZÀ-Ú][a-zà-ú']+|d[aeo]s?|e)$/.test(w); })) return '(nome)';
+    return t;
+  }
   var sel = 'a,button,input,select,textarea,label,[role=button],[role=tab],[role=menuitem],[onclick],h1,h2,h3,h4,table,th,li,.card,[class*=card],[class*=aluno],[class*=estudante]';
   var vistos = {}, out = [];
   document.querySelectorAll(sel).forEach(function(e){
@@ -200,7 +208,7 @@ class SalaFuturoActivity : AppCompatActivity() {
     vistos[chave] = (vistos[chave]||0) + 1; if (vistos[chave] > 4) return;
     var pessoa = /aluno|estudante|student/i.test(cls) || !!e.closest('[class*=aluno],[class*=estudante]');
     out.push({tag:e.tagName.toLowerCase(), id:e.id||'', name:e.getAttribute('name')||'', type:e.getAttribute('type')||'',
-      classe:cls, texto: pessoa ? '(estudante)' : limpa(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('placeholder')),
+      classe:cls, texto: pessoa ? '(estudante)' : /^(TABLE|UL|OL)$/.test(e.tagName) ? '(itens: ' + e.querySelectorAll('tr,li').length + ')' : nome(limpa(e.innerText||e.value||e.getAttribute('aria-label')||e.getAttribute('placeholder')), e),
       href:(e.getAttribute('href')||'').slice(0,120), checked: e.type==='checkbox' ? e.checked : undefined,
       repete: undefined});
   });
@@ -211,6 +219,36 @@ class SalaFuturoActivity : AppCompatActivity() {
         const val INICIO = "https://saladofuturoprofessor.educacao.sp.gov.br/"
         private const val DOMINIO = "saladofuturoprofessor.educacao.sp.gov.br"
         private const val PREFS = "sala_futuro_teste2" // v1 tinha um falso "login aceito"
+
+        private const val MAPAS = "sala_futuro_mapas"
+
+        private fun guardarMapa(ctx: Context, texto: String) {
+            val p = ctx.getSharedPreferences(MAPAS, Context.MODE_PRIVATE)
+            val fila = try { org.json.JSONArray(p.getString("fila", "[]")) } catch (e: Exception) { org.json.JSONArray() }
+            val item = JSONObject(texto).put("mapeadoEm", System.currentTimeMillis())
+            fila.put(item)
+            while (fila.length() > 10) fila.remove(0)
+            p.edit().putString("fila", fila.toString()).apply()
+        }
+
+        /** Mapas ainda não enviados, em JSON (lista). */
+        fun mapas(ctx: Context): String =
+            ctx.getSharedPreferences(MAPAS, Context.MODE_PRIVATE).getString("fila", "[]") ?: "[]"
+
+        /** Tira da fila os mapas já gravados no EdiProf (pelo mapeadoEm). */
+        fun confirmarMapas(ctx: Context, enviados: String) {
+            val p = ctx.getSharedPreferences(MAPAS, Context.MODE_PRIVATE)
+            val ok = try { org.json.JSONArray(enviados) } catch (e: Exception) { return }
+            val feitos = HashSet<Long>()
+            for (i in 0 until ok.length()) feitos.add(ok.optLong(i))
+            val fila = try { org.json.JSONArray(p.getString("fila", "[]")) } catch (e: Exception) { org.json.JSONArray() }
+            val resto = org.json.JSONArray()
+            for (i in 0 until fila.length()) {
+                val m = fila.optJSONObject(i) ?: continue
+                if (!feitos.contains(m.optLong("mapeadoEm"))) resto.put(m)
+            }
+            p.edit().putString("fila", resto.toString()).apply()
+        }
 
         private fun registrar(ctx: Context, estado: String, host: String) {
             val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

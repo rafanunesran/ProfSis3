@@ -3096,7 +3096,7 @@ function renderSecaoRoboPerfil() {
         ${noApp ? `
         <button class="btn btn-primary" style="width:100%;" onclick="testarLoginSalaFuturoApp()">📱 Testar login no app</button>
         <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>
-        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Só testa se o gov.br aceita o login dentro do app. Nada é lançado.</p>` : (/android/i.test(navigator.userAgent) ? `
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Nada é lançado.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
         <p style="font-size:12px; color:#5f6b7f; margin:0;">Por enquanto o robô funciona só no app Android (abra o EdiProf no celular).</p>`)}`;
@@ -3120,6 +3120,43 @@ function testarLoginSalaFuturoApp() {
     document.addEventListener('visibilitychange', function f() { if (!document.hidden) { atualizar(); document.removeEventListener('visibilitychange', f); } });
     setTimeout(atualizar, 3000);
 }
+
+// Modo mapear: o app guarda cada tela mapeada numa fila; ao voltar para o EdiProf, ela vai
+// para system/robo_mapa_<hora> (só estrutura da página; nomes, e-mails e RA já saem
+// mascarados pelo app) e entra no índice system/robo_mapas_sala_futuro.
+let _enviandoMapasSF = false;
+async function enviarMapasSalaFuturo() {
+    if (_enviandoMapasSF || !window.EdiProfApp || typeof window.EdiProfApp.mapasSalaFuturo !== 'function') return;
+    if (!(currentUser && currentUser.roboSalaFuturo === true) || typeof db === 'undefined' || !db) return;
+    let fila = [];
+    try { fila = JSON.parse(window.EdiProfApp.mapasSalaFuturo() || '[]'); } catch (x) { return; }
+    if (!fila.length) return;
+    _enviandoMapasSF = true;
+    const enviados = [];
+    try {
+        for (const m of fila) {
+            const id = 'robo_mapa_' + m.mapeadoEm;
+            await db.collection('system').doc(id).set({
+                mapa: JSON.stringify(m), url: m.url || '', titulo: m.titulo || '',
+                mapeadoEm: m.mapeadoEm, versao: 1
+            });
+            await db.collection('system').doc('robo_mapas_sala_futuro').set({
+                itens: firebase.firestore.FieldValue.arrayUnion({ id, url: (m.url || '').slice(0, 150), titulo: (m.titulo || '').slice(0, 80), mapeadoEm: m.mapeadoEm })
+            }, { merge: true });
+            enviados.push(m.mapeadoEm);
+        }
+    } catch (e) {
+        console.warn('Mapas da Sala do Futuro: envio falhou', e);
+    } finally {
+        if (enviados.length) {
+            try { window.EdiProfApp.confirmarMapasSalaFuturo(JSON.stringify(enviados)); } catch (x) { }
+            alert(`🗺️ ${enviados.length} tela(s) da Sala do Futuro mapeada(s) e guardada(s) no EdiProf.`);
+        }
+        _enviandoMapasSF = false;
+    }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(enviarMapasSalaFuturo, 800); });
+setInterval(enviarMapasSalaFuturo, 60000);
 
 function avisoApkRobo() {
     setTimeout(() => alert('Quando o download terminar, toque no arquivo profsis3-debug.apk.\n\n' +

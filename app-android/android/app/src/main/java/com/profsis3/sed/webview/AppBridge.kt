@@ -32,4 +32,12 @@ class AppBridge(private val activity: Activity) {
     /** Resultado do teste de login, em JSON (ver SalaFuturoActivity.estado). */
     @JavascriptInterface
     fun estadoSalaFuturo(): String = SalaFuturoActivity.estado(activity)
+
+    /** Mapas de tela da Sala do Futuro esperando envio ao EdiProf (lista JSON). */
+    @JavascriptInterface
+    fun mapasSalaFuturo(): String = SalaFuturoActivity.mapas(activity)
+
+    /** O EdiProf avisa quais mapas (lista de mapeadoEm) já foram gravados no banco. */
+    @JavascriptInterface
+    fun confirmarMapasSalaFuturo(enviados: String) = SalaFuturoActivity.confirmarMapas(activity, enviados)
 }
