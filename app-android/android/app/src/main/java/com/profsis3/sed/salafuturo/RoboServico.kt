@@ -51,7 +51,7 @@ class RoboServico : Service() {
         RoboSalaFuturo.parar(this, false)
         if (RoboSalaFuturo.pausado(this)) { encerrar("⏸ Robô pausado. Retome no painel do robô (Perfil do EdiProf)."); return START_NOT_STICKY }
         rodando = true
-        if (RoboSalaFuturo.pendentes(this).length() == 0) { encerrar(null); return START_NOT_STICKY }
+        if (!RoboSalaFuturo.temTrabalho(this)) { encerrar(null); return START_NOT_STICKY }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ediprof:robo").apply { acquire(LIMITE_MS) }
         handler.postDelayed({ encerrar("Tempo máximo da rodada (20 min). O que faltou fica para a próxima.") }, LIMITE_MS)
@@ -213,6 +213,11 @@ class RoboServico : Service() {
         @JavascriptInterface fun concluir(id: String, parte: String) = RoboSalaFuturo.concluir(this@RoboServico, id, parte)
         @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) =
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
+        @JavascriptInterface fun notas(): String = RoboSalaFuturo.notasPendentes(this@RoboServico).toString()
+        @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) =
+            RoboSalaFuturo.marcarNotas(this@RoboServico, id, indice, campo)
+        @JavascriptInterface fun concluirNotas(id: String, resultado: String) =
+            RoboSalaFuturo.concluirNotas(this@RoboServico, id, resultado)
         @JavascriptInterface fun terminou(resumo: String) {
             handler.post { encerrar(resumo.ifBlank { "Rodada terminou." }) }
         }

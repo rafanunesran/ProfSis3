@@ -112,6 +112,84 @@ object RoboSalaFuturo {
 
     fun parado(ctx: Context) = prefs(ctx).getBoolean("parado", false) || pausado(ctx)
 
+    // ---- Notas (Avaliação): pedidos que o professor faz na aba Trabalhos do EdiProf.
+    // tipo "ler": traz as notas de uma turma/bimestre; tipo "lancar": cadastra as atividades da
+    // sugestão e lança as notas. Não dependem do horário da aula: rodam assim que pedidos.
+
+    private fun pedidosNotas(ctx: Context): JSONArray =
+        try { JSONArray(prefs(ctx).getString("notas_pedidos", "[]")) } catch (e: Exception) { JSONArray() }
+
+    private fun resultadosNotasObj(ctx: Context): JSONObject =
+        try { JSONObject(prefs(ctx).getString("notas_resultados", "{}")) } catch (e: Exception) { JSONObject() }
+
+    /** Novo pedido de notas. Um pedido igual (mesmo tipo, turma e bimestre) substitui o anterior. */
+    fun pedirNotas(ctx: Context, json: String) {
+        val novo = try { JSONObject(json) } catch (e: Exception) { return }
+        val lista = pedidosNotas(ctx)
+        val out = JSONArray()
+        for (i in 0 until lista.length()) {
+            val o = lista.optJSONObject(i) ?: continue
+            if (o.optString("tipo") == novo.optString("tipo") && o.optString("turmaId") == novo.optString("turmaId")
+                && o.optString("bimestre") == novo.optString("bimestre")) continue
+            out.put(o)
+        }
+        out.put(novo)
+        prefs(ctx).edit().putString("notas_pedidos", out.toString()).apply()
+        log(ctx, "Pedido de notas (" + novo.optString("tipo") + ") " + novo.optString("turma") + " " + novo.optString("disciplina") + ", " + novo.optString("bimestre") + "º bim.")
+    }
+
+    fun notasPendentes(ctx: Context): JSONArray = pedidosNotas(ctx)
+
+    /** Marca o progresso de uma atividade do pedido (campo "cadastrada" ou "lancada"). */
+    fun marcarNotas(ctx: Context, id: String, indice: Int, campo: String) {
+        val lista = pedidosNotas(ctx)
+        for (i in 0 until lista.length()) {
+            val o = lista.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) continue
+            o.optJSONArray("atividades")?.optJSONObject(indice)?.put(campo, true)
+        }
+        prefs(ctx).edit().putString("notas_pedidos", lista.toString()).apply()
+    }
+
+    /** Tira o pedido da fila e guarda o resultado para o EdiProf buscar. */
+    fun concluirNotas(ctx: Context, id: String, resultado: String) {
+        val lista = pedidosNotas(ctx)
+        val out = JSONArray()
+        var pedido: JSONObject? = null
+        for (i in 0 until lista.length()) {
+            val o = lista.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) pedido = o else out.put(o)
+        }
+        val r = resultadosNotasObj(ctx)
+        val res = try { JSONObject(resultado) } catch (e: Exception) { JSONObject().put("erro", resultado) }
+        if (pedido != null) res.put("pedido", pedido)
+        res.put("em", System.currentTimeMillis())
+        r.put(id, res)
+        prefs(ctx).edit().putString("notas_pedidos", out.toString()).putString("notas_resultados", r.toString()).apply()
+    }
+
+    fun resultadosNotas(ctx: Context): String {
+        val r = resultadosNotasObj(ctx)
+        val out = JSONArray()
+        r.keys().forEach { k -> r.optJSONObject(k)?.let { out.put(it.put("id", k)) } }
+        return JSONObject().put("resultados", out).put("pendentes", pedidosNotas(ctx)).toString()
+    }
+
+    fun apagarResultadoNotas(ctx: Context, id: String) {
+        val r = resultadosNotasObj(ctx)
+        r.remove(id)
+        prefs(ctx).edit().putString("notas_resultados", r.toString()).apply()
+    }
+
+    /** Cancela os pedidos de notas ainda na fila (painel do robô). */
+    fun cancelarNotas(ctx: Context) {
+        prefs(ctx).edit().putString("notas_pedidos", "[]").apply()
+        log(ctx, "Pedidos de notas cancelados pelo professor.")
+    }
+
+    /** Há algo para o robô fazer agora: aula vencida ou pedido de notas. */
+    fun temTrabalho(ctx: Context) = pendentes(ctx).length() > 0 || pedidosNotas(ctx).length() > 0
+
     /** Pausa geral (painel do robô): nenhum alarme nem botão lança até retomar. */
     fun pausado(ctx: Context) = prefs(ctx).getBoolean("pausado", false)
     fun pausar(ctx: Context, sim: Boolean) {
@@ -189,6 +267,7 @@ object RoboSalaFuturo {
             .put("rodando", RoboServico.rodando)
             .put("totalLog", lista.length())
             .put("pendentes", pendentes(ctx).length())
+            .put("notasPendentes", pedidosNotas(ctx).length())
             .put("feitos", feitos(ctx))
             .put("log", ultimas)
             .toString()
@@ -222,7 +301,7 @@ object RoboSalaFuturo {
 
     /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
     fun disparar(ctx: Context) {
-        if (parado(ctx) || pendentes(ctx).length() == 0) { agendarProximo(ctx); return }
+        if (parado(ctx) || !temTrabalho(ctx)) { agendarProximo(ctx); return }
         try {
             RoboServico.iniciar(ctx)
         } catch (e: Exception) {

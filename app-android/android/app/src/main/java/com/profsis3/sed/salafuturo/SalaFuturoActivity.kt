@@ -167,7 +167,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             }
             if (dentro == "true") {
                 registrar(this, "logado", host)
-                if (RoboSalaFuturo.pendentes(this).length() > 0 && !RoboSalaFuturo.parado(this)) {
+                if (RoboSalaFuturo.temTrabalho(this) && !RoboSalaFuturo.parado(this)) {
                     status.text = "✅ Logado. O robô começou em segundo plano (veja a notificação). Pode fechar esta tela."
                     RoboServico.iniciar(this)
                     // Aberta pelo robô: fecha sozinha, para não ficar com duas sessões abertas.

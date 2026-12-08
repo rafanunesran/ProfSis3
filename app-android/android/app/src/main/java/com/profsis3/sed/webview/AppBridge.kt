@@ -97,4 +97,21 @@ class AppBridge(private val activity: Activity) {
         RoboSalaFuturo.liberar(activity, data, turmaId)
         activity.runOnUiThread { RoboSalaFuturo.disparar(activity) }
     }
+
+    // ---- Notas (aba Trabalhos): pedir ao robô para ler ou lançar notas de uma turma.
+    @JavascriptInterface
+    fun pedirNotasSalaFuturo(json: String) {
+        RoboSalaFuturo.pedirNotas(activity, json)
+        activity.runOnUiThread { RoboSalaFuturo.disparar(activity) }
+    }
+
+    /** {"resultados":[...], "pendentes":[...]} — o EdiProf importa e apaga cada resultado. */
+    @JavascriptInterface
+    fun resultadosNotasSalaFuturo(): String = RoboSalaFuturo.resultadosNotas(activity)
+
+    @JavascriptInterface
+    fun apagarResultadoNotasSalaFuturo(id: String) = RoboSalaFuturo.apagarResultadoNotas(activity, id)
+
+    @JavascriptInterface
+    fun cancelarNotasSalaFuturo() = RoboSalaFuturo.cancelarNotas(activity)
 }

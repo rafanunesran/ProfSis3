@@ -5245,6 +5245,8 @@ function trabalhosPlanilhaTrabalhos() {
 }
 
 function sugestaoSalaFuturoDoEstudante(e, trabalhos) {
+    // Atividades trazidas da Sala do Futuro (ex.: Tarefas) já estão lá: não entram no resumo.
+    trabalhos = trabalhos.filter(t => !t.origemSalaFuturo);
     const notas = data.notas || [];
     const cfg = configNotasSalaFuturo();
     // A coluna de cada atividade vem da mesma divisão que dá nome às colunas.
@@ -5325,7 +5327,7 @@ function copiarNotasSugestaoSalaFuturo(coluna, botao) {
 function gruposTrabalhosSalaFuturo(trabalhos, cfgBruta) {
     const cfg = cfgBruta && cfgBruta.colunas ? cfgBruta : configNotasSalaFuturo();
     const n = cfg.colunas;
-    const comPeso = trabalhos.filter(t => (parseFloat(t.peso) || 0) > 0);
+    const comPeso = trabalhos.filter(t => (parseFloat(t.peso) || 0) > 0 && !t.origemSalaFuturo);
     const grupos = Array.from({ length: n }, () => []);
     const escolhidaDe = t => {
         const k = parseInt(t.colunaSalaFuturo);
@@ -5363,7 +5365,9 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
             <span style="font-size:12px; color:#3d4759;">${configNotasSalaFuturoEhPadrao(cfg) ? 'Regras: padrão do EdiProf.' : '<strong>Regras suas:</strong> ' + escapeHtmlColar(resumoConfigNotasSalaFuturo(cfg)) + '.'}</span>
             <button type="button" id="btnRegrasSalaFuturo" class="btn btn-xs btn-secondary" onclick="abrirConfigNotasSalaFuturo()" title="Escolher quantas notas, o arredondamento, o tipo de nota e como as atividades se dividem">⚙ Ajustar regras</button>
         </div>`;
-    if (trabalhos.length === 0) return botaoRegras + '<p style="font-size:12px; color:#5f6b7f; margin:0;">Crie atividades neste bimestre para ver a sugestão.</p>';
+    const robo = painelRoboNotasSF();
+    if (trabalhos.length === 0) return botaoRegras + robo + '<p style="font-size:12px; color:#5f6b7f; margin:0;">Crie atividades neste bimestre para ver a sugestão.</p>';
+    const mediasSF = mediasSalaFuturoDaTurma(turmaAtual, currentBimestreTrabalhos);
     const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
     const lancadas = grupos.map(colunaSalaFuturoLancada);
     const linhas = estudantes.map(e => {
@@ -5373,7 +5377,8 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
               + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#5f6b7f;">${sug.media.toFixed(2).replace('.', ',')}</td>`
               + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold; color:${sug.alvo < 5 ? '#e53e3e' : '#2563c9'};">${formatarNotaSF(sug.alvo)}</td>`
             : `<td colspan="${cfg.colunas + 2}" style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#7a869a;">-</td>`;
-        return `<tr data-nome="${escapeHtmlColar(e.nome_completo)}"><td style="border:1px solid #e3e8ef; padding:6px 10px; font-weight:bold;">${escapeHtmlColar(e.nome_completo)}</td>${celulas}</tr>`;
+        const celulaMediaSF = mediasSF ? `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#6b46c1;">${mediasSF.porEstudante[String(e.id)] != null ? mediasSF.porEstudante[String(e.id)].toFixed(1).replace('.', ',') : '-'}</td>` : '';
+        return `<tr data-nome="${escapeHtmlColar(e.nome_completo)}"><td style="border:1px solid #e3e8ef; padding:6px 10px; font-weight:bold;">${escapeHtmlColar(e.nome_completo)}</td>${celulas}${celulaMediaSF}</tr>`;
     }).join('');
 
     const cab = grupos.map((g, k) => {
@@ -5386,8 +5391,11 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
             <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label><br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button></th>`;
     }).join('');
 
+    const temDaSF = trabalhos.some(t => t.origemSalaFuturo);
     return `
         ${botaoRegras}
+        ${robo}
+        ${temDaSF ? '<p style="font-size:12px; color:#6b46c1; margin:0 0 8px;">As atividades trazidas da Sala do Futuro (🏫) já estão lá e não entram nesta sugestão.</p>' : ''}
         <p style="font-size:12px; color:#5f6b7f; margin:0 0 8px;">${frasePrincipalNotasSalaFuturo(cfg)} Cada coluna leva o nome das atividades que resume. Marque a caixa ao lado do nome quando já tiver lançado a coluna: as notas dela ficam apagadas. O botão 📋 Copiar copia a coluna inteira, uma nota por linha, na ordem alfabética. O lançamento na Sala do Futuro é feito manualmente por você.</p>
         <div class="sugestao-sala-futuro-box">
             <table class="sugestao-sala-futuro" style="font-size:13px; border-collapse:collapse; width:100%; min-width:480px;">
@@ -5395,11 +5403,219 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
                     <th style="border:1px solid #e3e8ef; padding:6px 10px; text-align:left;">Estudante</th>${cab}
                     <th style="border:1px solid #e3e8ef; padding:6px;">Média atual</th>
                     <th style="border:1px solid #e3e8ef; padding:6px;">Média SF<br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo('media', this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button></th>
+                    ${mediasSF ? `<th style="border:1px solid #e3e8ef; padding:6px; color:#6b46c1;" title="Média ponderada pelos pesos da Sala do Futuro, lida em ${new Date(mediasSF.em).toLocaleString('pt-BR')}">Média na Sala do Futuro<br><span style="font-weight:normal; font-size:10px;">lida em ${new Date(mediasSF.em).toLocaleDateString('pt-BR')}</span></th>` : ''}
                 </tr></thead>
                 <tbody>${linhas}</tbody>
             </table>
         </div>`;
 }
+
+// --- ROBÔ: NOTAS NA SALA DO FUTURO (app Android) ---
+// Dois pedidos, feitos aqui no painel da sugestão e executados pelo robô do app em segundo plano
+// (assets/robo/sala-futuro-acoes.js, card Avaliação da Sala do Futuro):
+//  - "ler": traz as notas que já estão na Sala do Futuro (ex.: Tarefas, automáticas). Atividade
+//    que o EdiProf não tem é criada (🏫, com o peso de lá); nota que o professor já deu no EdiProf
+//    NUNCA é trocada, só as vazias são preenchidas. Guarda também a média ponderada da Sala do Futuro.
+//  - "lancar": cadastra as atividades da sugestão (uma por coluna, peso dividido igualmente até
+//    100%) e lança as notas sugeridas. Atividade que já existe lá com o mesmo nome só recebe as notas.
+// O resultado volta pelo app (resultadosNotasSalaFuturo) e é importado aqui sozinho.
+function roboNotasSFDisponivel() {
+    return !!(window.EdiProfApp && typeof window.EdiProfApp.pedirNotasSalaFuturo === 'function' && currentUser && currentUser.roboSalaFuturo === true);
+}
+
+function pedidosNotasSFPendentes() {
+    if (!roboNotasSFDisponivel()) return [];
+    try { return JSON.parse(window.EdiProfApp.resultadosNotasSalaFuturo() || '{}').pendentes || []; } catch (e) { return []; }
+}
+
+function painelRoboNotasSF() {
+    if (!roboNotasSFDisponivel()) return '';
+    const pend = pedidosNotasSFPendentes().filter(p => String(p.turmaId) === String(turmaAtual));
+    const aviso = pend.length
+        ? `<span style="font-size:12px; color:#b7791f;">⏳ O robô está ${pend.some(p => p.tipo === 'lancar') ? 'lançando' : 'lendo'} as notas desta turma. <a href="#" onclick="cancelarPedidosNotasSF(); return false;">cancelar</a></span>`
+        : '';
+    return `<div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px; padding:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px;">
+            <button type="button" class="btn btn-xs btn-secondary" onclick="pedirLeituraNotasSF()" title="O robô lê as notas da Sala do Futuro desta turma e traz para cá, sem apagar nenhuma nota sua">🤖 Trazer notas da Sala do Futuro</button>
+            <button type="button" class="btn btn-xs btn-primary" onclick="pedirLancamentoNotasSF()" title="O robô cadastra estas atividades na Sala do Futuro e lança as notas sugeridas">🤖 Lançar estas notas na Sala do Futuro</button>
+            ${aviso}
+        </div>`;
+}
+
+function _turmaAtualRoboNotas() {
+    const turma = (data.turmas || []).find(t => String(t.id) === String(turmaAtual));
+    if (!turma) { alert('Escolha uma turma.'); return null; }
+    return turma;
+}
+
+// Dia útil de hoje (ou a última sexta, no fim de semana): a data da atividade na Sala do Futuro.
+function _diaUtilRoboNotas() {
+    const d = new Date();
+    while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function _enviarPedidoNotasSF(pedido) {
+    try { window.EdiProfApp.pedirNotasSalaFuturo(JSON.stringify(pedido)); } catch (e) { alert('Atualize o app do EdiProf para usar o robô de notas.'); return false; }
+    acompanharPedidosNotasSF();
+    if (typeof renderTrabalhos === 'function') renderTrabalhos();
+    return true;
+}
+
+function pedirLeituraNotasSF() {
+    const turma = _turmaAtualRoboNotas();
+    if (!turma) return;
+    const bim = currentBimestreTrabalhos;
+    if (!confirm(`O robô vai abrir a Sala do Futuro em segundo plano e ler as notas de ${turma.nome || turma.ano_serie} (${turma.disciplina || ''}), ${bim}º bimestre.\n\nAtividades que o EdiProf não tem serão criadas aqui. Nenhuma nota que você já deu no EdiProf será trocada.\n\nPode buscar?`)) return;
+    if (_enviarPedidoNotasSF({
+        id: `notas_ler_${turma.id}_${bim}_${Date.now()}`, tipo: 'ler',
+        turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim
+    })) alert('Pronto: o robô começou (veja a notificação). As notas aparecem aqui sozinhas quando ele terminar.');
+}
+
+// Nome da atividade na Sala do Futuro: os títulos que a coluna resume (até 40 letras).
+function nomeAtividadeSF(grupo, k) {
+    const nome = grupo.length ? grupo.map(t => t.titulo).join(' + ') : `Atividade ${k + 1}`;
+    return nome.length > 40 ? nome.slice(0, 39).trim() + '…' : nome;
+}
+
+function pesosIguaisSF(n) {
+    const base = Math.floor(100 / n);
+    return Array.from({ length: n }, (_, k) => base + (k < 100 - base * n ? 1 : 0));
+}
+
+function pedirLancamentoNotasSF() {
+    const turma = _turmaAtualRoboNotas();
+    if (!turma) return;
+    const bim = currentBimestreTrabalhos;
+    const cfg = configNotasSalaFuturo();
+    const trabalhos = trabalhosPlanilhaTrabalhos();
+    const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
+    if (!grupos.some(g => g.length)) return alert('Não há atividades com peso neste bimestre para resumir.');
+    const pesos = pesosIguaisSF(grupos.length);
+    const atividades = grupos.map((g, k) => ({ nome: nomeAtividadeSF(g, k), tipo: 'Atividade', peso: pesos[k], notas: [] }));
+    let comNota = 0;
+    estudantesPlanilhaTrabalhos().forEach(e => {
+        const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
+        if (!sug) return;
+        comNota++;
+        sug.notas.forEach((n, k) => atividades[k].notas.push({ nome: e.nome_completo, nota: String(n) }));
+    });
+    if (!comNota) return alert('Nenhum estudante tem nota para lançar.');
+    const lista = atividades.map(a => `• "${a.nome}" (Atividade, peso ${a.peso}%)`).join('\n');
+    if (!confirm(`O robô vai lançar na Sala do Futuro, em ${turma.nome || turma.ano_serie} (${turma.disciplina || ''}), ${bim}º bimestre:\n\n${lista}\n\ncom as notas sugeridas de ${comNota} estudante(s). Atividade que já existir lá com o mesmo nome só recebe as notas.\n\nPode lançar?`)) return;
+    if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
+    data.notasSFEnviadas[`${turma.id}_${bim}`] = atividades.map(a => a.nome);
+    persistirDados();
+    if (_enviarPedidoNotasSF({
+        id: `notas_lancar_${turma.id}_${bim}_${Date.now()}`, tipo: 'lancar', data: _diaUtilRoboNotas(),
+        turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim,
+        atividades, idsColunas: grupos.map(g => g.map(t => t.id))
+    })) alert('Pronto: o robô começou a lançar (veja a notificação). Quando terminar, as colunas ficam marcadas como lançadas.');
+}
+
+function cancelarPedidosNotasSF() {
+    if (!confirm('Cancelar os pedidos de notas que o robô ainda não terminou?')) return;
+    try { window.EdiProfApp.cancelarNotasSalaFuturo(); } catch (e) { }
+    renderTrabalhos();
+}
+
+function mediasSalaFuturoDaTurma(turmaId, bim) {
+    return ((data && data.mediasSalaFuturo) || {})[`${turmaId}_${bim}`] || null;
+}
+
+// Coloca no EdiProf as notas lidas na Sala do Futuro. Nunca troca uma nota já dada no EdiProf.
+function importarNotasSalaFuturo(pedido, tabela) {
+    const turmaId = String(pedido.turmaId), bim = parseInt(pedido.bimestre) || 1;
+    const turma = (data.turmas || []).find(t => String(t.id) === turmaId);
+    const r = { criadas: 0, preenchidas: 0, mantidas: 0, semEstudante: 0, ignoradas: 0 };
+    if (!turma || !tabela || !Array.isArray(tabela.colunas)) return r;
+    const enviadas = (((data.notasSFEnviadas || {})[`${turmaId}_${bim}`]) || []).map(_normRobo);
+    const porNome = {};
+    (data.estudantes || []).filter(e => String(e.id_turma) === turmaId && estudanteAtivo(e)).forEach(e => { porNome[_normRobo(e.nome_completo)] = e; });
+    if (!data.trabalhos) data.trabalhos = [];
+    if (!data.notas) data.notas = [];
+    const semNome = new Set();
+    tabela.colunas.forEach((c, i) => {
+        // As colunas que o próprio EdiProf lançou (resumo da sugestão) não voltam.
+        if (enviadas.includes(_normRobo(c.nome))) { r.ignoradas++; return; }
+        const temNota = (tabela.alunos || []).some(a => a.notas[i] !== null && a.notas[i] !== undefined);
+        let t = data.trabalhos.find(x => String(x.id_turma) === turmaId && (parseInt(x.bimestre) || 1) === bim && _normRobo(x.titulo) === _normRobo(c.nome));
+        if (!t) {
+            if (!temNota) return;
+            t = carimbarRegistro({ id: Date.now() + i, id_turma: turma.id, titulo: c.nome, tipo: 'comum', peso: c.peso > 0 ? c.peso : 10,
+                rubricas: [], bimestre: bim, anoLetivo: anoLetivoDeHoje(), origemSalaFuturo: true });
+            data.trabalhos.push(t);
+            r.criadas++;
+        }
+        (tabela.alunos || []).forEach(a => {
+            const v = a.notas[i];
+            if (v === null || v === undefined) return;
+            const e = porNome[_normRobo(a.nome)];
+            if (!e) { semNome.add(a.nome); return; }
+            const n = data.notas.find(x => x.id_trabalho == t.id && x.id_estudante == e.id);
+            if (n && String(n.valor == null ? '' : n.valor).trim() !== '') { r.mantidas++; return; }
+            if (n) { n.valor = String(v); carimbarRegistro(n); }
+            else data.notas.push(carimbarRegistro({ id: novoId(), id_trabalho: t.id, id_estudante: e.id, valor: String(v) }));
+            r.preenchidas++;
+        });
+    });
+    r.semEstudante = semNome.size;
+    // Média ponderada da Sala do Futuro: soma(nota × peso) / soma(pesos); sem nota conta 0.
+    const somaPesos = tabela.colunas.reduce((acc, c) => acc + (c.peso > 0 ? c.peso : 0), 0);
+    if (somaPesos > 0) {
+        const porEstudante = {};
+        (tabela.alunos || []).forEach(a => {
+            const e = porNome[_normRobo(a.nome)];
+            if (!e) return;
+            const soma = tabela.colunas.reduce((acc, c, i) => acc + (c.peso > 0 && a.notas[i] != null ? a.notas[i] * c.peso : 0), 0);
+            porEstudante[String(e.id)] = Math.round(soma / somaPesos * 100) / 100;
+        });
+        if (!data.mediasSalaFuturo) data.mediasSalaFuturo = {};
+        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas: tabela.colunas, porEstudante };
+    }
+    return r;
+}
+
+// Busca no app os pedidos que o robô terminou e aplica aqui. Roda ao abrir, ao voltar para o
+// EdiProf e a cada 20 s enquanto houver pedido na fila.
+let _timerNotasSF = null;
+async function verificarResultadosNotasSF() {
+    if (!roboNotasSFDisponivel() || !data) return;
+    let r;
+    try { r = JSON.parse(window.EdiProfApp.resultadosNotasSalaFuturo() || '{}'); } catch (e) { return; }
+    const resultados = r.resultados || [];
+    const avisos = [];
+    let mudou = false;
+    resultados.forEach(res => {
+        const p = res.pedido || {};
+        const nomeTurma = `${p.turma || ''} ${p.disciplina || ''}`.trim();
+        if (!res.ok) {
+            avisos.push(`❌ ${p.tipo === 'lancar' ? 'Lançar' : 'Trazer'} notas de ${nomeTurma}: ${res.erro || 'falhou'}`);
+        } else if (p.tipo === 'ler') {
+            const x = importarNotasSalaFuturo(p, res.tabela);
+            mudou = true;
+            avisos.push(`✅ Notas da Sala do Futuro (${nomeTurma}, ${p.bimestre}º bim.): ${x.criadas} atividade(s) criada(s), ${x.preenchidas} nota(s) trazida(s)` +
+                (x.mantidas ? `, ${x.mantidas} mantida(s) como estavam no EdiProf` : '') +
+                (x.semEstudante ? `, ${x.semEstudante} estudante(s) da Sala do Futuro sem par no EdiProf` : '') + '.');
+        } else if (p.tipo === 'lancar') {
+            (p.idsColunas || []).forEach(ids => ids.forEach(id => {
+                const t = (data.trabalhos || []).find(x => String(x.id) === String(id));
+                if (t) { t.lancadoSalaFuturo = true; mudou = true; }
+            }));
+            avisos.push(`✅ Notas lançadas na Sala do Futuro: ${nomeTurma}, ${p.bimestre}º bimestre.`);
+        }
+        try { window.EdiProfApp.apagarResultadoNotasSalaFuturo(res.id); } catch (e) { }
+    });
+    if (mudou) await persistirDados();
+    if (resultados.length && typeof renderTrabalhos === 'function' && document.getElementById('tabTrabalhos') && turmaAtual) { try { renderTrabalhos(); } catch (e) { } }
+    if (avisos.length) alert(avisos.join('\n\n'));
+    if (!(r.pendentes || []).length && _timerNotasSF) { clearInterval(_timerNotasSF); _timerNotasSF = null; }
+}
+function acompanharPedidosNotasSF() {
+    if (!_timerNotasSF) _timerNotasSF = setInterval(verificarResultadosNotasSF, 20000);
+}
+setTimeout(() => { verificarResultadosNotasSF(); if (pedidosNotasSFPendentes().length) acompanharPedidosNotasSF(); }, 25000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(verificarResultadosNotasSF, 2000); });
 
 // --- REGRAS DA SUGESTÃO (⚙ Ajustar regras) ---
 const NUMEROS_EXTENSO_SF = ['', 'Uma', 'Duas', 'Três', 'Quatro', 'Cinco', 'Seis'];
@@ -5630,7 +5846,7 @@ function renderTrabalhos() {
                     <tr class="planilha-titulos">
                         <th class="col-nome-fixa" style="text-align:left; border-bottom:2px solid #cdd5e1; padding: 8px 15px 10px; border-right: 2px solid #cdd5e1;">Estudante</th>
                         ${trabalhos.map(t => `
-                            <th title="${escapeHtmlColar(t.titulo)}" style="text-align:center; border-bottom:2px solid #cdd5e1; padding: 4px 10px 10px; background: #f6f8fb; white-space: nowrap; font-weight: bold; color: #1c2536;">${escapeHtmlColar(t.titulo.substring(0,12))}</th>
+                            <th title="${escapeHtmlColar(t.titulo)}" style="text-align:center; border-bottom:2px solid #cdd5e1; padding: 4px 10px 10px; background: #f6f8fb; white-space: nowrap; font-weight: bold; color: #1c2536;">${t.origemSalaFuturo ? '<span title="Trazida da Sala do Futuro">🏫</span> ' : ''}${escapeHtmlColar(t.titulo.substring(0,12))}</th>
                         `).join('')}
                         <th class="col-media-fixa" style="border-bottom:2px solid #cdd5e1; border-left: 2px solid #cdd5e1;">MÉDIA</th>
                         <th class="col-faltas-fixa" style="border-bottom:2px solid #cdd5e1; border-left: 1px solid #cdd5e1;">FALTAS/AT.</th>

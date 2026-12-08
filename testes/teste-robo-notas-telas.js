@@ -1,0 +1,84 @@
+// ROBÔ DE NOTAS (app Android, assets/robo/sala-futuro-acoes.js) numa cópia simplificada das telas
+// de Avaliação da Sala do Futuro mapeadas em 08/12/2026. Não precisa de servidor nem de internet.
+// Cobre: acha a turma certa (Arte x EMA), cadastra só a atividade que falta (confere antes na
+// tabela, sem duplicar), lança as notas por nome (sem nota fica em branco) e lê a tabela.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const SCRIPT = fs.readFileSync(process.argv[2] || require('path').join(__dirname, '../app-android/android/app/src/main/assets/robo/sala-futuro-acoes.js'), 'utf8').replace('var PASSO_MS = 3500', 'var PASSO_MS = 150');
+const ORIG = 'https://sf.test';
+const ALUNOS = ['ANA SOUZA', 'BRUNO LIMA', 'CARLA DIAS'];
+const head = `<html><head><meta charset="utf-8"></head><body><a class="nav-link sair.Trim()" href="#">s</a>`;
+const cal = `<div class="ui-datepicker-inline"><select class="ui-datepicker-month"><option>Out</option><option>Nov</option><option selected>Dez</option></select><select class="ui-datepicker-year"><option selected>2026</option></select>
+<table class="ui-datepicker-calendar"><tr>${[1,2,3,4,7,8,9].map(d=>`<td><a class="ui-state-default" href="#" onclick="document.querySelectorAll('.ui-datepicker-calendar a').forEach(x=>x.classList.remove('ui-state-active'));this.classList.add('ui-state-active');return false;">${d}</a></td>`).join('')}</tr></table></div>`;
+const db = `function db(){return JSON.parse(localStorage.getItem('sfdb')||'{"atv":{}}')} function sdb(x){localStorage.setItem('sfdb',JSON.stringify(x))}`;
+const paginas = {
+ '/diario-classe__home': `${head}<div class="card-diario-home"><span class="card-diario-titulo">Avaliação</span><div><a href="/x">Consulta</a><a href="/diario-classe__avalicao___lancamento">Lançamento</a></div></div></body></html>`,
+ '/diario-classe__avalicao___lancamento': `${head}<script>${db}</script>
+ ${['8° Ano C Integral 9H Anual 8466 - Arte','8° Ano C Integral 9H Anual 8467 - Esporte-Musica-Arte Ensino Fundamental'].map((t,i)=>`<div class="row"><div class="col"><p>${t}</p></div><div class="col"><button class="btn btn-primary btn-opcoes avalicao" onclick="abrir(${i})">Cadastrar</button><button class="btn btn-outline-primary btn-opcoes" onclick="location.href='/diario-classe__avalicao___consulta-detalhes?t=${i}'">Notas e Edição</button></div></div>`).join('')}
+ <div id="modal" style="display:none"><select name="avaliacao.Bimestre"><option>Selecione ...</option><option>3º Bimestre</option><option>4º Bimestre</option></select>
+ <input name="avaliacao.DescricaoAtividade" id="InputNome">${cal}
+ <select name="avaliacao.TipoAtividadeId"><option>Selecione...</option><option>Avaliação</option><option>Atividade</option><option>Trabalho</option><option>Outros</option></select>
+ <input type="number" name="avaliacao.Peso"><button class="btn btn-primary" onclick="salvar()">Salvar</button><button id="btn_proximo">Próxima</button></div>
+ <h4 class="text-success" id="ok" style="display:none">Avaliação cadastrada com sucesso</h4>
+ <script>var turma; function abrir(i){turma=i;document.getElementById('modal').style.display='block'}
+ function salvar(){var q=s=>document.querySelector(s);var d=db();var dia=q('.ui-datepicker-calendar a.ui-state-active');
+  if(!dia||q('[name="avaliacao.Bimestre"]').selectedIndex<1||q('[name="avaliacao.TipoAtividadeId"]').value!=='Atividade'){alert('falta');return}
+  d.atv[turma]=d.atv[turma]||[];d.atv[turma].push({nome:q('#InputNome').value,peso:q('[name="avaliacao.Peso"]').value,data:dia.textContent+'/12/2026',notas:{}});sdb(d);
+  q('#modal').style.display='none';q('#ok').style.display='block';}</script></body></html>`,
+ '/diario-classe__avalicao___consulta-detalhes': `${head}<script>${db}</script><label class="form-label-dropdown">Bimestre</label><select class="form-select form-control"><option>Selecione...</option><option>3º Bimestre</option><option selected>4º Bimestre</option></select>
+ <select id="ddlTipoRelatorio" class="form-select"><option>Exportar</option></select><table id="tableDiarioClasse" class="display table-diariodeclasse-avaliacao"><thead></thead><tbody></tbody></table>
+ <div id="modal" style="display:none"><input name="avaliacao.DescricaoAtividade" id="InputNome"><button class="btn btn-outline-danger">Excluir</button><button type="submit">Salvar</button><button id="btn_lancar_notas" onclick="location.href='/diario-classe__avalicao___lancamentoDetalhes?t='+T+'&a='+A">Lançar Nota</button></div>
+ <script>var T=new URLSearchParams(location.search).get('t'),A;var d=db();var at=(d.atv[T]||[]);
+ document.querySelector('thead').innerHTML='<tr><th>N°</th><th>Situação</th><th>Nome</th>'+at.map((a,i)=>'<th><a class="table-link-avaliacao" href="javascript:void(0)" onclick="A='+i+';document.getElementById(\\'InputNome\\').value=\\''+a.nome+'\\';document.getElementById(\\'modal\\').style.display=\\'block\\'">'+a.nome+' '+a.data+' Peso: '+a.peso+'%</a></th>').join('')+'</tr>';
+ document.querySelector('tbody').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<tr><td>'+(k+1)+'</td><td>Ativo</td><td>'+n+'</td>'+at.map(a=>'<td>'+(a.notas[n]!=null?String(a.notas[n]).replace('.',','):'')+'</td>').join('')+'</tr>').join('');</script></body></html>`,
+ '/diario-classe__avalicao___lancamentoDetalhes': `${head}<script>${db}</script><label>Bimestre:</label><select class="form-select"><option>Selecione...</option><option>1º Bimestre</option><option>4º Bimestre</option></select>
+ <h3 class="titulo-tabela">Avaliações e Notas</h3>${ALUNOS.map((n,k)=>`<div class="card_aluno_avaliacao"><div class="card_aluno__numero">${k+1}</div><p class="nome_aluno">${String(k+1).padStart(2,'0')} - ${n}</p><input type="number" class="form-control nota" name="n.NotaAtribuida"></div>`).join('')}
+ <button class="btn btn-primary" onclick="sal()">Salvar Notas</button><div id="msg"></div>
+ <script>var p=new URLSearchParams(location.search);function sal(){var d=db();var a=d.atv[p.get('t')][p.get('a')];document.querySelectorAll('.card_aluno_avaliacao').forEach(c=>{var v=c.querySelector('input').value;if(v!=='')a.notas[c.querySelector('p').textContent.replace(/^\\d+ - /,'')]=parseFloat(v)});sdb(d);document.getElementById('msg').innerHTML='<div class="alert alert-success">Notas salvas com sucesso</div>'}</script></body></html>`,
+};
+const roboApp = `window.RoboApp={
+ _g(k,d){return JSON.parse(localStorage.getItem(k)||d)},_s(k,v){localStorage.setItem(k,JSON.stringify(v))},
+ tarefas(){return '[]'}, parado(){return false}, log(t){var l=this._g('log','[]');l.push(t);this._s('log',l)},
+ notas(){return JSON.stringify(this._g('pedidos','[]'))},
+ marcarNotas(id,i,c){var p=this._g('pedidos','[]');p.forEach(x=>{if(x.id===id)x.atividades[i][c]=true});this._s('pedidos',p)},
+ concluirNotas(id,r){var p=this._g('pedidos','[]');this._s('pedidos',p.filter(x=>x.id!==id));var R=this._g('res','{}');R[id]=JSON.parse(r);this._s('res',R)},
+ concluir(){},falhou(){},terminou(r){this._s('fim',r)} };`;
+(async () => {
+  const b = await chromium.launch({ executablePath: process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium' });
+  const pg = await b.newPage({ viewport: { width: 1080, height: 2200 } });
+  pg.on('dialog', d => { console.log('DIALOG', d.message()); d.dismiss(); });
+  await pg.route(ORIG + '/**', r => { const u = new URL(r.request().url()); r.fulfill({ contentType: 'text/html', body: paginas[u.pathname] || head + 'nada</body></html>' }); });
+  await pg.addInitScript(roboApp);
+  pg.on('load', () => pg.evaluate(SCRIPT).catch(() => {}));
+  await pg.goto(ORIG + '/diario-classe__home');
+  const atividades = [
+    { nome: 'Pesquisa + Caderno', tipo: 'Atividade', peso: 34, notas: [{ nome: 'Ana Souza', nota: '8' }, { nome: 'Bruno Lima', nota: '6.5' }] },
+    { nome: 'Prova', tipo: 'Atividade', peso: 33, notas: [{ nome: 'Ana Souza', nota: '7' }, { nome: 'Bruno Lima', nota: '5' }, { nome: 'Carla Dias', nota: '10' }] },
+  ];
+  // a 2ª já existe na turma EMA (não pode duplicar)
+  await pg.evaluate((a) => { localStorage.setItem('sfdb', JSON.stringify({ atv: { 1: [{ nome: 'Prova', peso: '33', data: '01/12/2026', notas: { 'ANA SOUZA': 2 } }, { nome: 'Tarefa SP 1', peso: '10', data: '02/12/2026', notas: { 'ANA SOUZA': 9.5, 'CARLA DIAS': 4 } }] } }));
+    localStorage.setItem('pedidos', JSON.stringify([
+      { id: 'L1', tipo: 'lancar', data: '2026-12-08', turmaId: '9', turma: '8º C', disciplina: 'EMA', bimestre: 4, atividades: a },
+      { id: 'R1', tipo: 'ler', turmaId: '9', turma: '8º C', disciplina: 'EMA', bimestre: 4 }])); }, atividades);
+  await pg.reload();
+  for (let i = 0; i < 240; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => localStorage.getItem('fim')).catch(() => null); if (f) break; }
+  const out = await pg.evaluate(() => ({ fim: localStorage.getItem('fim'), db: JSON.parse(localStorage.getItem('sfdb')), res: JSON.parse(localStorage.getItem('res') || '{}'), log: JSON.parse(localStorage.getItem('log') || '[]') }));
+  console.log(out.log.join('\n'));
+  console.log('FIM', out.fim);
+  console.log('DB', JSON.stringify(out.db));
+  console.log('RES', JSON.stringify(out.res));
+  const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALHOU ') + m); if (!c) process.exitCode = 1; };
+  const t1 = out.db.atv[1];
+  ok(!out.db.atv[0], 'turma Arte (errada) não foi tocada');
+  ok(t1.length === 3, 'cadastrou só a atividade nova (3 na turma)');
+  const pc = t1.find(a => a.nome === 'Pesquisa + Caderno');
+  ok(pc && pc.peso === '34' && pc.data === '8/12/2026', 'cadastro com peso e data');
+  ok(pc && pc.notas['ANA SOUZA'] === 8 && pc.notas['BRUNO LIMA'] === 6.5 && !('CARLA DIAS' in pc.notas), 'notas da nova atividade (sem nota fica em branco)');
+  const pv = t1.find(a => a.nome === 'Prova');
+  ok(pv.notas['ANA SOUZA'] === 7 && pv.notas['CARLA DIAS'] === 10, 'notas da atividade existente atualizadas');
+  ok(out.res.L1 && out.res.L1.ok, 'pedido de lançar concluído');
+  const tab = out.res.R1 && out.res.R1.tabela;
+  ok(tab && tab.colunas.length === 3 && tab.colunas[1].nome === 'Tarefa SP 1' && tab.colunas[1].peso === 10, 'leitura: colunas com nome e peso');
+  ok(tab && tab.alunos.find(a => a.nome === 'ANA SOUZA').notas[1] === 9.5, 'leitura: nota com vírgula vira número');
+  await b.close();
+})();
