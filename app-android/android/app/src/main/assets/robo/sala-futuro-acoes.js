@@ -69,17 +69,42 @@
         var m = norm(t).match(/(\d)\s*[°ºª.]?\s*(?:ANO|SERIE|S|EM)?\s*([A-Z])\b/);
         return m ? m[1] + m[2] : '';
     }
-    function palavras(t) { return norm(t).split(/[^A-Z0-9]+/).filter(function (w) { return w.length >= 4; }); }
+    // Disciplina: o EdiProf pode ter "EMA" ou "Tec" (sigla/abreviação) e a Sala do Futuro
+    // "52003 - Esporte-Musica-Arte Ensino Fundamental". Pontua por prefixo de palavra e por sigla.
+    // Antes, palavras com menos de 4 letras eram ignoradas e o robô pegava a PRIMEIRA turma com
+    // a mesma série/letra (errou a 8A EMA).
+    var VAZIAS = ['E', 'DE', 'DA', 'DO', 'DAS', 'DOS', 'EM', 'ENSINO', 'FUNDAMENTAL', 'MEDIO', 'ANOS', 'FINAIS', 'INICIAIS'];
+    function palavrasDisc(t) { return norm(t).split(/[^A-Z0-9]+/).filter(function (w) { return w && VAZIAS.indexOf(w) < 0 && !/^\d+$/.test(w); }); }
+    function discDaSed(textoItem) {
+        var partes = norm(textoItem).split(' - ');
+        return partes.length > 1 ? partes.slice(1).join(' ') : norm(textoItem);
+    }
+    function pontuar(discEdi, textoItem) {
+        var sed = palavrasDisc(discDaSed(textoItem));
+        var edi = palavrasDisc(discEdi);
+        if (!edi.length || !sed.length) return 0;
+        var p = 0;
+        edi.forEach(function (w) {
+            if (sed.indexOf(w) >= 0) p += 3;
+            else if (w.length >= 3 && sed.some(function (x) { return x.indexOf(w) === 0; })) p += 2;
+        });
+        var sigla = sed.map(function (x) { return x[0]; }).join('');
+        var siglaEdi = edi.join('');
+        if (edi.length === 1 && siglaEdi.length >= 2 && siglaEdi.length <= 6 && sigla.indexOf(siglaEdi) === 0) p += 4;
+        if (sed.join(' ') === edi.join(' ')) p += 10; // nome igual ("Arte" = "Arte")
+        else if (p > 0) p -= 0.5 * sed.filter(function (x) { return !edi.some(function (w) { return x.indexOf(w) === 0; }); }).length;
+        return Math.max(p, 0);
+    }
     function acharTurma(tarefa) {
         var alvo = serieLetra(tarefa.turma);
-        var disc = palavras(tarefa.disciplina);
         var itens = todos('a.item').filter(function (a) { return serieLetra(a.innerText) === alvo; });
-        if (itens.length <= 1 || !disc.length) return { el: itens[0], n: itens.length };
-        var pont = itens.map(function (a) {
-            var t = norm(a.innerText);
-            return { a: a, p: disc.filter(function (w) { return t.indexOf(w) >= 0; }).length };
-        }).sort(function (x, y) { return y.p - x.p; });
-        if (pont[0].p === 0 || (pont[1] && pont[1].p === pont[0].p)) return { el: null, n: itens.length, ambiguo: true };
+        if (itens.length === 0) return { el: null, n: 0 };
+        var pont = itens.map(function (a) { return { a: a, p: pontuar(tarefa.disciplina, a.innerText) }; })
+            .sort(function (x, y) { return y.p - x.p; });
+        if (itens.length === 1 && (pont[0].p > 0 || !palavrasDisc(tarefa.disciplina).length)) return { el: itens[0], n: 1 };
+        if (pont[0].p === 0 || (pont[1] && pont[1].p === pont[0].p)) {
+            return { el: null, n: itens.length, ambiguo: true, opcoes: itens.map(function (a) { return discDaSed(a.innerText).slice(0, 40); }) };
+        }
         return { el: pont[0].a, n: itens.length };
     }
 
@@ -201,8 +226,8 @@
         }
         if (url.indexOf('frequencia___lancamento') >= 0) {
             var achou = acharTurma(t);
-            if (achou.el) { clicar(achou.el); log('Chamada: turma ' + t.turma + ' ' + t.disciplina); return 'andando'; }
-            if (achou.ambiguo) throw 'Mais de uma turma parecida com ' + t.turma + ' ' + t.disciplina;
+            if (achou.el) { clicar(achou.el); log('Chamada: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
+            if (achou.ambiguo) throw 'Não sei qual turma da Sala do Futuro é ' + t.turma + ' ' + t.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
             return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
         }
         if (url.indexOf('diario-classe__home') >= 0) {
@@ -293,8 +318,8 @@
         }
         if (url.indexOf('registrodeaulas') >= 0) {
             var achou = acharTurma(t);
-            if (achou.el) { clicar(achou.el); log('Registro: turma ' + t.turma + ' ' + t.disciplina); return 'andando'; }
-            if (achou.ambiguo) throw 'Mais de uma turma parecida com ' + t.turma + ' ' + t.disciplina;
+            if (achou.el) { clicar(achou.el); log('Registro: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
+            if (achou.ambiguo) throw 'Não sei qual turma da Sala do Futuro é ' + t.turma + ' ' + t.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
             return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
         }
         if (url.indexOf('diario-classe__home') >= 0) {
