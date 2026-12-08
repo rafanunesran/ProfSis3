@@ -136,7 +136,10 @@ class SalaFuturoActivity : AppCompatActivity() {
         })
 
         registrar(this, "aberto", "")
-        if (savedInstanceState == null) webView.loadUrl(INICIO)
+        // Aberta pelo robô ("pediu login"): vai direto ao Diário; se a sessão estiver ativa, o
+        // robô recomeça sozinho logo que a página confirmar o login (ver conferir).
+        if (intent.getBooleanExtra(EXTRA_CONTINUAR, false)) status.text = "🤖 O robô precisa da Sala do Futuro aberta. Se pedir, entre com o gov.br; depois ele continua sozinho."
+        if (savedInstanceState == null) webView.loadUrl(if (intent.getBooleanExtra(EXTRA_CONTINUAR, false)) INICIO.trimEnd('/') + "/diario-classe__home" else INICIO)
     }
 
     /** Login concluído = de volta à Sala do Futuro, fora das telas de login, sem campo de senha. */
@@ -152,12 +155,23 @@ class SalaFuturoActivity : AppCompatActivity() {
         // Logado = área interna da Sala do Futuro: tem o link "Sair" do menu e nenhum campo de
         // senha. (A página inicial antes do login não tem o "Sair"; foi ela que deu o falso
         // "login aceito" da 1ª versão.) Sessão ainda válida também conta, sem passar pelo gov.br.
+        checarLogin(v, host, 0)
+    }
+
+    /** Confere o login; a página pode demorar a montar, então tenta de novo até 6 vezes (18 s). */
+    private fun checarLogin(v: WebView, host: String, tentativa: Int) {
         v.evaluateJavascript("!!document.querySelector('a.nav-link[class*=sair]') && !document.querySelector('input[type=password]')") { dentro ->
+            if (dentro != "true" && tentativa < 6 && !isFinishing) {
+                v.postDelayed({ if (!isFinishing) checarLogin(v, host, tentativa + 1) }, 3000)
+                return@evaluateJavascript
+            }
             if (dentro == "true") {
                 registrar(this, "logado", host)
                 if (RoboSalaFuturo.pendentes(this).length() > 0 && !RoboSalaFuturo.parado(this)) {
                     status.text = "✅ Logado. O robô começou em segundo plano (veja a notificação). Pode fechar esta tela."
                     RoboServico.iniciar(this)
+                    // Aberta pelo robô: fecha sozinha, para não ficar com duas sessões abertas.
+                    if (intent.getBooleanExtra(EXTRA_CONTINUAR, false)) v.postDelayed({ if (!isFinishing) finish() }, 1500)
                 } else status.text = "✅ Login aceito! Pode fechar esta tela."
             } else if (!passouPeloGovBr) {
                 status.text = "Sala do Futuro aberta. Toque em Entrar/Acessar (ou no menu ⋮) para ir ao gov.br."
@@ -232,6 +246,7 @@ class SalaFuturoActivity : AppCompatActivity() {
   return JSON.stringify({url: location.href.replace(/\d{6,}/g,'#'), titulo: document.title, quadros: frames, contagem: vistos, elementos: out});
 })()"""
 
+        const val EXTRA_CONTINUAR = "continuar"
         const val INICIO = "https://saladofuturoprofessor.educacao.sp.gov.br/"
         private const val DOMINIO = "saladofuturoprofessor.educacao.sp.gov.br"
         private const val PREFS = "sala_futuro_teste2" // v1 tinha um falso "login aceito"

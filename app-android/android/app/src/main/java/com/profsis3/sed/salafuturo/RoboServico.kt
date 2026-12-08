@@ -36,7 +36,6 @@ class RoboServico : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(Looper.getMainLooper())
     private var injetado = false
-    private var paginasSemLogin = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -81,46 +80,64 @@ class RoboServico : Service() {
         v.loadUrl(SalaFuturoActivity.INICIO.trimEnd('/') + "/diario-classe__home")
     }
 
+    // Confirmação de sessão. Antes, 3 checagens seguidas sem achar o menu (página ainda
+    // montando, ou passagem rápida pelo login para renovar a sessão) já davam "pediu login" e o
+    // robô parava com a sessão ainda válida. Agora: confere até 5 vezes (25 s) por página e
+    // recarrega o Diário até 2 vezes antes de pedir login.
+    private var geracao = 0
+    private var recargas = 0
+
     private fun aoCarregar(v: WebView, url: String) {
         val host = android.net.Uri.parse(url).host ?: ""
-        if (host.contains("acesso.gov.br") || url.lowercase().contains("login")) {
-            // Às vezes a Sala do Futuro passa pelo login só para renovar a sessão e volta
-            // sozinha. Espera 20 s antes de pedir que o professor entre.
-            val esta = url
-            handler.postDelayed({
-                val agora = webView?.url ?: return@postDelayed
-                val h = android.net.Uri.parse(agora).host ?: ""
-                if (agora == esta || h.contains("acesso.gov.br") || agora.lowercase().contains("login")) pedirLogin()
-            }, 20_000)
-            return
-        }
-        if (!host.contains("saladofuturoprofessor")) return
-        v.evaluateJavascript("!!document.querySelector('a.nav-link[class*=sair]') && !document.querySelector('input[type=password]')") { dentro ->
-            if (dentro == "true") {
-                paginasSemLogin = 0
-                val js = try { assets.open("robo/sala-futuro-acoes.js").bufferedReader().use { it.readText() } } catch (e: Exception) { null }
-                if (js == null) { encerrar("Script do robô não encontrado no app."); return@evaluateJavascript }
-                if (!injetado) RoboSalaFuturo.log(this, "Robô em segundo plano: sessão da Sala do Futuro ativa.")
-                injetado = true
-                v.evaluateJavascript(js, null)
-            } else {
-                // A página às vezes termina de montar depois; confere de novo antes de pedir login.
-                paginasSemLogin++
-                if (paginasSemLogin >= 3) pedirLogin()
-                else handler.postDelayed({ webView?.let { aoCarregar(it, it.url ?: url) } }, 4000)
+        if (!host.contains("saladofuturoprofessor") && !host.contains("acesso.gov.br")) return
+        val minha = ++geracao
+        verificar(minha, 0)
+    }
+
+    private fun verificar(minha: Int, tentativa: Int) {
+        val v = webView ?: return
+        if (minha != geracao) return // outra página carregou depois; ela confere por conta própria
+        val url = v.url ?: ""
+        val host = android.net.Uri.parse(url).host ?: ""
+        val js = "!!(document.querySelector('a.nav-link[class*=sair]') || document.querySelector('.card-diario-home, a.item, .card_aluno1, textarea[name=\"o.Descricao\"], .ui-datepicker-calendar'))" +
+            " && !document.querySelector('input[type=password]')"
+        val naoDaParaChecar = host.contains("acesso.gov.br") || url.lowercase().contains("login")
+        val seguir: (String) -> Unit = { dentro ->
+            if (minha == geracao) {
+                if (dentro == "true" && !naoDaParaChecar) {
+                    recargas = 0
+                    val script = try { assets.open("robo/sala-futuro-acoes.js").bufferedReader().use { it.readText() } } catch (e: Exception) { null }
+                    if (script == null) encerrar("Script do robô não encontrado no app.")
+                    else {
+                        if (!injetado) RoboSalaFuturo.log(this, "Robô em segundo plano: sessão da Sala do Futuro ativa.")
+                        injetado = true
+                        v.evaluateJavascript(script, null)
+                    }
+                } else if (tentativa < 5) {
+                    handler.postDelayed({ verificar(minha, tentativa + 1) }, 5000)
+                } else if (recargas < 2) {
+                    recargas++
+                    RoboSalaFuturo.log(this, "Sala do Futuro sem resposta; recarregando o Diário ($recargas/2).")
+                    v.loadUrl(SalaFuturoActivity.INICIO.trimEnd('/') + "/diario-classe__home")
+                } else pedirLogin()
             }
         }
+        if (naoDaParaChecar) seguir("false") else v.evaluateJavascript(js) { seguir(it) }
     }
 
     private fun pedirLogin() {
-        RoboSalaFuturo.log(this, "A Sala do Futuro pediu login. Aguardando o professor entrar.")
-        val abrir = Intent(this, SalaFuturoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        RoboSalaFuturo.log(this, "A Sala do Futuro pediu login. Abrindo a tela para entrar; depois o robô continua sozinho.")
+        val abrir = Intent(this, SalaFuturoActivity::class.java)
+            .putExtra(SalaFuturoActivity.EXTRA_CONTINUAR, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Abre a tela direto (o Android deixa quando o EdiProf está aberto); senão, a notificação.
+        try { startActivity(abrir) } catch (e: Exception) { }
         val pi = PendingIntent.getActivity(this, 7311, abrir, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_LOGIN, NotificationCompat.Builder(this, CANAL)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle("Robô da Sala do Futuro: entre com o gov.br")
-            .setContentText("A sessão caiu. Toque para entrar; depois o robô continua sozinho.")
+            .setContentText("Toque para abrir a Sala do Futuro; se já estiver logado, o robô continua sozinho.")
             .setContentIntent(pi).setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH).build())
         encerrar(null)
