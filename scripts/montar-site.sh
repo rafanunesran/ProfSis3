@@ -46,10 +46,11 @@ elif [ -n "$VERCEL" ]; then
   TMP_APK="$(mktemp -d)"
   # O GitHub Actions leva uns 3 a 5 min para compilar o APK deste mesmo commit. Se a Vercel
   # copiar antes, publica o APK ANTERIOR (o app nao recebe a versao nova). Entao espera, ate
-  # 9 min, o version.json do github.io trazer este commit (siteCommit). Passou disso, copia o
+  # 20 min (a publicacao do GitHub Pages as vezes falha e precisa ser refeita), o version.json
+  # do github.io trazer este commit (siteCommit). Passou disso, copia o
   # que houver (o proximo commit corrige).
   if [ -n "${VERCEL_GIT_COMMIT_SHA:-}" ]; then
-    for i in $(seq 1 54); do
+    for i in $(seq 1 120); do
       if curl -fsSL "$ORIGEM_APK/version.json?t=$i" 2>/dev/null | grep -q "\"siteCommit\": \"$VERCEL_GIT_COMMIT_SHA\""; then
         echo "github.io ja tem o APK deste commit."; break
       fi
