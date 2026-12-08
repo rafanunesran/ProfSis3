@@ -11,6 +11,7 @@ não está nela.
 npm i playwright            # uma vez, onde for rodar
 python3 -m http.server 8877 --bind 127.0.0.1 &   # servidor estático na raiz do projeto
 node testes/teste-espacos.js
+node testes/teste-robo-notas-telas.js   # robô de notas: não precisa do servidor
 ```
 
 Variáveis opcionais: `PROFSIS_URL` (padrão `http://localhost:8877`) e
