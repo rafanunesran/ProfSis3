@@ -3100,7 +3100,7 @@ function renderSecaoRoboPerfil() {
         <button class="btn btn-success" style="width:100%; margin-top:8px;" onclick="rodarRoboSalaFuturoAgora()">🤖 Lançar agora as aulas que já terminaram</button>
         ${typeof window.EdiProfApp.pausarRoboSalaFuturo === 'function' ? `<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="abrirPainelRobo()">📋 Painel do robô (pausar, recomeçar, registro)</button>` : ''}
         <div id="roboEstadoApp" style="font-size:12px; margin:4px 0 0;">${_roboEstadoAppHtml()}</div>` : ''}
-        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Nada é lançado.</p>` : (/android/i.test(navigator.userAgent) ? `
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Os lançamentos rodam em segundo plano no fim de cada aula; acompanhe no Painel do robô.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
         <p style="font-size:12px; color:#5f6b7f; margin:0;">Por enquanto o robô funciona só no app Android (abra o EdiProf no celular).</p>`)}`;
