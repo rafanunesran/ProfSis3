@@ -25,10 +25,9 @@ import com.profsis3.sed.webview.ProfSisWebViewClient
 /**
  * Tela unica do app: uma WebView com o proprio ProfSis.
  *
- * O app NAO acessa, injeta script nem interage de qualquer forma com sistemas da SEDUC
- * (Sala do Futuro / Secretaria Escolar Digital) - ver CONFORMIDADE-SEDUC.md na raiz do
- * repositorio. O lancamento nos sistemas da Secretaria e' sempre feito pelo profissional,
- * no ambiente oficial dela.
+ * A unica relacao com a Sala do Futuro e' a tela de teste de login (SalaFuturoActivity),
+ * aberta pelo proprio professor no Perfil (so contas com o robo ligado no Super Admin): uma
+ * WebView comum onde ele entra com o gov.br. Ela nao preenche nem injeta script de lancamento.
  */
 class MainActivity : AppCompatActivity() {
 

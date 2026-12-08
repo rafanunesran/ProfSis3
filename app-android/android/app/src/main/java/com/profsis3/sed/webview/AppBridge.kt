@@ -1,14 +1,17 @@
 package com.profsis3.sed.webview
 
 import android.app.Activity
+import android.content.Intent
 import android.webkit.JavascriptInterface
 import com.profsis3.sed.BuildConfig
+import com.profsis3.sed.salafuturo.SalaFuturoActivity
 import com.profsis3.sed.update.UpdateChecker
 
 /**
  * Ponte entre o site e o app, exposta na WebView como `window.EdiProfApp`.
- * Só serve para o botão "Verificar atualização" do próprio site (ver index.html,
- * instalarApp). Não lê nem envia dados da pessoa.
+ * Serve para o botão "Verificar atualização" do próprio site (ver index.html, instalarApp)
+ * e para o teste de login da Sala do Futuro no app (Perfil > Robô). Não lê nem envia
+ * dados da pessoa.
  */
 class AppBridge(private val activity: Activity) {
 
@@ -19,4 +22,14 @@ class AppBridge(private val activity: Activity) {
     fun verificarAtualizacao() {
         activity.runOnUiThread { UpdateChecker.checkForUpdate(activity, manual = true) }
     }
+
+    /** Abre a tela de teste de login da Sala do Futuro (SalaFuturoActivity). */
+    @JavascriptInterface
+    fun abrirSalaFuturo() {
+        activity.runOnUiThread { activity.startActivity(Intent(activity, SalaFuturoActivity::class.java)) }
+    }
+
+    /** Resultado do teste de login, em JSON (ver SalaFuturoActivity.estado). */
+    @JavascriptInterface
+    fun estadoSalaFuturo(): String = SalaFuturoActivity.estado(activity)
 }

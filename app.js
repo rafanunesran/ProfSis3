@@ -3163,6 +3163,9 @@ function renderSecaoRoboPerfil() {
         <h3>🤖 Robô da Sala do Futuro</h3>
         <button class="btn btn-primary" style="width:100%;" onclick="conectarSalaFuturoRobo()">🔌 Conectar Sala do Futuro</button>
         <div id="roboStatusConexao" style="font-size:13px; margin:6px 0 0; font-weight:bold;">${_roboStatusHtml()}</div>
+        ${(window.EdiProfApp && typeof window.EdiProfApp.abrirSalaFuturo === 'function') ? `
+        <button class="btn btn-secondary" style="width:100%; margin-top:10px;" onclick="testarLoginSalaFuturoApp()">📱 Testar login no app</button>
+        <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>` : ''}
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Fica conectado até 48 h sem uso, ou até a Sala do Futuro pedir login de novo. <a href="#" onclick="desconectarRobo(); return false;">Desconectar agora</a></p>
         ${ok ? `
         <label style="display:block; font-size:13px; margin:14px 0 4px;">Período para sincronizar:</label>
@@ -3219,6 +3222,24 @@ function _roboDefinirStatus(estado) {
     localStorage.setItem(ROBO_STATUS_CHAVE, JSON.stringify({ estado: estado, ts: Date.now() }));
     const el = document.getElementById('roboStatusConexao');
     if (el) el.innerHTML = _roboStatusHtml();
+}
+
+// Etapa 1 do plano "robô no app": o app Android abre a Sala do Futuro numa tela comum e
+// só registra se o login do gov.br foi aceito. Nada é lançado.
+function _roboTesteAppHtml() {
+    let e = {};
+    try { e = JSON.parse(window.EdiProfApp.estadoSalaFuturo() || '{}'); } catch (x) { }
+    const quando = ms => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    if (e.logadoEm) return `<span style="color:#2f855a;">✅ Login aceito no app em ${quando(e.logadoEm)}</span>`;
+    if (e.ultimoEventoEm) return `<span style="color:#c53030;">Último teste em ${quando(e.ultimoEventoEm)}: login não concluído</span>`;
+    return '<span style="color:#5f6b7f;">Ainda não testado no app</span>';
+}
+function testarLoginSalaFuturoApp() {
+    try { window.EdiProfApp.abrirSalaFuturo(); } catch (x) { alert('Atualize o app para usar o teste.'); return; }
+    // Ao voltar para o EdiProf, mostra o resultado.
+    const atualizar = () => { const el = document.getElementById('roboTesteApp'); if (el) el.innerHTML = _roboTesteAppHtml(); };
+    document.addEventListener('visibilitychange', function f() { if (!document.hidden) { atualizar(); document.removeEventListener('visibilitychange', f); } });
+    setTimeout(atualizar, 3000);
 }
 
 async function desconectarRobo() {

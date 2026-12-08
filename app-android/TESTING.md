@@ -4,9 +4,10 @@ Não há harness de testes automatizados neste projeto. A verificação é manua
 dispositivo/emulador real, após instalar o APK gerado (debug via CI, ou
 `./gradlew assembleDebug` localmente com Android Studio/JDK instalados).
 
-O app é uma WebView única do próprio ProfSis. Ele **não** acessa, injeta script nem
-interage de qualquer forma com sistemas da SEDUC (Sala do Futuro / Secretaria Escolar
-Digital) — ver `CONFORMIDADE-SEDUC.md` na raiz do repositório.
+O app é uma WebView do próprio ProfSis. A única tela ligada à SEDUC é o **teste de login
+da Sala do Futuro** (`SalaFuturoActivity`), aberto pelo professor em Meu Perfil › Robô (só
+contas com o robô ligado no Super Admin): uma WebView comum onde ele entra com o gov.br.
+Ela não preenche nada nem injeta script de lançamento; só registra se o login terminou.
 
 ## Fluxo principal
 
@@ -26,7 +27,10 @@ Digital) — ver `CONFORMIDADE-SEDUC.md` na raiz do repositório.
 7. **Atualização**: com um `version.json` publicado anunciando um `versionCode` maior
    que o instalado, abrir o app → diálogo "Nova versão disponível" → o download e o
    instalador do sistema abrem normalmente (`UpdateChecker`).
-8. **Crash do renderizador**: sob pressão de memória, a WebView é recriada em vez de o
+8. **Teste de login da Sala do Futuro**: Meu Perfil › Robô › "📱 Testar login no app" →
+   abre a Sala do Futuro → entrar com o gov.br → a barra verde mostra "✅ Login aceito" →
+   Fechar → o Perfil mostra a data do login aceito. Se o gov.br recusar o captcha, anotar.
+9. **Crash do renderizador**: sob pressão de memória, a WebView é recriada em vez de o
    app fechar (`onRenderProcessGone` → `recreateWebView`).
 
 ## Observação sobre o applicationId
