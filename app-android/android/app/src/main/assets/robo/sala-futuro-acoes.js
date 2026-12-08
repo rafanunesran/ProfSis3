@@ -179,18 +179,24 @@
         var rot = 'Chamada ' + t.turma + ' ' + t.inicio;
         if (url.indexOf('frequencia___lancamentodetalhes') >= 0) {
             if (s.salvou) {
+                // Depois do Salvar: confirma janelas ("Sim", "Confirmar", "OK"), clica em
+                // Finalizar quando aparecer e só dá como feito com prova (mensagem de sucesso ou
+                // o botão Excluir, que só existe com a chamada gravada). Antes, depois de 2 passos
+                // sem nada, o robô dava como feita uma chamada que não tinha sido gravada.
+                var janela = todos('.modal.show, .modal.in, .swal2-popup, [role=dialog]')[0];
+                if (janela && !s.logouJanela) { s.logouJanela = true; log(rot + ': a Sala do Futuro mostrou: ' + (janela.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160)); }
                 var corpoF = norm(document.body.innerText);
-                if (/COM SUCESSO/.test(corpoF) && !s.finalizou && !todos('button, a, input[type=button]').some(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })) {
-                    s.posSalvar = (s.posSalvar || 0) + 1;
-                    if (s.posSalvar >= 2) return 'feito';
-                    return 'andando';
-                }
-                var erro = todos('h4, .alert-danger, .swal2-title').filter(function (h) { var x = texto(h); return /ERRO|FALHA|NAO FOI/.test(x) && !/SUCESSO/.test(x); })[0];
-                if (erro) throw 'Sala do Futuro respondeu: ' + (erro.innerText || '').slice(0, 120);
+                var erro = todos('h4, .alert-danger, .swal2-title, .swal2-html-container, .text-danger, .field-validation-error').filter(function (h) { var x = texto(h); return x && /ERRO|FALHA|NAO FOI|OBRIGATORI|SELECIONE/.test(x) && !/SUCESSO/.test(x); })[0];
+                if (erro) throw 'A Sala do Futuro não aceitou a chamada: ' + (erro.innerText || '').slice(0, 160);
+                var confirma = todos('.modal.show button, .modal.in button, .swal2-popup button, [role=dialog] button').filter(function (b) { return /^(SIM|CONFIRMAR|OK|CONTINUAR|SALVAR)\b/.test(texto(b)); })[0];
+                if (confirma && (s.confirmou || 0) < 3) { s.confirmou = (s.confirmou || 0) + 1; clicar(confirma); log(rot + ': confirmou "' + (confirma.innerText || '').trim() + '"'); return 'andando'; }
                 var fin = todos('button, a, input[type=button]').filter(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })[0];
                 if (fin && !s.finalizou) { clicar(fin); s.finalizou = true; log(rot + ': Finalizar'); return 'andando'; }
+                var gravou = /COM SUCESSO|SALVA COM|REGISTRADA|GRAVADA/.test(corpoF) || todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; });
                 s.posSalvar = (s.posSalvar || 0) + 1;
-                return (s.finalizou || s.posSalvar >= 2) ? 'feito' : 'andando';
+                if (gravou && s.posSalvar >= 2) return 'feito';
+                if (s.posSalvar > 8) throw 'Cliquei em Salvar e a Sala do Futuro não confirmou a chamada. Confira se ela entrou.';
+                return 'andando';
             }
             var dia = escolherDia(t.data);
             if (dia !== 'ok') return tratarDia(dia, rot);
@@ -198,7 +204,7 @@
             var cards = todos('.card_aluno1, .card_aluno');
             if (!cards.length) return esperar('A lista de alunos não apareceu');
             if (todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; })) {
-                log(rot + ': já estava lançada na Sala do Futuro; não mexi.');
+                log(rot + ': a Sala do Futuro já tem chamada gravada nesta aula (botão Excluir); não mexi.');
                 return 'feito';
             }
             var faltosos = (t.faltosos || []).map(norm);
