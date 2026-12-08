@@ -213,6 +213,7 @@ class RoboServico : Service() {
         @JavascriptInterface fun concluir(id: String, parte: String) = RoboSalaFuturo.concluir(this@RoboServico, id, parte)
         @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) =
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
+        @JavascriptInterface fun diagnostico(texto: String) = RoboSalaFuturo.diagnostico(this@RoboServico, texto)
         @JavascriptInterface fun notas(): String = RoboSalaFuturo.notasPendentes(this@RoboServico).toString()
         @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) =
             RoboSalaFuturo.marcarNotas(this@RoboServico, id, indice, campo)

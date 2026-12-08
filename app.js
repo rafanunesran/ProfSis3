@@ -3454,6 +3454,34 @@ async function enviarMapasSalaFuturo() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(enviarMapasSalaFuturo, 800); });
 setInterval(enviarMapasSalaFuturo, 60000);
 
+// Registro do robô na nuvem (pedido do professor, 08/12): o app guarda o registro de cada ação
+// e os retratos de tela (diagnóstico) tirados quando o robô erra ou empaca; o EdiProf manda
+// as últimas 400 linhas e os retratos para system/robo_log_<uid>, para o suporte ler e corrigir.
+// Não leva nome de estudante (o robô não registra nomes; o retrato pula cartões e tabela).
+let _ultimoLogRoboEnviado = '';
+async function enviarLogRoboNuvem() {
+    if (!window.EdiProfApp || typeof window.EdiProfApp.logRoboSalaFuturo !== 'function') return;
+    if (!(currentUser && currentUser.roboSalaFuturo === true && currentUser.uid) || typeof db === 'undefined' || !db) return;
+    let linhas = [], diags = [];
+    try { linhas = JSON.parse(window.EdiProfApp.logRoboSalaFuturo(true) || '[]'); } catch (x) { return; }
+    try { if (typeof window.EdiProfApp.diagnosticosRoboSalaFuturo === 'function') diags = JSON.parse(window.EdiProfApp.diagnosticosRoboSalaFuturo() || '[]'); } catch (x) { }
+    const ultimas = linhas.slice(-400);
+    const marca = ultimas.length + ':' + (ultimas.length ? ultimas[ultimas.length - 1].em : 0) + ':' + diags.length + ':' + (diags.length ? diags[diags.length - 1].em : 0);
+    if (marca === _ultimoLogRoboEnviado) return;
+    const hora = ms => new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    try {
+        await db.collection('system').doc('robo_log_' + currentUser.uid).set({
+            em: Date.now(),
+            linhas: ultimas.map(l => hora(l.em) + '  ' + l.t).join('\n'),
+            diagnosticos: diags.map(d => '=== ' + hora(d.em) + '\n' + d.t).join('\n\n').slice(-200000)
+        });
+        _ultimoLogRoboEnviado = marca;
+    } catch (e) { console.warn('Registro do robô: envio falhou', e); }
+}
+setInterval(enviarLogRoboNuvem, 60000);
+setTimeout(enviarLogRoboNuvem, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(enviarLogRoboNuvem, 3000); });
+
 function avisoApkRobo() {
     setTimeout(() => alert('Quando o download terminar, toque no arquivo profsis3-debug.apk.\n\n' +
         'Se o Android bloquear: toque em Configurações na mensagem e ligue "Permitir desta fonte" para o Chrome, depois volte e toque em Instalar.\n' +

@@ -364,6 +364,37 @@
     // Pedido "lancar": para cada atividade da sugestão, cadastra se ainda não existir (confere
     // na tabela antes, para não duplicar) e lança as notas por nome do estudante.
     // =====================================================================================
+    // Retrato da tela para achar erros: campos visíveis (nome/tipo/valor), botões, mensagens e
+    // títulos. Não copia nomes de estudantes (cartões de aluno e tabela ficam de fora).
+    function diagnostico(motivo) {
+        try {
+            var partes = ['URL ' + location.pathname + location.search, 'MOTIVO ' + motivo];
+            todos('input, select, textarea').forEach(function (el) {
+                if (el.closest('.card_aluno_avaliacao, .card_aluno1, .card_aluno, table#tableDiarioClasse, .ui-datepicker-calendar')) return;
+                if (el.type === 'hidden' || el.type === 'password') return;
+                var v = el.tagName === 'SELECT' ? ((el.options[el.selectedIndex] || {}).text || '') + ' [' + Array.prototype.map.call(el.options, function (o) { return o.text; }).join('|').slice(0, 120) + ']'
+                    : (el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? 'marcado' : 'desmarcado') : el.value;
+                partes.push(el.tagName.toLowerCase() + (el.type ? ':' + el.type : '') + ' name=' + (el.name || '') + ' id=' + (el.id || '') + ' class=' + (el.className || '').slice(0, 60)
+                    + (el.maxLength > 0 ? ' max=' + el.maxLength : '') + (el.required ? ' obrig' : '') + ' = "' + String(v).slice(0, 160) + '"');
+            });
+            var cal = todos('.ui-datepicker-calendar')[0];
+            if (cal) partes.push('calendário: ' + ((todos('select.ui-datepicker-month')[0] || {}).value || '') + ' ativo=' + texto(todos('.ui-datepicker-calendar a.ui-state-active')[0]) + ' dias=' + todos('.ui-datepicker-calendar a.ui-state-default').map(texto).join(','));
+            todos('button, input[type=submit], a.btn').forEach(function (b) {
+                if (b.closest('.card_aluno_avaliacao, .govsp-kebab, nav, header, footer')) return;
+                var t = (b.innerText || b.value || '').replace(/\s+/g, ' ').trim();
+                if (t) partes.push('botão "' + t.slice(0, 50) + '" id=' + (b.id || '') + ' class=' + (b.className || '').slice(0, 60) + (b.disabled ? ' DESABILITADO' : ''));
+            });
+            todos('h1, h3, h4, h5, .modal-title, .alert, .text-danger, .text-success, .field-validation-error, .invalid-feedback, .swal2-title, .swal2-html-container, .toast-body, [role=alert], label').forEach(function (e) {
+                if (e.closest('.card_aluno_avaliacao, .card_aluno1, .card_aluno, table#tableDiarioClasse')) return;
+                var t = (e.innerText || '').replace(/\s+/g, ' ').trim();
+                if (t) partes.push(e.tagName.toLowerCase() + '.' + (e.className || '').split(' ')[0] + ': ' + t.slice(0, 160));
+            });
+            var txt = partes.join('\n').slice(0, 8000);
+            if (window.RoboApp && typeof window.RoboApp.diagnostico === 'function') window.RoboApp.diagnostico(txt);
+            else log('DIAG ' + txt.slice(0, 280));
+        } catch (e) { log('diagnóstico falhou: ' + e); }
+    }
+
     function irParaAvaliacao() {
         var url = location.pathname.toLowerCase();
         if (url.indexOf('diario-classe__home') >= 0) {
@@ -588,23 +619,50 @@
                 }
                 var idx = s.fila[s.pos], at = ativs[idx];
                 var rc = rot + ' "' + at.nome + '" (' + (s.pos + 1) + '/' + s.fila.length + ')';
+                // Cada campo é preenchido UMA vez por atividade (antes o robô comparava o valor e,
+                // se a Sala do Futuro mudasse o texto — maiúsculas, limite de letras —, preenchia
+                // de novo para sempre). Depois de preencher, registra o que ficou no campo.
+                if (s.cfPos !== s.pos) { s.cfPos = s.pos; s.cf = {}; }
+                var cf = s.cf;
                 var bimCad = todos('select[name="avaliacao.Bimestre"]')[0];
-                if (bimCad && !garantirBimestre(bimCad, j.bimestre, rc)) return 'andando';
-                if (nomeCad.value !== at.nome) { preencher(nomeCad, at.nome); esperas = 0; log(rc + ': nome'); return 'andando'; }
+                if (bimCad && !cf.bim) {
+                    if (!garantirBimestre(bimCad, j.bimestre, rc)) { cf.bimTent = (cf.bimTent || 0) + 1; if (cf.bimTent > 3) throw 'O bimestre não ficou escolhido no cadastro.'; return 'andando'; }
+                    cf.bim = true;
+                }
+                if (!cf.nome) {
+                    if (nomeCad.value !== at.nome) { preencher(nomeCad, at.nome); if (window.jQuery) try { window.jQuery(nomeCad).trigger('keyup').trigger('blur'); } catch (e) { } }
+                    cf.nome = true; esperas = 0;
+                    log(rc + ': nome = "' + nomeCad.value + '"');
+                    return 'andando';
+                }
                 if (!todos('.ui-datepicker-calendar').length) {
                     var campoData = todos('input.hasDatepicker, input[name*="Data"]')[0];
                     if (campoData && !s.abriuData) { s.abriuData = true; clicar(campoData); if (window.jQuery) try { window.jQuery(campoData).datepicker('show'); } catch (e) { } return 'andando'; }
                 }
-                var dia = escolherDia(j.data);
-                if (dia !== 'ok') return tratarDia(dia, rc);
+                if (!cf.data) {
+                    var dia = escolherDia(j.data);
+                    if (dia !== 'ok') return tratarDia(dia, rc);
+                    cf.data = true;
+                    var campoD = todos('input.hasDatepicker, input[name*="Data"]')[0];
+                    log(rc + ': data ok' + (campoD ? ' (campo: "' + campoD.value + '")' : ''));
+                }
                 var tipo = todos('select[name="avaliacao.TipoAtividadeId"]')[0];
                 var tipoAlvo = norm(at.tipo || 'Atividade');
-                if (tipo && norm(tipo.options[tipo.selectedIndex] ? tipo.options[tipo.selectedIndex].text : '') !== tipoAlvo) {
-                    if (!escolherOpcao(tipo, function (x) { return x === tipoAlvo; })) throw 'Tipo "' + at.tipo + '" não existe na Sala do Futuro.';
-                    esperas = 0; log(rc + ': tipo ' + at.tipo); return 'andando';
+                if (tipo && !cf.tipo) {
+                    if (norm(tipo.options[tipo.selectedIndex] ? tipo.options[tipo.selectedIndex].text : '') !== tipoAlvo
+                        && !escolherOpcao(tipo, function (x) { return x === tipoAlvo; })) throw 'Tipo "' + at.tipo + '" não existe na Sala do Futuro.';
+                    cf.tipo = true; esperas = 0;
+                    log(rc + ': tipo = "' + (tipo.options[tipo.selectedIndex] || {}).text + '"');
+                    return 'andando';
                 }
                 var peso = todos('input[name="avaliacao.Peso"]')[0];
-                if (peso && String(parseFloat(peso.value)) !== String(at.peso)) { preencher(peso, String(at.peso)); esperas = 0; log(rc + ': peso ' + at.peso); return 'andando'; }
+                if (peso && !cf.peso) {
+                    if (String(parseFloat(peso.value)) !== String(at.peso)) { preencher(peso, String(at.peso)); if (window.jQuery) try { window.jQuery(peso).trigger('keyup').trigger('blur'); } catch (e) { } }
+                    cf.peso = true; esperas = 0;
+                    log(rc + ': peso = "' + peso.value + '"');
+                    return 'andando';
+                }
+                if (!cf.diag) { cf.diag = true; diagnostico(rc + ': formulário antes de ' + (s.pos < s.fila.length - 1 ? 'Próxima' : 'Salvar')); }
                 if (s.pos < s.fila.length - 1) {
                     // Há mais para cadastrar: "Próxima" guarda esta e abre a seguinte na mesma janela.
                     var proxima = document.getElementById('btn_proximo') || todos('button').filter(function (b) { return /^PROXIMA/.test(texto(b)); })[0];
@@ -642,6 +700,7 @@
         if (s.atual !== 'notas:' + j.id) { esperas = 0; s = { atual: 'notas:' + j.id, tentativas: 0, falhas: s.falhas || {} }; log('Início: notas (' + j.tipo + ') ' + j.turma + ' ' + j.disciplina + ' ' + j.bimestre + 'º bim.'); }
         s.tentativas++;
         try {
+            if (s.tentativas % 20 === 0) diagnostico('notas: ' + s.tentativas + ' passos sem concluir (fase ' + s.fase + ')');
             if (s.tentativas > LIMITE_TENTATIVAS * 3) throw 'Muitas tentativas sem concluir';
             var r = passoNotas(j, s);
             if (r === 'atividadeFeita') {
@@ -657,6 +716,7 @@
                 irParaHome();
             }
         } catch (erro) {
+            diagnostico('erro: ' + erro);
             var jaSalvou = s.salvouCad || s.salvouNotas;
             if (!s.repetiu && !jaSalvou && String(erro).indexOf('Não sei qual turma') < 0 && String(erro).indexOf('engajamento') < 0) {
                 log('↻ notas ' + j.turma + ': ' + erro + ' Recarregando para tentar de novo.');
@@ -705,6 +765,7 @@
                 irParaHome();
             }
         } catch (erro) {
+            diagnostico(parte + ' ' + t.turma + ': ' + erro);
             // 1º erro: recarrega (volta ao início do Diário) e refaz a parte do zero. Não refaz
             // o registro depois de já ter clicado em Salvar (poderia duplicar), nem quando a
             // turma é ambígua (recarregar não resolve).

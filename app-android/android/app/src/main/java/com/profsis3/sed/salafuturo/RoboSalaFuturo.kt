@@ -251,6 +251,18 @@ object RoboSalaFuturo {
         p.edit().putString("log", resto.toString()).apply()
     }
 
+    /** Retratos da tela (diagnóstico) que o robô tira quando dá erro ou empaca: os 15 últimos. */
+    fun diagnostico(ctx: Context, texto: String) {
+        val p = prefs(ctx)
+        val lista = try { JSONArray(p.getString("diags", "[]")) } catch (e: Exception) { JSONArray() }
+        lista.put(JSONObject().put("em", System.currentTimeMillis()).put("t", texto.take(8000)))
+        while (lista.length() > 15) lista.remove(0)
+        p.edit().putString("diags", lista.toString()).apply()
+        log(ctx, "🔎 diagnóstico: " + texto.lineSequence().drop(1).firstOrNull().orEmpty().take(200))
+    }
+
+    fun diagnosticos(ctx: Context): String = prefs(ctx).getString("diags", "[]") ?: "[]"
+
     /** Últimas linhas do registro, para o EdiProf mostrar no Perfil. */
     fun estado(ctx: Context): String {
         val p = prefs(ctx)

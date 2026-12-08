@@ -114,4 +114,8 @@ class AppBridge(private val activity: Activity) {
 
     @JavascriptInterface
     fun cancelarNotasSalaFuturo() = RoboSalaFuturo.cancelarNotas(activity)
+
+    /** Retratos de tela do robô (diagnóstico), para o EdiProf mandar ao banco. */
+    @JavascriptInterface
+    fun diagnosticosRoboSalaFuturo(): String = RoboSalaFuturo.diagnosticos(activity)
 }
