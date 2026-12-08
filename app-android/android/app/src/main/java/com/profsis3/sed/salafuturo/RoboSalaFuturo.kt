@@ -85,7 +85,52 @@ object RoboSalaFuturo {
         prefs(ctx).edit().putString("feitos", f.toString()).apply()
     }
 
-    fun parado(ctx: Context) = prefs(ctx).getBoolean("parado", false)
+    fun parado(ctx: Context) = prefs(ctx).getBoolean("parado", false) || pausado(ctx)
+
+    /** Pausa geral (painel do robô): nenhum alarme nem botão lança até retomar. */
+    fun pausado(ctx: Context) = prefs(ctx).getBoolean("pausado", false)
+    fun pausar(ctx: Context, sim: Boolean) {
+        prefs(ctx).edit().putBoolean("pausado", sim).apply()
+        log(ctx, if (sim) "⏸ Robô pausado pelo professor." else "▶️ Robô retomado pelo professor.")
+        if (sim) RoboServico.parar(ctx) else agendarProximo(ctx)
+    }
+
+    /** Recomeçar: esquece as marcas de feito de HOJE, para a próxima rodada refazer tudo. */
+    fun recomecarHoje(ctx: Context) {
+        val f = feitos(ctx)
+        val hoje = hojeIso()
+        f.keys().asSequence().toList().forEach { if (it.startsWith(hoje)) f.remove(it) }
+        prefs(ctx).edit().putString("feitos", f.toString()).apply()
+        log(ctx, "↺ Professor recomeçou as aulas de hoje.")
+    }
+
+    /** Refaz uma parte (chamada/registro) de uma aula. */
+    fun refazer(ctx: Context, id: String, parte: String) {
+        val f = feitos(ctx)
+        f.optJSONObject(id)?.remove(parte)
+        prefs(ctx).edit().putString("feitos", f.toString()).apply()
+        log(ctx, "↺ Refazer $parte da aula $id.")
+    }
+
+    /**
+     * "Limpar" a tela do registro: só marca a partir de quando mostrar. O registro guardado
+     * continua inteiro por 12 meses (condicionante do parecer da COEGD).
+     */
+    fun limparVisao(ctx: Context) { prefs(ctx).edit().putLong("log_visto_desde", System.currentTimeMillis()).apply() }
+
+    /** Registro para o painel: linhas desde a última limpeza (ou todas, se todas=true), até 500. */
+    fun logPainel(ctx: Context, todas: Boolean): String {
+        val p = prefs(ctx)
+        val desde = if (todas) 0L else p.getLong("log_visto_desde", 0L)
+        val lista = try { JSONArray(p.getString("log", "[]")) } catch (e: Exception) { JSONArray() }
+        val out = JSONArray()
+        for (i in 0 until lista.length()) {
+            val o = lista.optJSONObject(i) ?: continue
+            if (o.optLong("em") >= desde) out.put(o)
+        }
+        while (out.length() > 500) out.remove(0)
+        return out.toString()
+    }
     fun parar(ctx: Context, sim: Boolean) { prefs(ctx).edit().putBoolean("parado", sim).apply() }
 
     /** Registro das ações (12 meses), uma linha por ação: "aaaa-mm-dd hh:mm:ss  texto". */
@@ -107,10 +152,17 @@ object RoboSalaFuturo {
     fun estado(ctx: Context): String {
         val p = prefs(ctx)
         val lista = try { JSONArray(p.getString("log", "[]")) } catch (e: Exception) { JSONArray() }
+        val desde = p.getLong("log_visto_desde", 0L)
         val ultimas = JSONArray()
-        for (i in maxOf(0, lista.length() - 30) until lista.length()) ultimas.put(lista.get(i))
+        for (i in maxOf(0, lista.length() - 30) until lista.length()) {
+            val o = lista.optJSONObject(i) ?: continue
+            if (o.optLong("em") >= desde) ultimas.put(o)
+        }
         return JSONObject()
-            .put("parado", parado(ctx))
+            .put("parado", prefs(ctx).getBoolean("parado", false))
+            .put("pausado", pausado(ctx))
+            .put("rodando", RoboServico.rodando)
+            .put("totalLog", lista.length())
             .put("pendentes", pendentes(ctx).length())
             .put("feitos", feitos(ctx))
             .put("log", ultimas)

@@ -61,4 +61,20 @@ class AppBridge(private val activity: Activity) {
     fun rodarRoboSalaFuturo() {
         activity.runOnUiThread { com.profsis3.sed.salafuturo.RoboServico.iniciar(activity) }
     }
+
+    // ---- Painel do robô (Perfil > Robô > Painel)
+    @JavascriptInterface
+    fun pausarRoboSalaFuturo(sim: Boolean) = RoboSalaFuturo.pausar(activity, sim)
+
+    @JavascriptInterface
+    fun recomecarRoboSalaFuturo() = RoboSalaFuturo.recomecarHoje(activity)
+
+    @JavascriptInterface
+    fun refazerRoboSalaFuturo(id: String, parte: String) = RoboSalaFuturo.refazer(activity, id, parte)
+
+    @JavascriptInterface
+    fun limparLogRoboSalaFuturo() = RoboSalaFuturo.limparVisao(activity)
+
+    @JavascriptInterface
+    fun logRoboSalaFuturo(todas: Boolean): String = RoboSalaFuturo.logPainel(activity, todas)
 }

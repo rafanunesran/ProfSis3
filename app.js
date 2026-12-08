@@ -3098,6 +3098,7 @@ function renderSecaoRoboPerfil() {
         <div id="roboTesteApp" style="font-size:12px; margin:4px 0 0;">${_roboTesteAppHtml()}</div>
         ${typeof window.EdiProfApp.rodarRoboSalaFuturo === 'function' ? `
         <button class="btn btn-success" style="width:100%; margin-top:8px;" onclick="rodarRoboSalaFuturoAgora()">🤖 Lançar agora as aulas que já terminaram</button>
+        ${typeof window.EdiProfApp.pausarRoboSalaFuturo === 'function' ? `<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="abrirPainelRobo()">📋 Painel do robô (pausar, recomeçar, registro)</button>` : ''}
         <div id="roboEstadoApp" style="font-size:12px; margin:4px 0 0;">${_roboEstadoAppHtml()}</div>` : ''}
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Nada é lançado.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
@@ -3130,6 +3131,147 @@ function _roboEstadoAppHtml() {
     return `${e.parado ? '<b style="color:#c53030;">⛔ Parado pelo botão de parada.</b><br>' : ''}`
         + (linhas.length ? `<b>Aulas de hoje</b><br>${linhas.join('<br>')}` : 'Sem aulas na grade hoje.')
         + (log.length ? `<details style="margin-top:4px;"><summary>Últimas ações</summary>${log.join('<br>')}</details>` : '');
+}
+
+// ---------------------------------------------------------------------------
+// Painel do robô: pausar/retomar, recomeçar o dia, refazer uma parte de uma aula e ver o
+// registro de operações. "Limpar" só esconde da tela: o registro fica guardado no aparelho
+// por 12 meses (condicionante do parecer da COEGD).
+// ---------------------------------------------------------------------------
+let _painelRoboTimer = null;
+let _painelRoboFiltro = 'todas';
+let _painelRoboTudo = false;
+
+function abrirPainelRobo() {
+    let modal = document.getElementById('modalPainelRobo');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'modalPainelRobo';
+        modal.className = 'modal';
+        modal.innerHTML = `<div class="modal-content" style="max-width:720px;">
+            <div class="modal-header"><h2>🤖 Painel do robô</h2><button class="close-btn" onclick="fecharPainelRobo()">×</button></div>
+            <div id="painelRoboCorpo"></div></div>`;
+        document.body.appendChild(modal);
+    }
+    enviarTarefasRoboApp();
+    renderPainelRobo();
+    modal.classList.add('active');
+    clearInterval(_painelRoboTimer);
+    _painelRoboTimer = setInterval(() => {
+        if (!document.getElementById('modalPainelRobo')?.classList.contains('active')) { clearInterval(_painelRoboTimer); return; }
+        renderPainelRobo();
+    }, 5000);
+}
+
+function fecharPainelRobo() {
+    clearInterval(_painelRoboTimer);
+    closeModal('modalPainelRobo');
+    const el = document.getElementById('roboEstadoApp'); if (el) el.innerHTML = _roboEstadoAppHtml();
+}
+
+function _painelRoboEstado() {
+    try { return JSON.parse(window.EdiProfApp.estadoRoboSalaFuturo() || '{}'); } catch (x) { return {}; }
+}
+function _painelRoboLog(todas) {
+    try { return JSON.parse(window.EdiProfApp.logRoboSalaFuturo(!!todas) || '[]'); } catch (x) { return []; }
+}
+
+function renderPainelRobo() {
+    const corpo = document.getElementById('painelRoboCorpo');
+    if (!corpo) return;
+    const e = _painelRoboEstado();
+    const log = _painelRoboLog(_painelRoboTudo);
+    const feitos = e.feitos || {};
+    const hora = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const diaTxt = ms => new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+
+    // Última falha de cada parte de cada aula (linhas "FALHA chamada <id>: motivo").
+    const falhas = {};
+    log.forEach(l => { const m = /^FALHA (chamada|registro) (\S+): (.*)$/.exec(l.t || ''); if (m) falhas[m[2] + ':' + m[1]] = { motivo: m[3], em: l.em }; });
+
+    const situacao = e.rodando ? '<span style="color:#2b6cb0;">🔄 Lançando agora (veja a notificação)</span>'
+        : e.pausado ? '<span style="color:#c05621;">⏸ Pausado: nada é lançado até você retomar</span>'
+        : '<span style="color:#2f855a;">🟢 Ativo: lança sozinho 1 minuto depois do fim de cada aula</span>';
+
+    const agora = new Date();
+    const hhmm = String(agora.getHours()).padStart(2, '0') + ':' + String(agora.getMinutes()).padStart(2, '0');
+    const tarefas = tarefasRoboSalaFuturo();
+    const marca = (t, parte) => {
+        const f = feitos[t.id] || {};
+        if (f[parte]) return `✅ <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Lançar de novo na próxima rodada" onclick="refazerRoboPainel('${t.id}','${parte}')">↺</button>`;
+        const falha = falhas[t.id + ':' + parte];
+        if (falha) return `<span style="color:#c53030;" title="${escapeHtmlColar(falha.motivo)}">❌</span>`;
+        return t.fim > hhmm ? '<span title="A aula ainda não terminou">🕒</span>' : '⏳';
+    };
+    const origem = { dia: 'do dia', semana: 'da semana', generico: 'genérico' };
+    const linhasAulas = tarefas.map(t => `<tr>
+            <td>${t.inicio}–${t.fim}</td><td>${escapeHtmlColar(t.turma)}<br><small style="color:#5f6b7f;">${escapeHtmlColar(t.disciplina)}</small></td>
+            <td style="text-align:center;">${t.faltosos.length}</td><td style="text-align:center;">${marca(t, 'chamada')}</td>
+            <td style="text-align:center;">${marca(t, 'registro')}<br><small style="color:#5f6b7f;">${origem[t.origemRegistro] || ''}</small></td></tr>`).join('');
+    const motivos = tarefas.flatMap(t => ['chamada', 'registro'].map(p => {
+        const f = falhas[t.id + ':' + p];
+        return f && !(feitos[t.id] || {})[p] ? `<li>${t.inicio} ${escapeHtmlColar(t.turma)}, ${p}: ${escapeHtmlColar(f.motivo)}</li>` : '';
+    })).join('');
+
+    // Registro de operações, do mais novo para o mais velho, agrupado por dia.
+    let linhas = log.filter(l => !/^FALHA /.test(l.t || ''));
+    if (_painelRoboFiltro === 'falhas') linhas = linhas.filter(l => /❌|⚠️|não|Android não/i.test(l.t));
+    if (_painelRoboFiltro === 'lancamentos') linhas = linhas.filter(l => /✅|Salvar|Finalizar|⏸|▶️|↺/.test(l.t));
+    linhas = linhas.slice().reverse();
+    let diaAtual = '';
+    const htmlLog = linhas.map(l => {
+        const d = diaTxt(l.em);
+        const cab = d !== diaAtual ? `<div style="font-weight:bold; margin-top:8px; border-bottom:1px solid #e3e8ef;">${d}</div>` : '';
+        diaAtual = d;
+        const cor = /❌/.test(l.t) ? '#c53030' : /✅/.test(l.t) ? '#2f855a' : /⚠️|⏸/.test(l.t) ? '#c05621' : '#3d4759';
+        return `${cab}<div style="color:${cor};"><span style="color:#8a94a6;">${hora(l.em)}</span> ${escapeHtmlColar(l.t)}</div>`;
+    }).join('');
+
+    corpo.innerHTML = `
+        <p style="margin:0 0 8px;">${situacao}</p>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">
+            ${e.pausado ? `<button class="btn btn-success" onclick="pausarRoboPainel(false)">▶️ Retomar</button>`
+                        : `<button class="btn btn-warning" onclick="pausarRoboPainel(true)">⏸ Pausar robô</button>`}
+            <button class="btn btn-primary" onclick="rodarRoboSalaFuturoAgora(); setTimeout(renderPainelRobo, 1500);" ${e.pausado || e.rodando ? 'disabled' : ''}>🤖 Lançar agora</button>
+            <button class="btn btn-secondary" onclick="recomecarRoboPainel()" ${e.rodando ? 'disabled' : ''}>↺ Recomeçar hoje</button>
+            <button class="btn btn-secondary" onclick="limparLogRoboPainel()">🧹 Limpar a tela</button>
+        </div>
+        <h3 style="margin:0 0 4px;">Aulas de hoje</h3>
+        ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
+            <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 aula ainda não terminou · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo)</p>`
+            : '<p style="font-size:13px;">Sem aulas na grade hoje.</p>'}
+        ${motivos ? `<div style="background:#fff5f5; border:1px solid #feb2b2; border-radius:6px; padding:6px 10px; font-size:12px; margin:6px 0;"><b>Falhas de hoje</b><ul style="margin:4px 0 0 16px; padding:0;">${motivos}</ul></div>` : ''}
+        <h3 style="margin:12px 0 4px;">Registro de operações</h3>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; margin-bottom:4px;">
+            <select onchange="_painelRoboFiltro=this.value; renderPainelRobo();">
+                <option value="todas" ${_painelRoboFiltro === 'todas' ? 'selected' : ''}>Todas as ações</option>
+                <option value="lancamentos" ${_painelRoboFiltro === 'lancamentos' ? 'selected' : ''}>Só lançamentos e comandos</option>
+                <option value="falhas" ${_painelRoboFiltro === 'falhas' ? 'selected' : ''}>Só falhas e avisos</option>
+            </select>
+            <label style="display:flex; gap:4px; align-items:center;"><input type="checkbox" ${_painelRoboTudo ? 'checked' : ''} onchange="_painelRoboTudo=this.checked; renderPainelRobo();"> Mostrar também o que já foi limpo</label>
+        </div>
+        <div style="max-height:40vh; overflow:auto; font-size:12px; border:1px solid #e3e8ef; border-radius:6px; padding:6px 8px;">${htmlLog || '<span style="color:#8a94a6;">Nada por aqui.</span>'}</div>
+        <p style="font-size:11px; color:#5f6b7f; margin:6px 0 0;">"Limpar a tela" só esconde as linhas daqui. O registro completo fica guardado no celular por 12 meses, como pede o parecer da SEDUC (${e.totalLog || 0} linhas hoje).</p>`;
+}
+
+function pausarRoboPainel(sim) {
+    try { window.EdiProfApp.pausarRoboSalaFuturo(!!sim); } catch (x) { alert('Atualize o app.'); return; }
+    setTimeout(renderPainelRobo, 600);
+}
+function recomecarRoboPainel() {
+    if (!confirm('Recomeçar as aulas de hoje?\n\nO robô vai esquecer o que já lançou hoje e lançar tudo de novo na próxima rodada (chamada e registro).\nNa chamada, se a Sala do Futuro mostrar que já foi lançada, ele não mexe.')) return;
+    try { window.EdiProfApp.recomecarRoboSalaFuturo(); window.EdiProfApp.limparLogRoboSalaFuturo(); } catch (x) { alert('Atualize o app.'); return; }
+    if (confirm('Pronto. Lançar agora as aulas que já terminaram?')) rodarRoboSalaFuturoAgora();
+    setTimeout(renderPainelRobo, 600);
+}
+function refazerRoboPainel(id, parte) {
+    if (!confirm(`Lançar de novo a ${parte} desta aula na próxima rodada?`)) return;
+    try { window.EdiProfApp.refazerRoboSalaFuturo(id, parte); } catch (x) { return; }
+    renderPainelRobo();
+}
+function limparLogRoboPainel() {
+    try { window.EdiProfApp.limparLogRoboSalaFuturo(); } catch (x) { return; }
+    renderPainelRobo();
 }
 
 function rodarRoboSalaFuturoAgora() {

@@ -50,6 +50,8 @@ class RoboServico : Service() {
         iniciarPrimeiroPlano("Abrindo a Sala do Futuro…")
         if (webView != null) return START_NOT_STICKY // já rodando
         RoboSalaFuturo.parar(this, false)
+        if (RoboSalaFuturo.pausado(this)) { encerrar("⏸ Robô pausado. Retome no painel do robô (Perfil do EdiProf)."); return START_NOT_STICKY }
+        rodando = true
         if (RoboSalaFuturo.pendentes(this).length() == 0) { encerrar(null); return START_NOT_STICKY }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ediprof:robo").apply { acquire(LIMITE_MS) }
@@ -143,6 +145,7 @@ class RoboServico : Service() {
     }
 
     private fun encerrar(aviso: String?) {
+        rodando = false
         handler.removeCallbacksAndMessages(null)
         webView?.let { it.evaluateJavascript("window.__roboSF=true;", null); it.stopLoading(); it.destroy() }
         webView = null
@@ -164,6 +167,7 @@ class RoboServico : Service() {
     }
 
     override fun onDestroy() {
+        rodando = false
         handler.removeCallbacksAndMessages(null)
         webView?.destroy()
         webView = null
@@ -194,6 +198,14 @@ class RoboServico : Service() {
         private const val NOTIF_LOGIN = 7321
         private const val NOTIF_FIM = 7322
         private const val LIMITE_MS = 20L * 60 * 1000
+
+        @Volatile var rodando = false
+
+        /** Para a rodada atual, se houver (pausa do painel). */
+        fun parar(ctx: Context) {
+            if (!rodando) return
+            try { ctx.startService(Intent(ctx, RoboServico::class.java).setAction(ACAO_PARAR)) } catch (e: Exception) { }
+        }
 
         /** Começa uma rodada em segundo plano. */
         fun iniciar(ctx: Context) {
