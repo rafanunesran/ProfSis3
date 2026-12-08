@@ -188,7 +188,11 @@
                 var corpoF = norm(document.body.innerText);
                 var erro = todos('h4, .alert-danger, .swal2-title, .swal2-html-container, .text-danger, .field-validation-error').filter(function (h) { var x = texto(h); return x && /ERRO|FALHA|NAO FOI|OBRIGATORI|SELECIONE/.test(x) && !/SUCESSO/.test(x); })[0];
                 if (erro) throw 'A Sala do Futuro não aceitou a chamada: ' + (erro.innerText || '').slice(0, 160);
-                var confirma = todos('.modal.show button, .modal.in button, .swal2-popup button, [role=dialog] button').filter(function (b) { return /^(SIM|CONFIRMAR|OK|CONTINUAR|SALVAR)\b/.test(texto(b)); })[0];
+                // Botões da janela trazem o nome do ícone junto ("save Salvar", "check Confirmar").
+                var confirma = todos('.modal.show button, .modal.in button, .swal2-popup button, [role=dialog] button, .modal button').filter(function (b) {
+                    var x = texto(b);
+                    return /\b(SIM|CONFIRMAR|OK|CONTINUAR|SALVAR)$/.test(x) && !/CANCELAR|FECHAR|VOLTAR|NAO\b/.test(x);
+                })[0];
                 if (confirma && (s.confirmou || 0) < 3) { s.confirmou = (s.confirmou || 0) + 1; clicar(confirma); log(rot + ': confirmou "' + (confirma.innerText || '').trim() + '"'); return 'andando'; }
                 var fin = todos('button, a, input[type=button]').filter(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })[0];
                 if (fin && !s.finalizou) { clicar(fin); s.finalizou = true; log(rot + ': Finalizar'); return 'andando'; }
