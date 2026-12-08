@@ -229,8 +229,19 @@
     function passoRegistro(t, s) {
         var url = location.pathname.toLowerCase();
         if (url.indexOf('registrodeaulas___detalhes') >= 0) {
-            var salvo = todos('h4').filter(function (h) { return texto(h) === 'REGISTRO SALVO'; })[0];
-            if (salvo && s.salvou) return 'feito';
+            if (s.salvou) {
+                // Depois do Salvar NUNCA clica de novo (evita registro duplicado): espera a
+                // confirmação ou uma mensagem de erro da Sala do Futuro.
+                var corpo = norm(document.body.innerText);
+                if (corpo.indexOf('REGISTRO SALVO') >= 0 || /SALVO COM SUCESSO|REGISTRADO COM SUCESSO/.test(corpo)
+                    || todos('button').some(function (b) { return texto(b) === 'NOVO LANCAMENTO'; })) return 'feito';
+                var msgs = todos('.field-validation-error, .text-danger, .invalid-feedback, .alert-danger, .alert-warning, .swal2-html-container, .swal2-title, .toast-body, .modal.show .modal-body, [role=alert]')
+                    .map(function (e) { return (e.innerText || '').trim(); }).filter(function (x) { return x; });
+                if (msgs.length) throw 'A Sala do Futuro não aceitou o registro: ' + msgs.join(' | ').slice(0, 200);
+                s.posSalvar = (s.posSalvar || 0) + 1;
+                if (s.posSalvar > 6) throw 'Cliquei em Salvar e a Sala do Futuro não confirmou (sem mensagem de erro visível). Confira se o registro entrou.';
+                return 'andando';
+            }
             var dia = escolherDia(t.data);
             if (dia !== 'ok') return tratarDia(dia, 'Registro ' + t.turma);
             var bim = todos('select[name="Model.NumeroBimestre"]')[0];
