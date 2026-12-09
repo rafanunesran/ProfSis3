@@ -5398,7 +5398,7 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
     const mediasSF = mediasSalaFuturoDaTurma(turmaAtual, currentBimestreTrabalhos);
     const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
     const lancadas = grupos.map(colunaSalaFuturoLancada);
-    const podeDigitarSF = !!(window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function');
+    const podeDigitarSF = true; // no app: painel dentro da Sala do Futuro; na web: janelinha ao lado
     const linhas = estudantes.map(e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
         const celulas = sug
@@ -5692,9 +5692,29 @@ function abrirDigitarNotasSF(coluna) {
     const nomeAtiv = (((data.notasSFEnviadas || {})[`${turma.id}_${bim}`]) || [])[coluna] || nomeAtividadeSF(grupos[coluna] || [], coluna);
     const r = itensDigitarNotasSF(coluna, turma.id, bim);
     if (!r.naOrdemSF && !confirm('O painel vai em ordem alfabética: a ordem da lista da Sala do Futuro ainda não foi lida nesta turma (use "🤖 Trazer notas da Sala do Futuro" uma vez para ela vir com o nº de cada aluno).\n\nAbrir assim mesmo?')) return;
-    try {
-        window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: nomeAtiv, turma: `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim(), itens: r.itens }));
-    } catch (e) { alert('Atualize o app do EdiProf para usar o painel de digitar.'); }
+    const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
+    if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
+        try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: nomeAtiv, turma: nomeTurma, itens: r.itens })); return; } catch (e) { }
+    }
+    abrirJanelaDigitarNotasSF(nomeAtiv, nomeTurma, r.itens);
+}
+
+// Versão web: janelinha estreita para deixar ao lado da Sala do Futuro. Clicar numa linha
+// risca (já digitada). Só leitura: quem digita (nota + Tab) é o professor.
+function abrirJanelaDigitarNotasSF(atividade, turma, itens) {
+    const w = window.open('', 'notasSF', 'width=380,height=760');
+    if (!w) return alert('O navegador bloqueou a janela. Permita janelas (pop-ups) para o EdiProf e tente de novo.');
+    const linhas = itens.map((i, k) => `<tr onclick="this.classList.toggle('ok')"><td class="n">${i.numero != null ? String(i.numero).padStart(2, '0') : ''}</td><td class="nome">${escapeHtmlColar(i.nome)}</td><td class="nota">${i.nota === '' ? '—' : escapeHtmlColar(i.nota)}</td></tr>`).join('');
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Notas: ${escapeHtmlColar(atividade)}</title><style>
+        body{font-family:system-ui,sans-serif;margin:0;padding:10px;background:#fff}
+        h1{font-size:15px;margin:0 0 4px} p{font-size:12px;color:#555;margin:0 0 8px}
+        table{border-collapse:collapse;width:100%} td{padding:7px 6px;border-bottom:1px solid #e2e8f0;font-size:18px;cursor:pointer}
+        tr:nth-child(odd){background:#f7fafc} td.n{color:#718096;width:2.2em} td.nome{font-size:14px} td.nota{font-weight:bold;text-align:right;font-size:22px;width:3em}
+        tr.ok td{color:#cbd5e0;text-decoration:line-through}
+    </style></head><body><h1>${escapeHtmlColar(atividade)}</h1><p>${escapeHtmlColar(turma)} · digite nota + Tab na Sala do Futuro. Clique na linha para riscar.</p><table>${linhas}</table></body></html>`);
+    w.document.close();
+    w.focus();
 }
 
 // --- REGRAS DA SUGESTÃO (⚙ Ajustar regras) ---
