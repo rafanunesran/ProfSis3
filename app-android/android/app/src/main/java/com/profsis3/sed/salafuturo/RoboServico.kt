@@ -46,17 +46,87 @@ class RoboServico : Service() {
             encerrar("⛔ Robô parado.")
             return START_NOT_STICKY
         }
-        iniciarPrimeiroPlano("Abrindo a Sala do Futuro…")
-        if (webView != null) return START_NOT_STICKY // já rodando
+        iniciarPrimeiroPlano("Conferindo os outros aparelhos…")
+        if (webView != null || preparando) return START_NOT_STICKY // já rodando
         RoboSalaFuturo.parar(this, false)
         if (RoboSalaFuturo.pausado(this)) { encerrar("⏸ Robô pausado. Retome no painel do robô (Perfil do EdiProf)."); return START_NOT_STICKY }
         rodando = true
-        if (!RoboSalaFuturo.temTrabalho(this)) { encerrar(null); return START_NOT_STICKY }
+        preparando = true
+        // Antes de abrir a Sala do Futuro: traz o que os outros aparelhos já lançaram e pega a
+        // vez (trava na nuvem). Rede fora da thread principal.
+        val app = applicationContext
+        Thread {
+            try { RoboSync.sincronizarFeitos(app) } catch (e: Exception) { }
+            val tem = RoboSalaFuturo.temTrabalho(app)
+            val vez = if (tem) (try { RoboSync.pegarTrava(app) } catch (e: Exception) { RoboSync.Vez.SemSync(e.javaClass.simpleName) }) else null
+            handler.post { preparando = false; comecar(vez) }
+        }.start()
+        return START_NOT_STICKY
+    }
+
+    private var preparando = false
+    private var temTrava = false
+
+    private fun comecar(vez: RoboSync.Vez?) {
+        if (!rodando) return
+        when (vez) {
+            null -> { encerrar(null); return }
+            is RoboSync.Vez.Ocupada -> {
+                val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(vez.ate + 30_000))
+                RoboSalaFuturo.esperarOutro(this, vez.nome, vez.ate + 30_000)
+                encerrar("⏳ O aparelho ${vez.nome} está lançando agora. Este espera e confere de novo às $hora; se o outro parar, este assume.")
+                return
+            }
+            is RoboSync.Vez.SemSync -> RoboSalaFuturo.log(this, "Lançando sem conferir os outros aparelhos (${vez.motivo}). Abra o EdiProf neste aparelho para ligar a sincronização.")
+            is RoboSync.Vez.Minha -> {
+                temTrava = true
+                if (vez.assumiuDe != null) {
+                    val txt = "O robô no aparelho ${vez.assumiuDe} parou no meio da rodada; este aparelho (${RoboSync.nome(this)}) assumiu."
+                    RoboSalaFuturo.log(this, "⚠️ $txt")
+                    avisar("Robô: este aparelho assumiu", txt)
+                }
+            }
+        }
+        RoboSalaFuturo.limparEspera(this)
+        val app = applicationContext
+        Thread { try { RoboSync.situacao(app, "🔄 Lançando agora", true) } catch (e: Exception) { } }.start()
+        if (temTrava) handler.postDelayed(renovar, RoboSync.RENOVA_MS)
+        atualizar("Abrindo a Sala do Futuro…")
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ediprof:robo").apply { acquire(LIMITE_MS) }
-        handler.postDelayed({ encerrar("Tempo máximo da rodada (20 min). O que faltou fica para a próxima.") }, LIMITE_MS)
+        handler.postDelayed({
+            RoboSync.guardarErro(this, "Tempo máximo da rodada (20 min) neste aparelho")
+            encerrar("Tempo máximo da rodada (20 min). O que faltou fica para a próxima.")
+        }, LIMITE_MS)
         criarWebView()
-        return START_NOT_STICKY
+    }
+
+    /** A cada minuto: renova a trava, manda as marcas e a situação. Se outro tomou a vez, para. */
+    private val renovar: Runnable = object : Runnable {
+        override fun run() {
+            if (!rodando) return
+            val app = applicationContext
+            val texto = ultimaAcao
+            Thread {
+                val ok = try { RoboSync.renovarTrava(app) } catch (e: Exception) { true }
+                try { RoboSync.enviarFeitos(app); RoboSync.situacao(app, "🔄 Lançando: $texto", true) } catch (e: Exception) { }
+                handler.post {
+                    if (!ok) { temTrava = false; encerrar("Outro aparelho assumiu os lançamentos; este parou.") }
+                    else if (rodando) handler.postDelayed(this, RoboSync.RENOVA_MS)
+                }
+            }.start()
+        }
+    }
+
+    @Volatile private var ultimaAcao = ""
+
+    private fun avisar(titulo: String, texto: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_AVISO, NotificationCompat.Builder(this, CANAL)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle(titulo).setContentText(texto)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+            .setAutoCancel(true).build())
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -126,6 +196,7 @@ class RoboServico : Service() {
     }
 
     private fun pedirLogin() {
+        RoboSync.guardarErro(this, "A Sala do Futuro pediu login no aparelho ${RoboSync.nome(this)}")
         RoboSalaFuturo.log(this, "A Sala do Futuro pediu login. Abrindo a tela para entrar; depois o robô continua sozinho.")
         val abrir = Intent(this, SalaFuturoActivity::class.java)
             .putExtra(SalaFuturoActivity.EXTRA_CONTINUAR, true)
@@ -172,10 +243,28 @@ class RoboServico : Service() {
     }
 
     private fun encerrar(aviso: String?) {
+        val estavaRodando = rodando
         rodando = false
         handler.removeCallbacksAndMessages(null)
         webView?.let { it.evaluateJavascript("window.__roboSF=true;", null); it.stopLoading(); it.destroy() }
         webView = null
+        // Avisa os outros aparelhos: solta a vez, manda as marcas, a situação e o registro.
+        if (estavaRodando) {
+            val app = applicationContext
+            val soltar = temTrava
+            temTrava = false
+            val texto = aviso
+            Thread {
+                try {
+                    RoboSync.enviarFeitos(app)
+                    if (soltar) RoboSync.soltarTrava(app)
+                    val erro = RoboSync.ultimoErro(app)
+                    RoboSync.situacao(app, (texto ?: if (RoboSalaFuturo.pausado(app)) "⏸ Pausado" else "🟢 Ativo"), false, erro)
+                    RoboSync.enviarLog(app)
+                } catch (e: Exception) { }
+                RoboSync.perdeuTrava = false
+            }.start()
+        }
         CookieManager.getInstance().flush()
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (e: Exception) { }
         wakeLock = null
@@ -208,11 +297,14 @@ class RoboServico : Service() {
         @JavascriptInterface fun parado(): Boolean = RoboSalaFuturo.parado(this@RoboServico)
         @JavascriptInterface fun log(texto: String) {
             RoboSalaFuturo.log(this@RoboServico, texto)
+            ultimaAcao = texto.take(150)
             handler.post { atualizar(texto.take(120)) }
         }
         @JavascriptInterface fun concluir(id: String, parte: String) = RoboSalaFuturo.concluir(this@RoboServico, id, parte)
-        @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) =
+        @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) {
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
+            RoboSync.guardarErro(this@RoboServico, "$parte ($id): $motivo")
+        }
         @JavascriptInterface fun diagnostico(texto: String) = RoboSalaFuturo.diagnostico(this@RoboServico, texto)
         @JavascriptInterface fun notas(): String = RoboSalaFuturo.notasPendentes(this@RoboServico).toString()
         @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) =
@@ -220,6 +312,7 @@ class RoboServico : Service() {
         @JavascriptInterface fun concluirNotas(id: String, resultado: String) =
             RoboSalaFuturo.concluirNotas(this@RoboServico, id, resultado)
         @JavascriptInterface fun terminou(resumo: String) {
+            if (!resumo.contains("falha")) RoboSync.guardarErro(this@RoboServico, null)
             handler.post { encerrar(resumo.ifBlank { "Rodada terminou." }) }
         }
     }
@@ -230,6 +323,7 @@ class RoboServico : Service() {
         private const val NOTIF_RODANDO = 7320
         private const val NOTIF_LOGIN = 7321
         private const val NOTIF_FIM = 7322
+        private const val NOTIF_AVISO = 7323
         private const val LIMITE_MS = 20L * 60 * 1000
 
         @Volatile var rodando = false

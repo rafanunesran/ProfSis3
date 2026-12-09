@@ -3100,10 +3100,13 @@ function renderSecaoRoboPerfil() {
         <button class="btn btn-success" style="width:100%; margin-top:8px;" onclick="rodarRoboSalaFuturoAgora()">🤖 Lançar agora as aulas que já terminaram</button>
         ${typeof window.EdiProfApp.pausarRoboSalaFuturo === 'function' ? `<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="abrirPainelRobo()">📋 Painel do robô (pausar, recomeçar, registro)</button>` : ''}
         <div id="roboEstadoApp" style="font-size:12px; margin:4px 0 0;">${_roboEstadoAppHtml()}</div>` : ''}
+        <div id="roboAparelhos" style="font-size:12px; margin:6px 0 0;">${_roboAparelhosHtml()}</div>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Os lançamentos rodam em segundo plano quando você salva a chamada (ou 5 min antes do fim da aula); acompanhe no Painel do robô.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
-        <p style="font-size:12px; color:#5f6b7f; margin:0;">Por enquanto o robô funciona só no app Android (abra o EdiProf no celular).</p>`)}`;
+        <p style="font-size:12px; color:#5f6b7f; margin:0;">Por enquanto o robô funciona só no app Android (abra o EdiProf no celular).</p>
+        <div id="roboAparelhos" style="font-size:12px; margin:6px 0 0;">${_roboAparelhosHtml()}</div>`)}`;
+    atualizarAparelhosRobo();
 }
 
 // Etapa 1: o app Android abre a Sala do Futuro numa tela comum e só registra se o login
@@ -3131,6 +3134,91 @@ function _roboEstadoAppHtml() {
     return `${e.parado ? '<b style="color:#c53030;">⛔ Parado pelo botão de parada.</b><br>' : ''}`
         + (linhas.length ? `<b>Aulas de hoje</b><br>${linhas.join('<br>')}` : 'Sem aulas na grade hoje.')
         + (log.length ? `<details style="margin-top:4px;"><summary>Últimas ações</summary>${log.join('<br>')}</details>` : '');
+}
+
+// ---------------------------------------------------------------------------
+// Robô em mais de um aparelho (pedido do professor, 09/12/2026). Só um aparelho lança por
+// vez: antes de cada rodada o app pega a "vez" em system/robo_trava_<uid> (vale 3 min e é
+// renovada a cada minuto; se o aparelho some, vence e outro assume). O que já foi lançado e a
+// situação de cada aparelho ficam em system/robo_sync_<uid>; o registro de cada aparelho em
+// system/robo_log_<uid>_<aparelho>. Aqui o EdiProf passa ao app o login do Firebase (para ele
+// gravar isso em segundo plano) e mostra a situação dos aparelhos.
+// ---------------------------------------------------------------------------
+let _syncRoboConfigurado = '';
+function configurarSyncRoboApp() {
+    if (!window.EdiProfApp || typeof window.EdiProfApp.configurarSyncRobo !== 'function') return;
+    if (!(currentUser && currentUser.roboSalaFuturo === true) || typeof firebase === 'undefined' || !firebase.auth) return;
+    const u = firebase.auth().currentUser;
+    if (!u || !u.refreshToken) return;
+    const opts = (firebase.app && firebase.app().options) || {};
+    const cfg = JSON.stringify({ uid: u.uid, refreshToken: u.refreshToken, apiKey: opts.apiKey || '', projectId: opts.projectId || '' });
+    if (cfg === _syncRoboConfigurado) { try { window.EdiProfApp.sincronizarRobo(); } catch (x) { } return; }
+    try { window.EdiProfApp.configurarSyncRobo(cfg); _syncRoboConfigurado = cfg; } catch (x) { }
+}
+
+function _infoSyncRobo() {
+    try { return JSON.parse(window.EdiProfApp.infoSyncRobo() || '{}'); } catch (x) { return {}; }
+}
+
+let _roboNuvem = { sync: null, trava: null, logs: {}, em: 0 };
+async function atualizarAparelhosRobo(forcar) {
+    if (!(currentUser && currentUser.roboSalaFuturo === true && currentUser.uid) || typeof db === 'undefined' || !db) return;
+    if (!forcar && Date.now() - _roboNuvem.em < 10000) return;
+    _roboNuvem.em = Date.now();
+    try {
+        const uid = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) ? firebase.auth().currentUser.uid : currentUser.uid;
+        const [s, t] = await Promise.all([
+            db.collection('system').doc('robo_sync_' + uid).get(),
+            db.collection('system').doc('robo_trava_' + uid).get()]);
+        _roboNuvem.sync = s.exists ? s.data() : {};
+        _roboNuvem.trava = t.exists ? t.data() : {};
+        // Registro dos OUTROS aparelhos, para o painel mostrar tudo junto.
+        const eu = window.EdiProfApp && typeof window.EdiProfApp.infoSyncRobo === 'function' ? _infoSyncRobo().aparelho : '';
+        const ids = Object.keys((_roboNuvem.sync || {}).aparelhos || {}).filter(id => id !== eu);
+        const logs = {};
+        await Promise.all(ids.map(async id => {
+            try {
+                const d = await db.collection('system').doc('robo_log_' + uid + '_' + id).get();
+                if (d.exists) logs[id] = JSON.parse(d.data().itens || '[]');
+            } catch (x) { }
+        }));
+        _roboNuvem.logs = logs;
+    } catch (e) { console.warn('Robô: situação dos aparelhos não lida', e); }
+    const el = document.getElementById('roboAparelhos'); if (el) el.innerHTML = _roboAparelhosHtml();
+    if (document.getElementById('modalPainelRobo')?.classList.contains('active')) renderPainelRobo();
+}
+
+function _haQuanto(ms) {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 90) return 'agora';
+    if (s < 3600) return 'há ' + Math.round(s / 60) + ' min';
+    if (s < 86400) return 'há ' + Math.round(s / 3600) + ' h';
+    return new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+}
+
+// Quem está com a vez agora (ou null).
+function _roboTravaAtiva() {
+    const t = _roboNuvem.trava || {};
+    return (t.aparelho && t.ate > Date.now()) ? t : null;
+}
+
+function _roboAparelhosHtml() {
+    const aps = ((_roboNuvem.sync || {}).aparelhos) || {};
+    const ids = Object.keys(aps);
+    const eu = window.EdiProfApp && typeof window.EdiProfApp.infoSyncRobo === 'function' ? _infoSyncRobo().aparelho : '';
+    if (!ids.length) return '';
+    const trava = _roboTravaAtiva();
+    const linhas = ids.sort((a, b) => (aps[b].visto || 0) - (aps[a].visto || 0)).map(id => {
+        const a = aps[id] || {};
+        const lancando = trava && trava.aparelho === id;
+        const sumiu = a.rodando && !lancando && Date.now() - (a.visto || 0) > 4 * 60 * 1000;
+        const sit = lancando ? '🔄 Lançando agora'
+            : sumiu ? '⚠️ Parou de responder no meio da rodada (outro aparelho assume)'
+            : escapeHtmlColar(a.situacao || '');
+        const erro = a.erro ? `<br><span style="color:#c53030;">❌ Última falha: ${escapeHtmlColar(a.erro)}</span>` : '';
+        return `<div style="padding:3px 0; border-top:1px solid #eef1f5;">📱 <b>${escapeHtmlColar(a.nome || 'Aparelho')}</b>${id === eu ? ' (este)' : ''} · <span style="color:#5f6b7f;">${_haQuanto(a.visto || 0)}</span><br>${sit}${erro}</div>`;
+    }).join('');
+    return `<b>Seus aparelhos com o robô</b> <span style="color:#5f6b7f;">(só um lança por vez)</span>${linhas}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -3168,12 +3256,15 @@ function abrirPainelRobo() {
         document.body.appendChild(modal);
     }
     enviarTarefasRoboApp();
+    configurarSyncRoboApp();
     renderPainelRobo();
     modal.classList.add('active');
+    atualizarAparelhosRobo(true);
     clearInterval(_painelRoboTimer);
     _painelRoboTimer = setInterval(() => {
         if (!document.getElementById('modalPainelRobo')?.classList.contains('active')) { clearInterval(_painelRoboTimer); return; }
         renderPainelRobo();
+        atualizarAparelhosRobo();
     }, 5000);
 }
 
@@ -3200,8 +3291,17 @@ function renderPainelRobo() {
     const corpo = document.getElementById('painelRoboCorpo');
     if (!corpo) return;
     const e = _painelRoboEstado();
-    const log = _painelRoboLog(_painelRoboTudo);
+    const logLocal = _painelRoboLog(_painelRoboTudo);
+    // Registro dos outros aparelhos junto, com o nome de cada um na frente.
+    const aps = ((_roboNuvem.sync || {}).aparelhos) || {};
+    const desde = logLocal.length && !_painelRoboTudo ? logLocal[0].em : 0;
+    const outros = [];
+    Object.keys(_roboNuvem.logs || {}).forEach(id => (_roboNuvem.logs[id] || []).forEach(l => {
+        if (l && l.em >= desde && !/^FALHA /.test(l.t || '')) outros.push({ em: l.em, t: '[' + ((aps[id] || {}).nome || 'outro aparelho') + '] ' + l.t });
+    }));
+    const log = logLocal.concat(outros).sort((a, b) => a.em - b.em);
     const feitos = e.feitos || {};
+    const feitosPor = e.feitosPor || {};
     const hora = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const diaTxt = ms => new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
 
@@ -3209,7 +3309,10 @@ function renderPainelRobo() {
     const falhas = {};
     log.forEach(l => { const m = /^FALHA (chamada|registro) (\S+): (.*)$/.exec(l.t || ''); if (m) falhas[m[2] + ':' + m[1]] = { motivo: m[3], em: l.em }; });
 
-    const situacao = e.rodando ? '<span style="color:#2b6cb0;">🔄 Lançando agora (veja a notificação)</span>'
+    const trava = _roboTravaAtiva();
+    const outroLancando = trava && trava.aparelho !== e.aparelho && !e.rodando;
+    const situacao = e.rodando ? '<span style="color:#2b6cb0;">🔄 Lançando agora neste aparelho (veja a notificação)</span>'
+        : outroLancando ? `<span style="color:#2b6cb0;">🔄 Lançando agora no aparelho ${escapeHtmlColar(trava.nome || '')}. Este espera a vez.</span>`
         : e.pausado ? '<span style="color:#c05621;">⏸ Pausado: nada é lançado até você retomar</span>'
         : '<span style="color:#2f855a;">🟢 Ativo: lança na hora em que você salva a chamada no EdiProf; sem chamada salva, lança sozinho 5 minutos antes do fim da aula</span>';
 
@@ -3218,7 +3321,7 @@ function renderPainelRobo() {
     const tarefas = tarefasRoboSalaFuturo();
     const marca = (t, parte) => {
         const f = feitos[t.id] || {};
-        if (f[parte]) return `✅ <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Lançar de novo na próxima rodada" onclick="refazerRoboPainel('${t.id}','${parte}')">↺</button>`;
+        if (f[parte]) return `<span title="${escapeHtmlColar(((feitosPor[t.id] || {})[parte]) ? 'Lançado pelo ' + feitosPor[t.id][parte] : '')}">✅</span> <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Lançar de novo na próxima rodada" onclick="refazerRoboPainel('${t.id}','${parte}')">↺</button>`;
         const falha = falhas[t.id + ':' + parte];
         if (falha) return `<span style="color:#c53030;" title="${escapeHtmlColar(falha.motivo)}">❌</span>${typeof window.EdiProfApp.marcarFeitoRoboSalaFuturo === 'function' ? ` <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Já está lançado na Sala do Futuro: o robô não faz de novo" onclick="marcarFeitoRoboPainel('${t.id}','${parte}')">✔</button>` : ''}`;
         const [hf, mf] = t.fim.split(':').map(Number);
@@ -3258,6 +3361,8 @@ function renderPainelRobo() {
             <button class="btn btn-secondary" onclick="recomecarRoboPainel()" ${e.rodando ? 'disabled' : ''}>↺ Recomeçar hoje</button>
             <button class="btn btn-secondary" onclick="limparLogRoboPainel()">🧹 Limpar a tela</button>
         </div>
+        ${e.sincronizado === false ? '<p style="font-size:12px; color:#c05621; margin:0 0 8px;">⚠️ Este aparelho ainda não confere os outros. Feche e abra o EdiProf com a internet ligada.</p>' : ''}
+        <div style="font-size:12px; margin:0 0 10px;">${_roboAparelhosHtml()}</div>
         <h3 style="margin:0 0 4px;">Aulas de hoje</h3>
         ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
             <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 ainda não é hora (lança 5 min antes do fim, ou quando você salva a chamada) · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
@@ -3412,6 +3517,7 @@ function enviarTarefasRoboApp() {
     if (!window.EdiProfApp || typeof window.EdiProfApp.agendarRoboSalaFuturo !== 'function') return;
     if (!(currentUser && currentUser.roboSalaFuturo === true) || !data) return;
     try { window.EdiProfApp.agendarRoboSalaFuturo(JSON.stringify(tarefasRoboSalaFuturo())); } catch (e) { console.warn('Robô: tarefas não enviadas', e); }
+    configurarSyncRoboApp();
 }
 setInterval(enviarTarefasRoboApp, 10 * 60 * 1000);
 setTimeout(enviarTarefasRoboApp, 20000);
@@ -3462,6 +3568,7 @@ let _ultimoLogRoboEnviado = '';
 async function enviarLogRoboNuvem() {
     if (!window.EdiProfApp || typeof window.EdiProfApp.logRoboSalaFuturo !== 'function') return;
     if (!(currentUser && currentUser.roboSalaFuturo === true && currentUser.uid) || typeof db === 'undefined' || !db) return;
+    if (typeof window.EdiProfApp.sincronizarRobo === 'function' && _infoSyncRobo().configurado) { try { window.EdiProfApp.sincronizarRobo(); } catch (x) { } return; }
     let linhas = [], diags = [];
     try { linhas = JSON.parse(window.EdiProfApp.logRoboSalaFuturo(true) || '[]'); } catch (x) { return; }
     try { if (typeof window.EdiProfApp.diagnosticosRoboSalaFuturo === 'function') diags = JSON.parse(window.EdiProfApp.diagnosticosRoboSalaFuturo() || '[]'); } catch (x) { }

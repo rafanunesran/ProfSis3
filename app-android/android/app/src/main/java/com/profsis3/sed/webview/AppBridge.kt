@@ -67,10 +67,10 @@ class AppBridge(private val activity: Activity) {
     fun pausarRoboSalaFuturo(sim: Boolean) = RoboSalaFuturo.pausar(activity, sim)
 
     @JavascriptInterface
-    fun recomecarRoboSalaFuturo() = RoboSalaFuturo.recomecarHoje(activity)
+    fun recomecarRoboSalaFuturo() { RoboSalaFuturo.recomecarHoje(activity); com.profsis3.sed.salafuturo.RoboSync.sincronizarTudo(activity) }
 
     @JavascriptInterface
-    fun refazerRoboSalaFuturo(id: String, parte: String) = RoboSalaFuturo.refazer(activity, id, parte)
+    fun refazerRoboSalaFuturo(id: String, parte: String) { RoboSalaFuturo.refazer(activity, id, parte); com.profsis3.sed.salafuturo.RoboSync.sincronizarTudo(activity) }
 
     @JavascriptInterface
     fun limparLogRoboSalaFuturo() = RoboSalaFuturo.limparVisao(activity)
@@ -83,6 +83,7 @@ class AppBridge(private val activity: Activity) {
     fun marcarFeitoRoboSalaFuturo(id: String, parte: String) {
         RoboSalaFuturo.concluir(activity, id, parte)
         RoboSalaFuturo.log(activity, "✔ Professor marcou $parte da aula $id como já lançada.")
+        com.profsis3.sed.salafuturo.RoboSync.sincronizarTudo(activity)
     }
 
     /** false enquanto o dedo está numa janela/área rolável que não está no topo (sem recarregar). */
@@ -114,6 +115,22 @@ class AppBridge(private val activity: Activity) {
 
     @JavascriptInterface
     fun cancelarNotasSalaFuturo() = RoboSalaFuturo.cancelarNotas(activity)
+
+    // ---- Robô em mais de um aparelho (RoboSync): o EdiProf passa o login do Firebase para o
+    // app conferir, antes de cada rodada, se outro aparelho já está lançando.
+    @JavascriptInterface
+    fun configurarSyncRobo(json: String) {
+        com.profsis3.sed.salafuturo.RoboSync.configurar(activity, json)
+        com.profsis3.sed.salafuturo.RoboSync.sincronizarTudo(activity)
+    }
+
+    /** {aparelho, nome, configurado, uid} deste aparelho. */
+    @JavascriptInterface
+    fun infoSyncRobo(): String = com.profsis3.sed.salafuturo.RoboSync.info(activity)
+
+    /** Traz as marcas dos outros aparelhos e manda as daqui, a situação e o registro (segundo plano). */
+    @JavascriptInterface
+    fun sincronizarRobo() = com.profsis3.sed.salafuturo.RoboSync.sincronizarTudo(activity)
 
     /** Retratos de tela do robô (diagnóstico), para o EdiProf mandar ao banco. */
     @JavascriptInterface

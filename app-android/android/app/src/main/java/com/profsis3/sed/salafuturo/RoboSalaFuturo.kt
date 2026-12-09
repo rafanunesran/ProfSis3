@@ -103,6 +103,7 @@ object RoboSalaFuturo {
         val e = f.optJSONObject(id) ?: JSONObject()
         e.put(parte, true)
         f.put(id, e)
+        marcarParaEnviar(ctx, id, parte, true)
         // Só guarda as marcas dos últimos 30 dias.
         val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 30L * 24 * 3600 * 1000))
         val chaves = f.keys().asSequence().toList()
@@ -110,7 +111,78 @@ object RoboSalaFuturo {
         prefs(ctx).edit().putString("feitos", f.toString()).apply()
     }
 
-    fun parado(ctx: Context) = prefs(ctx).getBoolean("parado", false) || pausado(ctx)
+    fun parado(ctx: Context) = prefs(ctx).getBoolean("parado", false) || pausado(ctx) || RoboSync.perdeuTrava
+
+    // ---- Marcas compartilhadas entre aparelhos (RoboSync). Cada marca tem hora e aparelho;
+    // a mais nova vale (assim "↺ refazer" num aparelho também vale no outro).
+
+    private fun feitosEm(ctx: Context): JSONObject =
+        try { JSONObject(prefs(ctx).getString("feitos_em", "{}")) } catch (e: Exception) { JSONObject() }
+
+    private fun marcarParaEnviar(ctx: Context, id: String, parte: String, v: Boolean) {
+        val agora = System.currentTimeMillis()
+        val por = RoboSync.nome(ctx)
+        val em = feitosEm(ctx)
+        em.put("$id:$parte", JSONObject().put("v", v).put("em", agora).put("por", por))
+        val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(agora - 30L * 24 * 3600 * 1000))
+        em.keys().asSequence().toList().forEach { if (it.take(10) < limite) em.remove(it) }
+        val fila = try { JSONArray(prefs(ctx).getString("feitos_fila", "[]")) } catch (e: Exception) { JSONArray() }
+        fila.put(JSONObject().put("id", id).put("parte", parte).put("v", v).put("em", agora).put("por", por))
+        while (fila.length() > 300) fila.remove(0)
+        prefs(ctx).edit().putString("feitos_em", em.toString()).putString("feitos_fila", fila.toString()).apply()
+    }
+
+    @Synchronized fun feitosParaEnviar(ctx: Context): JSONArray =
+        try { JSONArray(prefs(ctx).getString("feitos_fila", "[]")) } catch (e: Exception) { JSONArray() }
+
+    /** Tira da fila as n primeiras marcas, já gravadas na nuvem. */
+    @Synchronized fun feitosEnviados(ctx: Context, n: Int) {
+        val fila = feitosParaEnviar(ctx)
+        repeat(minOf(n, fila.length())) { fila.remove(0) }
+        prefs(ctx).edit().putString("feitos_fila", fila.toString()).apply()
+    }
+
+    /** Junta as marcas da nuvem ({aula: {parte: {v, em, por}}}) com as daqui. */
+    @Synchronized fun mesclarFeitos(ctx: Context, remotos: JSONObject) {
+        val f = feitos(ctx)
+        val em = feitosEm(ctx)
+        var mudou = false
+        remotos.keys().forEach { id ->
+            val aula = remotos.optJSONObject(id) ?: return@forEach
+            aula.keys().forEach { parte ->
+                val m = aula.optJSONObject(parte) ?: return@forEach
+                val chave = "$id:$parte"
+                val local = em.optJSONObject(chave)
+                val localEm = local?.optLong("em") ?: if (f.optJSONObject(id)?.optBoolean(parte) == true) 1L else 0L
+                if (m.optLong("em") <= localEm) return@forEach
+                val v = m.optBoolean("v")
+                val e = f.optJSONObject(id) ?: JSONObject()
+                if (v) e.put(parte, true) else e.remove(parte)
+                if (e.length() > 0) f.put(id, e) else f.remove(id)
+                em.put(chave, JSONObject().put("v", v).put("em", m.optLong("em")).put("por", m.optString("por")))
+                if (v && local?.optBoolean("v") != true) log(ctx, "✅ $parte da aula $id já lançada pelo aparelho " + m.optString("por") + ".")
+                mudou = true
+            }
+        }
+        if (mudou) {
+            prefs(ctx).edit().putString("feitos", f.toString()).putString("feitos_em", em.toString()).apply()
+            agendarProximo(ctx)
+        }
+    }
+
+    /** Quem lançou cada parte (para o painel): {aula: {parte: nome do aparelho}}. */
+    private fun feitosPor(ctx: Context): JSONObject {
+        val em = feitosEm(ctx)
+        val out = JSONObject()
+        em.keys().forEach { k ->
+            val m = em.optJSONObject(k) ?: return@forEach
+            if (!m.optBoolean("v")) return@forEach
+            val i = k.lastIndexOf(':'); if (i < 0) return@forEach
+            val id = k.substring(0, i)
+            (out.optJSONObject(id) ?: JSONObject().also { out.put(id, it) }).put(k.substring(i + 1), m.optString("por"))
+        }
+        return out
+    }
 
     // ---- Notas (Avaliação): pedidos que o professor faz na aba Trabalhos do EdiProf.
     // tipo "ler": traz as notas de uma turma/bimestre; tipo "lancar": cadastra as atividades da
@@ -202,7 +274,12 @@ object RoboSalaFuturo {
     fun recomecarHoje(ctx: Context) {
         val f = feitos(ctx)
         val hoje = hojeIso()
-        f.keys().asSequence().toList().forEach { if (it.startsWith(hoje)) f.remove(it) }
+        f.keys().asSequence().toList().forEach { id ->
+            if (id.startsWith(hoje)) {
+                f.optJSONObject(id)?.keys()?.asSequence()?.toList()?.forEach { parte -> marcarParaEnviar(ctx, id, parte, false) }
+                f.remove(id)
+            }
+        }
         prefs(ctx).edit().putString("feitos", f.toString()).apply()
         log(ctx, "↺ Professor recomeçou as aulas de hoje.")
     }
@@ -212,6 +289,7 @@ object RoboSalaFuturo {
         val f = feitos(ctx)
         f.optJSONObject(id)?.remove(parte)
         prefs(ctx).edit().putString("feitos", f.toString()).apply()
+        marcarParaEnviar(ctx, id, parte, false)
         log(ctx, "↺ Refazer $parte da aula $id.")
     }
 
@@ -281,6 +359,11 @@ object RoboSalaFuturo {
             .put("pendentes", pendentes(ctx).length())
             .put("notasPendentes", pedidosNotas(ctx).length())
             .put("feitos", feitos(ctx))
+            .put("feitosPor", feitosPor(ctx))
+            .put("aparelho", RoboSync.aparelho(ctx))
+            .put("aparelhoNome", RoboSync.nome(ctx))
+            .put("sincronizado", RoboSync.configurado(ctx))
+            .put("esperando", prefs(ctx).getString("esperando", ""))
             .put("log", ultimas)
             .toString()
     }
@@ -310,6 +393,22 @@ object RoboSalaFuturo {
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, proximo + 5_000, pi)
         }
     }
+
+    /**
+     * Outro aparelho está lançando: guarda quem é e agenda uma nova conferida para quando a vez
+     * dele vencer. Se ele terminou, este não acha nada para fazer; se ele parou, este assume.
+     */
+    fun esperarOutro(ctx: Context, nome: String, quando: Long) {
+        prefs(ctx).edit().putString("esperando", nome + "|" + quando).apply()
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(ctx, 7305, Intent(ctx, RoboAlarme::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val exato = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        if (exato) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, quando, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, quando, pi)
+    }
+
+    fun limparEspera(ctx: Context) { prefs(ctx).edit().remove("esperando").apply() }
 
     /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
     fun disparar(ctx: Context) {
