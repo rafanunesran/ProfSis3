@@ -98,7 +98,13 @@
     // lista: [{ el, txt }] (padrão: os a.item das listas de frequência e registro)
     function acharTurma(tarefa, lista) {
         var alvo = serieLetra(tarefa.turma);
-        lista = lista || todos('a.item').map(function (a) { return { el: a, txt: a.innerText }; });
+        if (!lista) {
+            // No tablet a lista às vezes vem com tamanho zero na WebView de segundo plano: sem
+            // nenhum item "visível", usa todos os a.item da página.
+            var els = todos('a.item');
+            if (!els.length) els = Array.prototype.slice.call(document.querySelectorAll('a.item'));
+            lista = els.map(function (a) { return { el: a, txt: a.innerText || a.textContent }; });
+        }
         var itens = lista.filter(function (i) { return serieLetra(i.txt) === alvo; });
         if (itens.length === 0) return { el: null, n: 0 };
         var pont = itens.map(function (i) { return { a: i.el, p: pontuar(tarefa.disciplina, i.txt) }; })
@@ -243,7 +249,7 @@
             var achou = acharTurma(t);
             if (achou.el) { sessionStorage.removeItem('roboSF_dia'); clicar(achou.el); log('Chamada: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
             if (achou.ambiguo) throw 'Não sei qual turma da Sala do Futuro é ' + t.turma + ' ' + t.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
-            return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
+            return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro (itens na página: ' + document.querySelectorAll('a.item').length + ', tela ' + window.innerWidth + 'x' + window.innerHeight + ')');
         }
         if (url.indexOf('diario-classe__home') >= 0) {
             if (!abrirCard('Frequência', 'Lançamento')) return esperar('Card Frequência › Lançamento não encontrado');
@@ -337,7 +343,7 @@
             var achou = acharTurma(t);
             if (achou.el) { sessionStorage.removeItem('roboSF_dia'); clicar(achou.el); log('Registro: turma ' + t.turma + ' ' + t.disciplina + ' → ' + discDaSed(achou.el.innerText).slice(0, 40)); return 'andando'; }
             if (achou.ambiguo) throw 'Não sei qual turma da Sala do Futuro é ' + t.turma + ' ' + t.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
-            return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro');
+            return esperar('Turma ' + t.turma + ' ' + t.disciplina + ' não encontrada na lista da Sala do Futuro (itens na página: ' + document.querySelectorAll('a.item').length + ', tela ' + window.innerWidth + 'x' + window.innerHeight + ')');
         }
         if (url.indexOf('diario-classe__home') >= 0) {
             if (!abrirCard('Registro de Aulas', 'Lançamento')) return esperar('Card Registro de Aulas › Lançamento não encontrado');

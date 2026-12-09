@@ -240,6 +240,7 @@ object RoboSync {
     /** Traz as marcas dos outros aparelhos (a mais nova de cada parte vale) e manda as daqui. */
     fun sincronizarFeitos(ctx: Context): Boolean {
         if (!configurado(ctx)) return false
+        RoboSalaFuturo.subirFeitosAntigos(ctx)
         val d = ler(ctx, "robo_sync_" + uid(ctx)) ?: return false
         val remotos = (campo(d, "feitos") as? JSONObject) ?: JSONObject()
         RoboSalaFuturo.mesclarFeitos(ctx, remotos)
