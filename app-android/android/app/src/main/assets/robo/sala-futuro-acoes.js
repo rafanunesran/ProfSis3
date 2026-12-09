@@ -499,6 +499,9 @@
         var rot = (j.tipo === 'ler' ? 'Notas (ler) ' : 'Notas ') + j.turma;
         var ativs = j.atividades || [];
         var k = -1, a = null;
+        // Pedido "abrir" (painel ✍️ do app, com o professor olhando): só NAVEGA até a tela
+        // "Lançar Nota" da atividade e para ali. Quem digita as notas é o professor.
+        if (j.tipo === 'abrir') { s.fase = 'notas'; k = 0; a = ativs[0] || {}; rot += ' "' + a.nome + '"'; }
         if (j.tipo === 'lancar') {
             if (!s.fase) s.fase = ativs.every(function (x) { return x.cadastrada; }) ? 'notas' : 'conferir';
             // A Sala do Futuro RECUSA notas preenchidas por automação ("foram identificadas
@@ -515,6 +518,7 @@
 
         // ---- Tela de lançar as notas da atividade
         if (url.indexOf('avalicao___lancamentodetalhes') >= 0) {
+            if (j.tipo === 'abrir') return todos('.card_aluno_avaliacao').length ? 'feito' : esperar('A tela de notas não carregou');
             if (j.tipo !== 'lancar' || s.fase !== 'notas' || s.conferir) { irParaHome(); return 'andando'; }
             if (s.salvouNotas) {
                 // Depois de "Salvar Notas": registra o texto de cada janela que aparecer, confirma
@@ -774,6 +778,7 @@
             } else if (r === 'feito') {
                 var res = j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
+                if (j.tipo === 'abrir') { log('✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
                 log('✅ ' + (j.tipo === 'ler' ? 'Notas lidas' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();

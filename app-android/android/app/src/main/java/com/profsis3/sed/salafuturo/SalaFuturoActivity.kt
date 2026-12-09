@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -128,15 +129,18 @@ class SalaFuturoActivity : AppCompatActivity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        if (intent.hasExtra(EXTRA_COLA)) webView.addJavascriptInterface(PonteCola(), "RoboApp")
 
-        val raiz = LinearLayout(this).apply {
+        val conteudo = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(barra)
             addView(webView)
         }
-        // Modo "digitar notas": painel embaixo com as notas na ordem da lista da Sala do Futuro,
-        // só para o professor LER enquanto digita. O app não mexe nos campos (a Sala do Futuro
-        // recusa preenchimento automatizado das notas).
+        val raiz = android.widget.FrameLayout(this).apply { addView(conteudo) }
+        // Modo "digitar notas": janela flutuante com as notas na ordem da lista da Sala do
+        // Futuro, só para o professor LER enquanto digita. O app abre sozinho a tela "Lançar
+        // Nota" da atividade (só navega), mas não mexe nos campos de nota: a Sala do Futuro
+        // recusa preenchimento automatizado.
         intent.getStringExtra(EXTRA_COLA)?.let { montarPainelCola(raiz, it) }
         setContentView(raiz)
 
@@ -153,26 +157,30 @@ class SalaFuturoActivity : AppCompatActivity() {
      * na ordem da Sala do Futuro. Tocar numa linha marca como digitada (✓, cinza). O botão do
      * título encolhe/abre o painel.
      */
-    private fun montarPainelCola(raiz: LinearLayout, json: String) {
+    private var colaJson: JSONObject? = null
+    private var colaAberta = false
+
+    private fun montarPainelCola(raiz: android.widget.FrameLayout, json: String) {
         val dados = try { JSONObject(json) } catch (e: Exception) { return }
+        colaJson = dados
         val itens = dados.optJSONArray("itens") ?: return
-        status.text = "✍️ Abra Avaliação › Notas e Edição › \"" + dados.optString("atividade") + "\" › Lançar Nota e digite as notas do painel. Toque numa linha para marcar como digitada."
-        val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 4, 16, 16) }
+        status.text = "✍️ Abrindo a tela de notas de \"" + dados.optString("atividade") + "\"… Se pedir, entre com o gov.br. Depois digite as notas da janela (a tecla → do teclado pula para o próximo aluno)."
+        val dp = resources.displayMetrics.density
+        val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(6, 2, 6, 8) }
         for (i in 0 until itens.length()) {
             val o = itens.optJSONObject(i) ?: continue
             val num = if (o.isNull("numero")) "  " else o.optInt("numero").toString().padStart(2, '0')
-            val nota = o.optString("nota", "")
+            val nota = o.optString("nota", "").ifEmpty { "—" }
             val linha = TextView(this).apply {
-                text = "$num  ${o.optString("nome").take(26).padEnd(26)}  ${if (nota.isEmpty()) "—" else nota}"
-                typeface = android.graphics.Typeface.MONOSPACE
-                textSize = 17f
+                text = androidx.core.text.HtmlCompat.fromHtml("<font color='#718096'>$num</font> " + android.text.TextUtils.htmlEncode(o.optString("nome").split(" ").take(2).joinToString(" ")) + " <b><big>$nota</big></b>", androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY)
+                textSize = 15f
                 setTextColor(Color.BLACK)
-                setPadding(8, 10, 8, 10)
+                setPadding(6, 8, 6, 8)
                 setBackgroundColor(if (i % 2 == 0) Color.parseColor("#F7FAFC") else Color.WHITE)
                 var marcada = false
                 setOnClickListener {
                     marcada = !marcada
-                    setTextColor(if (marcada) Color.parseColor("#A0AEC0") else Color.BLACK)
+                    alpha = if (marcada) 0.35f else 1f
                     paintFlags = if (marcada) paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG else paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
                 }
             }
@@ -181,20 +189,97 @@ class SalaFuturoActivity : AppCompatActivity() {
         val rolagem = android.widget.ScrollView(this).apply {
             setBackgroundColor(Color.WHITE)
             addView(lista)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        val altura = (resources.displayMetrics.heightPixels * 0.38).toInt()
-        rolagem.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, altura)
-        val titulo = Button(this).apply {
-            text = "▼ Notas: " + dados.optString("atividade") + " (" + dados.optString("turma") + ")"
-            isAllCaps = false
+        val tituloTxt = dados.optString("atividade")
+        val cabeca = TextView(this).apply {
+            text = "✥ $tituloTxt"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(14, 12, 8, 12)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val largura = (resources.displayMetrics.widthPixels * 0.46).toInt()
+        val alturaAberta = (resources.displayMetrics.heightPixels * 0.5).toInt()
+        val janela = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            elevation = 12 * dp
+            setBackgroundColor(Color.WHITE)
+            alpha = 0.95f
+            layoutParams = android.widget.FrameLayout.LayoutParams(largura, alturaAberta, Gravity.END or Gravity.TOP).apply {
+                topMargin = (110 * dp).toInt(); rightMargin = (4 * dp).toInt()
+            }
+        }
+        val minimizar = Button(this).apply {
+            text = "–"
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(22, 4, 22, 4)
             setOnClickListener {
                 val aberto = rolagem.visibility == android.view.View.VISIBLE
                 rolagem.visibility = if (aberto) android.view.View.GONE else android.view.View.VISIBLE
-                text = (if (aberto) "▲ " else "▼ ") + "Notas: " + dados.optString("atividade") + " (" + dados.optString("turma") + ")"
+                janela.layoutParams = (janela.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = if (aberto) ViewGroup.LayoutParams.WRAP_CONTENT else alturaAberta }
+                text = if (aberto) "+" else "–"
             }
         }
-        raiz.addView(titulo)
-        raiz.addView(rolagem)
+        val barraJanela = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#2B6CB0"))
+            addView(cabeca)
+            addView(minimizar)
+        }
+        // Arrastar pela barra azul
+        var x0 = 0f; var y0 = 0f; var tx0 = 0f; var ty0 = 0f
+        cabeca.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { x0 = ev.rawX; y0 = ev.rawY; tx0 = janela.translationX; ty0 = janela.translationY }
+                android.view.MotionEvent.ACTION_MOVE -> { janela.translationX = tx0 + ev.rawX - x0; janela.translationY = ty0 + ev.rawY - y0 }
+            }
+            true
+        }
+        janela.addView(barraJanela)
+        janela.addView(rolagem)
+        raiz.addView(janela)
+    }
+
+    /** No modo "digitar notas", leva a Sala do Futuro até a tela "Lançar Nota" da atividade. */
+    private fun abrirTelaDasNotas(v: WebView) {
+        val d = colaJson ?: return
+        if (colaAberta || d.optString("turma").isEmpty()) return
+        val script = try { assets.open("robo/sala-futuro-acoes.js").bufferedReader().use { it.readText() } } catch (e: Exception) { return }
+        v.evaluateJavascript(script, null)
+    }
+
+    /** Ponte do script no modo "digitar notas": um pedido "abrir" e nada de aulas. */
+    private inner class PonteCola {
+        @JavascriptInterface fun tarefas(): String = "[]"
+        @JavascriptInterface fun parado(): Boolean = colaAberta
+        @JavascriptInterface fun notas(): String {
+            val d = colaJson ?: return "[]"
+            if (colaAberta) return "[]"
+            val pedido = JSONObject()
+                .put("id", "abrir").put("tipo", "abrir")
+                .put("turma", d.optString("turmaNome")).put("disciplina", d.optString("disciplina"))
+                .put("bimestre", d.optInt("bimestre"))
+                .put("atividades", org.json.JSONArray().put(JSONObject().put("nome", d.optString("atividade")).put("cadastrada", true)))
+            return org.json.JSONArray().put(pedido).toString()
+        }
+        @JavascriptInterface fun log(texto: String) { RoboSalaFuturo.log(this@SalaFuturoActivity, "[✍️] $texto") }
+        @JavascriptInterface fun diagnostico(texto: String) = RoboSalaFuturo.diagnostico(this@SalaFuturoActivity, texto)
+        @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) {}
+        @JavascriptInterface fun concluirNotas(id: String, resultado: String) {
+            colaAberta = true
+            val ok = try { JSONObject(resultado).optBoolean("ok", true) } catch (e: Exception) { true }
+            runOnUiThread {
+                status.text = if (ok) "✍️ Pronto: digite as notas da janela azul. A tecla → do teclado pula para o próximo aluno. No fim, toque em Salvar Notas."
+                else "Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota."
+            }
+        }
+        @JavascriptInterface fun concluir(id: String, parte: String) {}
+        @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) {}
+        @JavascriptInterface fun terminou(resumo: String) {}
     }
 
     /** Login concluído = de volta à Sala do Futuro, fora das telas de login, sem campo de senha. */
@@ -222,6 +307,11 @@ class SalaFuturoActivity : AppCompatActivity() {
             }
             if (dentro == "true") {
                 registrar(this, "logado", host)
+                if (colaJson != null) {
+                    // Modo "digitar notas": não liga o robô (seriam duas sessões); só navega.
+                    abrirTelaDasNotas(v)
+                    return@evaluateJavascript
+                }
                 if (RoboSalaFuturo.temTrabalho(this) && !RoboSalaFuturo.parado(this)) {
                     status.text = "✅ Logado. O robô começou em segundo plano (veja a notificação). Pode fechar esta tela."
                     RoboServico.iniciar(this)
