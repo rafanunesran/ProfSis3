@@ -97,6 +97,16 @@ object RoboSalaFuturo {
         return out
     }
 
+    /** "8B 07:00" de uma aula, para avisos. */
+    fun descreverAula(ctx: Context, id: String): String {
+        val todas = try { JSONArray(prefs(ctx).getString("tarefas", "[]")) } catch (e: Exception) { JSONArray() }
+        for (i in 0 until todas.length()) {
+            val t = todas.optJSONObject(i) ?: continue
+            if (t.optString("id") == id) return (t.optString("turma") + " " + t.optString("inicio")).trim()
+        }
+        return id.take(10)
+    }
+
     /** Marca uma parte (registro ou chamada) da tarefa como concluída. */
     fun concluir(ctx: Context, id: String, parte: String) {
         val f = feitos(ctx)

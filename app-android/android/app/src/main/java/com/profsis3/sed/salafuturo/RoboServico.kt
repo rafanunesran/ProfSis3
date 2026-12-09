@@ -66,6 +66,7 @@ class RoboServico : Service() {
         // vez (trava na nuvem). Rede fora da thread principal.
         val app = applicationContext
         Thread {
+            try { RoboScript.atualizar(app) } catch (e: Exception) { }
             try { RoboSync.sincronizarFeitos(app) } catch (e: Exception) { }
             val tem = RoboSalaFuturo.temTrabalho(app)
             val vez = if (tem) (try { RoboSync.pegarTrava(app) } catch (e: Exception) { RoboSync.Vez.SemSync(e.javaClass.simpleName) }) else null
@@ -131,6 +132,21 @@ class RoboServico : Service() {
 
     @Volatile private var ultimaAcao = ""
 
+    /** Notificação de cada chamada e registro, deu certo ou não (pedido do professor, 09/12). */
+    private fun avisarParte(id: String, parte: String, motivo: String?) {
+        val aula = RoboSalaFuturo.descreverAula(this, id)
+        val nomeParte = if (parte == "chamada") "Chamada" else "Registro de aula"
+        val titulo = if (motivo == null) "✅ $nomeParte lançado: $aula" else "❌ $nomeParte não lançado: $aula"
+        val texto = motivo ?: "Lançado na Sala do Futuro pelo aparelho ${RoboSync.nome(this)}."
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CANAL_RESULTADO, "Robô: resultado de cada lançamento", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.notify((id + parte).hashCode(), NotificationCompat.Builder(this, CANAL_RESULTADO)
+            .setSmallIcon(if (motivo == null) android.R.drawable.stat_sys_upload_done else android.R.drawable.stat_notify_error)
+            .setContentTitle(titulo).setContentText(texto)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+            .setAutoCancel(true).build())
+    }
+
     private fun avisar(titulo: String, texto: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_AVISO, NotificationCompat.Builder(this, CANAL)
@@ -187,7 +203,7 @@ class RoboServico : Service() {
             if (minha == geracao) {
                 if (dentro == "true" && !naoDaParaChecar) {
                     recargas = 0
-                    val script = try { assets.open("robo/sala-futuro-acoes.js").bufferedReader().use { it.readText() } } catch (e: Exception) { null }
+                    val script = RoboScript.ler(this, "sala-futuro-acoes.js")
                     if (script == null) encerrar("Script do robô não encontrado no app.")
                     else {
                         if (!injetado) RoboSalaFuturo.log(this, "Robô em segundo plano: sessão da Sala do Futuro ativa.")
@@ -311,8 +327,12 @@ class RoboServico : Service() {
             ultimaAcao = texto.take(150)
             handler.post { atualizar(texto.take(120)) }
         }
-        @JavascriptInterface fun concluir(id: String, parte: String) = RoboSalaFuturo.concluir(this@RoboServico, id, parte)
+        @JavascriptInterface fun concluir(id: String, parte: String) {
+            RoboSalaFuturo.concluir(this@RoboServico, id, parte)
+            avisarParte(id, parte, null)
+        }
         @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) {
+            avisarParte(id, parte, motivo)
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
             RoboSync.guardarErro(this@RoboServico, "$parte ($id): $motivo")
         }
@@ -336,6 +356,7 @@ class RoboServico : Service() {
         private const val NOTIF_LOGIN = 7321
         private const val NOTIF_FIM = 7322
         private const val NOTIF_AVISO = 7323
+        private const val CANAL_RESULTADO = "robo_sala_futuro_resultado"
         private const val LIMITE_MS = 20L * 60 * 1000
 
         @Volatile var rodando = false

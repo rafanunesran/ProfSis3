@@ -45,6 +45,7 @@ class SalaFuturoActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RoboScript.atualizarEmSegundoPlano(this)
 
         status = TextView(this).apply {
             text = "Entre com o gov.br. Esta tela só testa o login; nada é lançado."
@@ -166,7 +167,7 @@ class SalaFuturoActivity : AppCompatActivity() {
     private fun abrirTelaDasNotas(v: WebView) {
         val d = colaJson ?: return
         if (colaAberta || d.optString("turma").isEmpty()) return
-        val script = try { assets.open("robo/sala-futuro-acoes.js").bufferedReader().use { it.readText() } } catch (e: Exception) { return }
+        val script = RoboScript.ler(this, "sala-futuro-acoes.js") ?: return
         v.evaluateJavascript(script, null)
     }
 
@@ -176,7 +177,7 @@ class SalaFuturoActivity : AppCompatActivity() {
      */
     private fun mostrarEtiquetas(v: WebView) {
         if (colaJson == null) return
-        val script = try { assets.open("robo/etiquetas-notas.js").bufferedReader().use { it.readText() } } catch (e: Exception) { return }
+        val script = RoboScript.ler(this, "etiquetas-notas.js") ?: return
         v.evaluateJavascript(script, null)
     }
 

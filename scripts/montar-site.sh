@@ -30,6 +30,10 @@ cp tutoriais.js mudanca_endereco.js avisos_ia.js mapao.js tutoria_lote.js _site/
 # A PASTA assinatura/ (webhook do Mercado Pago) NAO vai para o site:
 # e' codigo de servidor, roda no Cloudflare Worker e nao tem o que fazer no navegador.
 cp styles.css manifest.webmanifest _site/
+# Scripts do robô do app Android: o app baixa daqui a cada rodada (RoboScript.kt), para que
+# correções de tela saiam sem APK novo. São os mesmos arquivos que já vão dentro do APK público.
+mkdir -p _site/robo
+cp app-android/android/app/src/main/assets/robo/sala-futuro-acoes.js app-android/android/app/src/main/assets/robo/etiquetas-notas.js _site/robo/
 cp -r resources Docs _site/
 # O APK so existe quando o GitHub Actions conseguiu compila-lo.
 if [ -d app-android/dist ]; then
