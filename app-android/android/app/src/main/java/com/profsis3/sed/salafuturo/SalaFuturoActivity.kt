@@ -159,6 +159,7 @@ class SalaFuturoActivity : AppCompatActivity() {
      */
     private var colaJson: JSONObject? = null
     private var colaAberta = false
+    private var encolherJanelaCola: (() -> Unit)? = null
 
     private fun montarPainelCola(raiz: android.widget.FrameLayout, json: String) {
         val dados = try { JSONObject(json) } catch (e: Exception) { return }
@@ -239,6 +240,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             }
             true
         }
+        encolherJanelaCola = { if (rolagem.visibility == android.view.View.VISIBLE) minimizar.performClick() }
         janela.addView(barraJanela)
         janela.addView(rolagem)
         raiz.addView(janela)
@@ -252,9 +254,20 @@ class SalaFuturoActivity : AppCompatActivity() {
         v.evaluateJavascript(script, null)
     }
 
+    /**
+     * Etiquetas ao lado de cada campo Nota (assets/robo/etiquetas-notas.js): só mostra a nota do
+     * EdiProf alinhada pelo nome do estudante; não preenche nada.
+     */
+    private fun mostrarEtiquetas(v: WebView) {
+        if (colaJson == null) return
+        val script = try { assets.open("robo/etiquetas-notas.js").bufferedReader().use { it.readText() } } catch (e: Exception) { return }
+        v.evaluateJavascript(script, null)
+    }
+
     /** Ponte do script no modo "digitar notas": um pedido "abrir" e nada de aulas. */
     private inner class PonteCola {
         @JavascriptInterface fun tarefas(): String = "[]"
+        @JavascriptInterface fun itensCola(): String = colaJson?.optJSONArray("itens")?.toString() ?: "[]"
         @JavascriptInterface fun parado(): Boolean = colaAberta
         @JavascriptInterface fun notas(): String {
             val d = colaJson ?: return "[]"
@@ -273,7 +286,8 @@ class SalaFuturoActivity : AppCompatActivity() {
             colaAberta = true
             val ok = try { JSONObject(resultado).optBoolean("ok", true) } catch (e: Exception) { true }
             runOnUiThread {
-                status.text = if (ok) "✍️ Pronto: digite as notas da janela azul. A tecla → do teclado pula para o próximo aluno. No fim, toque em Salvar Notas."
+                if (ok) { mostrarEtiquetas(webView); encolherJanelaCola?.invoke() }
+                status.text = if (ok) "✍️ Pronto: a nota de cada estudante está ao lado do campo dele. A tecla → do teclado pula para o próximo. No fim, toque em Salvar Notas."
                 else "Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota."
             }
         }
@@ -292,6 +306,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             return
         }
         if (!host.contains(DOMINIO) || url.lowercase().contains("login")) return
+        if (colaJson != null) mostrarEtiquetas(v)
         // Logado = área interna da Sala do Futuro: tem o link "Sair" do menu e nenhum campo de
         // senha. (A página inicial antes do login não tem o "Sair"; foi ela que deu o falso
         // "login aceito" da 1ª versão.) Sessão ainda válida também conta, sem passar pelo gov.br.

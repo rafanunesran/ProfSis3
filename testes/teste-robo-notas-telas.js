@@ -93,5 +93,16 @@ const roboApp = `window.RoboApp={
   const fimAbrir = await pg.evaluate(() => ({ url: location.pathname, res: JSON.parse(localStorage.getItem('res') || '{}').A1, vazios: [...document.querySelectorAll('input.nota')].every(i => i.value === ''), db: JSON.parse(localStorage.getItem('sfdb')) }));
   ok(fimAbrir.res && fimAbrir.res.ok && fimAbrir.url === '/diario-classe__avalicao___lancamentoDetalhes', 'abrir: para na tela "Lançar Nota" da atividade');
   ok(fimAbrir.vazios && fimAbrir.db.atv[1].find(a => a.nome === 'Prova').notas['ANA SOUZA'] === 2, 'abrir: não digita nem salva nada');
+  // Etiquetas (assets/robo/etiquetas-notas.js): nota do EdiProf ao lado de cada campo, pelo nome.
+  const ETQ = fs.readFileSync(require('path').join(__dirname, '../app-android/android/app/src/main/assets/robo/etiquetas-notas.js'), 'utf8');
+  await pg.evaluate((js) => { window.RoboApp.itensCola = () => JSON.stringify([{ numero: 3, nome: 'Carla Dias', nota: '10' }, { numero: 1, nome: 'Ána  Souza', nota: '7' }, { numero: 2, nome: 'Bruno Lima', nota: '' }]); eval(js); }, ETQ);
+  await pg.waitForTimeout(700);
+  const etq = await pg.evaluate(() => [...document.querySelectorAll('.card_aluno_avaliacao')].map(c => { const r = c.querySelector('input').getBoundingClientRect(); const e = [...document.querySelectorAll('#ediprof-etiquetas > div')].find(d => Math.abs(d.getBoundingClientRect().top + d.offsetHeight / 2 - (r.top + r.height / 2)) < 2); return e ? e.textContent : null; }));
+  console.log('ETIQUETAS', JSON.stringify(etq));
+  ok(etq[0] === '7' && etq[1] === '—' && etq[2] === '10', 'etiquetas: nota certa na altura do campo de cada estudante (achada pelo nome)');
+  await pg.locator('input.nota').first().fill('7');
+  await pg.waitForTimeout(700);
+  const depois = await pg.evaluate(() => ({ t: document.querySelector('#ediprof-etiquetas > div').textContent, vazios: [...document.querySelectorAll('input.nota')].slice(1).every(i => i.value === ''), pe: getComputedStyle(document.getElementById('ediprof-etiquetas')).pointerEvents }));
+  ok(depois.t === '✓ 7' && depois.vazios && depois.pe === 'none', 'etiquetas: ✓ quando o professor digita a nota; não preenche nada e não bloqueia toques');
   await b.close();
 })();
