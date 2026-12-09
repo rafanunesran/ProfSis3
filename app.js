@@ -3243,6 +3243,7 @@ function _roboAparelhosHtml() {
 let _painelRoboTimer = null;
 let _painelRoboFiltro = 'todas';
 let _painelRoboTudo = false;
+let _painelRoboData = '';
 
 function abrirPainelRobo() {
     let modal = document.getElementById('modalPainelRobo');
@@ -3318,7 +3319,11 @@ function renderPainelRobo() {
 
     const agora = new Date();
     const hhmm = String(agora.getHours()).padStart(2, '0') + ':' + String(agora.getMinutes()).padStart(2, '0');
-    const tarefas = tarefasRoboSalaFuturo();
+    const hojeStr = getTodayString();
+    const dataPainel = _painelRoboData && _painelRoboData < hojeStr ? _painelRoboData : hojeStr;
+    const ehHoje = dataPainel === hojeStr;
+    const tarefas = tarefasRoboSalaFuturo(dataPainel);
+    const naFila = _roboDiasExtras().includes(dataPainel);
     const marca = (t, parte) => {
         const f = feitos[t.id] || {};
         if (f[parte]) return `<span title="${escapeHtmlColar(((feitosPor[t.id] || {})[parte]) ? 'Lançado pelo ' + feitosPor[t.id][parte] : '')}">✅</span> <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Lançar de novo na próxima rodada" onclick="refazerRoboPainel('${t.id}','${parte}')">↺</button>`;
@@ -3326,6 +3331,7 @@ function renderPainelRobo() {
         if (falha) return `<span style="color:#c53030;" title="${escapeHtmlColar(falha.motivo)}">❌</span>${typeof window.EdiProfApp.marcarFeitoRoboSalaFuturo === 'function' ? ` <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Já está lançado na Sala do Futuro: o robô não faz de novo" onclick="marcarFeitoRoboPainel('${t.id}','${parte}')">✔</button>` : ''}`;
         const [hf, mf] = t.fim.split(':').map(Number);
         const libera = String(Math.floor((hf * 60 + mf - 5) / 60)).padStart(2, '0') + ':' + String((hf * 60 + mf - 5) % 60).padStart(2, '0');
+        if (!ehHoje) return '⏳';
         return (libera > hhmm && !(t.inicio <= hhmm && chamadaSalvaNoEdi(t))) ? `<span title="Lança às ${libera}, ou antes se você salvar a chamada no EdiProf">🕒</span>` : '⏳';
     };
     const origem = { dia: 'do dia', semana: 'da semana', generico: 'genérico' };
@@ -3364,11 +3370,20 @@ function renderPainelRobo() {
         </div>
         ${e.sincronizado === false ? '<p style="font-size:12px; color:#c05621; margin:0 0 8px;">⚠️ Este aparelho ainda não confere os outros. Feche e abra o EdiProf com a internet ligada.</p>' : ''}
         <div style="font-size:12px; margin:0 0 10px;">${_roboAparelhosHtml()}</div>
-        <h3 style="margin:0 0 4px;">Aulas de hoje</h3>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 4px;">
+            <h3 style="margin:0;">Aulas de</h3>
+            <input type="date" value="${dataPainel}" max="${hojeStr}" onchange="_painelRoboData=this.value; renderPainelRobo();" style="font-size:14px;">
+            ${ehHoje ? '' : `<button class="btn btn-secondary" style="padding:2px 8px;" onclick="_painelRoboData=''; renderPainelRobo();">Hoje</button>`}
+        </div>
+        ${!ehHoje && tarefas.length ? `<div style="background:#ebf8ff; border:1px solid #90cdf4; border-radius:6px; padding:6px 10px; font-size:12px; margin:4px 0;">
+            Dia anterior: o robô lança a chamada e o registro destas aulas que ainda não estão ✅ (use ↺ para lançar de novo uma que já está).
+            Na chamada, se a Sala do Futuro já tiver a chamada gravada, ele não mexe.<br>
+            <button class="btn btn-primary" style="margin-top:6px;" onclick="lancarDiaRoboPainel('${dataPainel}')" ${e.pausado || e.rodando ? 'disabled' : ''}>🤖 Lançar ${new Date(dataPainel + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} agora</button>
+            ${naFila ? ' <span style="color:#2b6cb0;">Na fila do robô.</span>' : ''}</div>` : ''}
         ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
             <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 ainda não é hora (lança 5 min antes do fim, ou quando você salva a chamada) · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
-            : '<p style="font-size:13px;">Sem aulas na grade hoje.</p>'}
-        ${motivos ? `<div style="background:#fff5f5; border:1px solid #feb2b2; border-radius:6px; padding:6px 10px; font-size:12px; margin:6px 0;"><b>Falhas de hoje</b><ul style="margin:4px 0 0 16px; padding:0;">${motivos}</ul></div>` : ''}
+            : `<p style="font-size:13px;">Sem aulas na grade ${ehHoje ? 'hoje' : 'neste dia'}.</p>`}
+        ${motivos ? `<div style="background:#fff5f5; border:1px solid #feb2b2; border-radius:6px; padding:6px 10px; font-size:12px; margin:6px 0;"><b>Falhas</b><ul style="margin:4px 0 0 16px; padding:0;">${motivos}</ul></div>` : ''}
         <h3 style="margin:12px 0 4px;">Registro de operações</h3>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; margin-bottom:4px;">
             <select onchange="_painelRoboFiltro=this.value; renderPainelRobo();">
@@ -3396,6 +3411,11 @@ function renderPainelRobo() {
 function pausarRoboPainel(sim) {
     try { window.EdiProfApp.pausarRoboSalaFuturo(!!sim); } catch (x) { alert('Atualize o app.'); return; }
     setTimeout(renderPainelRobo, 600);
+}
+function lancarDiaRoboPainel(dataStr) {
+    _roboAdicionarDia(dataStr);
+    rodarRoboSalaFuturoAgora();
+    setTimeout(renderPainelRobo, 1500);
 }
 function cancelarRodadaRoboPainel() {
     try { window.EdiProfApp.cancelarRodadaSalaFuturo(); } catch (x) { alert('Atualize o app.'); return; }
@@ -3516,12 +3536,31 @@ function tarefasRoboSalaFuturo(dataStr) {
     return tarefas;
 }
 
+// Dias anteriores que o professor mandou lançar pelo painel (pedido de 09/12): ficam na fila
+// por 3 dias junto com as aulas de hoje; o que já foi lançado o app pula sozinho.
+function _roboDiasExtras() {
+    let l = [];
+    try { l = JSON.parse(localStorage.getItem('robo_dias_extras') || '[]'); } catch (x) { }
+    const agora = Date.now();
+    const hoje = getTodayString();
+    l = l.filter(x => x && x.data && x.data < hoje && agora - (x.em || 0) < 3 * 86400000);
+    return [...new Set(l.map(x => x.data))];
+}
+function _roboAdicionarDia(dataStr) {
+    let l = [];
+    try { l = JSON.parse(localStorage.getItem('robo_dias_extras') || '[]'); } catch (x) { }
+    l = l.filter(x => x && x.data !== dataStr).concat([{ data: dataStr, em: Date.now() }]);
+    localStorage.setItem('robo_dias_extras', JSON.stringify(l.slice(-10)));
+}
+
 // Manda ao app as tarefas de hoje (o app agenda cada uma para o fim da aula). Roda ao abrir
 // o EdiProf e a cada 10 minutos, para pegar chamadas feitas depois.
 function enviarTarefasRoboApp() {
     if (!window.EdiProfApp || typeof window.EdiProfApp.agendarRoboSalaFuturo !== 'function') return;
     if (!(currentUser && currentUser.roboSalaFuturo === true) || !data) return;
-    try { window.EdiProfApp.agendarRoboSalaFuturo(JSON.stringify(tarefasRoboSalaFuturo())); } catch (e) { console.warn('Robô: tarefas não enviadas', e); }
+    let tarefas = tarefasRoboSalaFuturo();
+    _roboDiasExtras().forEach(d => { tarefas = tarefas.concat(tarefasRoboSalaFuturo(d)); });
+    try { window.EdiProfApp.agendarRoboSalaFuturo(JSON.stringify(tarefas)); } catch (e) { console.warn('Robô: tarefas não enviadas', e); }
     configurarSyncRoboApp();
 }
 setInterval(enviarTarefasRoboApp, 10 * 60 * 1000);
