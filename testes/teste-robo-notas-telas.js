@@ -85,5 +85,13 @@ const roboApp = `window.RoboApp={
   const tab = out.res.R1 && out.res.R1.tabela;
   ok(tab && tab.colunas.length === 4 && tab.colunas[1].nome === 'Tarefa SP 1' && tab.colunas[1].peso === 10, 'leitura: colunas com nome e peso');
   ok(tab && tab.alunos.find(a => a.nome === 'ANA SOUZA').notas[1] === 9.5, 'leitura: nota com vírgula vira número');
+  // Pedido "abrir" (painel ✍️ do app): só navega até "Lançar Nota" e para, sem digitar nada.
+  await pg.evaluate(() => { localStorage.removeItem('fim'); localStorage.setItem('pedidos', JSON.stringify([{ id: 'A1', tipo: 'abrir', turma: '8º C', disciplina: 'EMA', bimestre: 4, atividades: [{ nome: 'Prova', cadastrada: true }] }])); });
+  await pg.goto(ORIG + '/diario-classe__home');
+  for (let i = 0; i < 120; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').A1).catch(() => null); if (f) break; }
+  await pg.waitForTimeout(1500);
+  const fimAbrir = await pg.evaluate(() => ({ url: location.pathname, res: JSON.parse(localStorage.getItem('res') || '{}').A1, vazios: [...document.querySelectorAll('input.nota')].every(i => i.value === ''), db: JSON.parse(localStorage.getItem('sfdb')) }));
+  ok(fimAbrir.res && fimAbrir.res.ok && fimAbrir.url === '/diario-classe__avalicao___lancamentoDetalhes', 'abrir: para na tela "Lançar Nota" da atividade');
+  ok(fimAbrir.vazios && fimAbrir.db.atv[1].find(a => a.nome === 'Prova').notas['ANA SOUZA'] === 2, 'abrir: não digita nem salva nada');
   await b.close();
 })();

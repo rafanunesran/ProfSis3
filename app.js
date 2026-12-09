@@ -5804,7 +5804,7 @@ function abrirDigitarNotasSF(coluna) {
     if (!r.naOrdemSF && !confirm('O painel vai em ordem alfabética: a ordem da lista da Sala do Futuro ainda não foi lida nesta turma (use "🤖 Trazer notas da Sala do Futuro" uma vez para ela vir com o nº de cada aluno).\n\nAbrir assim mesmo?')) return;
     const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
     if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
-        try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: nomeAtiv, turma: nomeTurma, itens: r.itens })); return; } catch (e) { }
+        try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: nomeAtiv, turma: nomeTurma, turmaNome: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim, itens: r.itens })); return; } catch (e) { }
     }
     abrirJanelaDigitarNotasSF(nomeAtiv, nomeTurma, r.itens);
 }
