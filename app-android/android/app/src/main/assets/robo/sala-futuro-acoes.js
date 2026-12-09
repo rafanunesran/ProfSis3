@@ -32,7 +32,18 @@
     var esperas = 0;
     var pausa = 0; // passos de espera depois de escolher data ou horário
     var abriuHorarios = false;
-    function esperar(motivo) { esperas++; if (esperas > 10) throw motivo; return 'andando'; }
+    function esperar(motivo) {
+        esperas++;
+        if (esperas > 10) {
+            // "Turma não encontrada" com a lista vazia quase sempre é a página que não carregou
+            // (conexão ou sessão), não a turma. Diz isso, para não parecer que a turma não existe.
+            var corpo = norm(document.body ? document.body.innerText : '');
+            if (corpo.indexOf('CONEXAO FALHOU') >= 0) throw 'A Sala do Futuro mostrou "Sua conexão falhou" e não carregou a lista de turmas (a turma existe; é a conexão ou a sessão deste aparelho). ' + motivo;
+            if (/não encontrada/.test(motivo) && /(linhas: \)|itens na página: 0)/.test(motivo)) throw 'A lista de turmas da Sala do Futuro não carregou neste aparelho (veio vazia). ' + motivo;
+            throw motivo;
+        }
+        return 'andando';
+    }
     var CHAVE = 'roboSF_estado';
 
     function app(nome) { try { return window.RoboApp[nome].apply(window.RoboApp, [].slice.call(arguments, 1)); } catch (e) { return null; } }

@@ -5505,7 +5505,9 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
     const mediasSF = mediasSalaFuturoDaTurma(turmaAtual, currentBimestreTrabalhos);
     const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
     const lancadas = grupos.map(colunaSalaFuturoLancada);
-    const podeDigitarSF = true; // no app: painel dentro da Sala do Futuro; na web: janelinha ao lado
+    // Copiar e digitar só aparecem depois que a atividade existe na Sala do Futuro (o robô
+    // cadastrou, ou a leitura "Trazer notas" achou a coluna lá).
+    const cadastradas = grupos.map((g, k) => g.length > 0 && colunaCadastradaSF(turmaAtual, currentBimestreTrabalhos, g, k));
     const linhas = estudantes.map(e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
         const celulas = sug
@@ -5524,7 +5526,7 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
             ? `<input type="checkbox" class="no-print" ${lancadas[k] ? 'checked' : ''} onchange="marcarLancadoSalaFuturo(${k}, this.checked)" title="Marque quando já tiver lançado esta coluna na Sala do Futuro" style="margin:0; cursor:pointer;">`
             : '';
         return `<th title="${escapeHtmlColar(nome)}" style="border:1px solid #e3e8ef; padding:6px; max-width:180px;">
-            <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label><br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button>${podeDigitarSF ? ` <button type="button" class="btn btn-xs btn-primary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="abrirDigitarNotasSF(${k})" title="Digitar na Sala do Futuro: mostra estas notas na ordem da lista de lá, para você digitar" aria-label="Digitar na Sala do Futuro">${ICONE_QUADRADOS_SF}</button>` : ''}</th>`;
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label>${cadastradas[k] ? `<br><span style="white-space:nowrap;"><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button> <button type="button" class="btn btn-xs btn-primary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="abrirDigitarNotasSF(${k})" title="Digitar na Sala do Futuro: mostra estas notas na ordem da lista de lá, para você digitar" aria-label="Digitar na Sala do Futuro">${ICONE_QUADRADOS_SF}</button></span>` : ''}</th>`;
     }).join('');
 
     const temDaSF = trabalhos.some(t => t.origemSalaFuturo);
@@ -5731,6 +5733,19 @@ function importarNotasSalaFuturo(pedido, tabela) {
 // Busca no app os pedidos que o robô terminou e aplica aqui. Roda ao abrir, ao voltar para o
 // EdiProf e a cada 20 s enquanto houver pedido na fila.
 let _timerNotasSF = null;
+// A coluna da sugestão já existe na Sala do Futuro? Vale o cadastro confirmado pelo robô ou a
+// coluna achada na última leitura. Nomes comparados sem acento e pelo começo (a Sala do Futuro
+// pode cortar nomes longos).
+function colunaCadastradaSF(turmaId, bim, grupo, k) {
+    const chave = `${turmaId}_${bim}`;
+    const limpar = x => _normRobo(String(x || '').replace(/…$/, ''));
+    const meus = [((data.notasSFEnviadas || {})[chave] || [])[k], nomeAtividadeSF(grupo, k)].filter(Boolean).map(limpar);
+    const la = [...((data.notasSFCadastradas || {})[chave] || []), ...((((data.mediasSalaFuturo || {})[chave] || {}).colunas || []).map(c => c && c.nome))]
+        .filter(Boolean).map(limpar);
+    const igual = (a, b) => a === b || (Math.min(a.length, b.length) >= 10 && (a.startsWith(b) || b.startsWith(a)));
+    return meus.some(m => la.some(n => igual(m, n)));
+}
+
 async function verificarResultadosNotasSF() {
     if (!roboNotasSFDisponivel() || !data) return;
     let r;
@@ -5750,6 +5765,10 @@ async function verificarResultadosNotasSF() {
                 (x.mantidas ? `, ${x.mantidas} mantida(s) como estavam no EdiProf` : '') +
                 (x.semEstudante ? `, ${x.semEstudante} estudante(s) da Sala do Futuro sem par no EdiProf` : '') + '.');
         } else if (p.tipo === 'lancar' && res.soCadastro) {
+            const chaveCad = `${p.turmaId}_${p.bimestre}`;
+            if (!data.notasSFCadastradas) data.notasSFCadastradas = {};
+            data.notasSFCadastradas[chaveCad] = Array.from(new Set([...(data.notasSFCadastradas[chaveCad] || []), ...(p.atividades || []).map(a => a.nome)]));
+            mudou = true;
             avisos.push(`✅ Atividades cadastradas na Sala do Futuro: ${nomeTurma}, ${p.bimestre}º bimestre.\nAgora digite lá as notas sugeridas (a Sala do Futuro não aceita notas preenchidas por robô) e marque a caixa da coluna aqui quando terminar.`);
         } else if (p.tipo === 'lancar') {
             (p.idsColunas || []).forEach(ids => ids.forEach(id => {

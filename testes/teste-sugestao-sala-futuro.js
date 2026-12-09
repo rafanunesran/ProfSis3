@@ -59,8 +59,13 @@ const FAKE = () => {
 
     // copiar coluna da sugestão (botão) e da planilha
     const lerAreaTransf = async () => { await new Promise(r => setTimeout(r, 100)); return navigator.clipboard.readText(); };
-    const botoesSug = document.querySelectorAll('#painelSugestaoSalaFuturo thead button');
+    // Antes de a atividade existir na Sala do Futuro só a Média tem Copiar.
+    out.qtdAntesCadastro = document.querySelectorAll('#painelSugestaoSalaFuturo thead button[onclick^="copiarNotasSugestaoSalaFuturo"]').length;
+    data.notasSFCadastradas = { '500_1': [0, 1, 2].map(k => nomeAtividadeSF(gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos(), configNotasSalaFuturo())[k] || [], k)) };
+    renderTrabalhos();
+    const botoesSug = document.querySelectorAll('#painelSugestaoSalaFuturo thead button[onclick^="copiarNotasSugestaoSalaFuturo"]');
     out.qtdBotoesSug = botoesSug.length;
+    out.qtdDigitar = document.querySelectorAll('#painelSugestaoSalaFuturo thead button[onclick^="abrirDigitarNotasSF"]').length;
     botoesSug[0].click();
     out.copiaSugAtiv1 = await lerAreaTransf();
     out.esperadoSugAtiv1 = linhas.map(l => l[1]).join('\n');
@@ -163,7 +168,8 @@ const FAKE = () => {
   chk(r.desmarcou, 'desmarcar limpa a marcação');
   chk(JSON.stringify(r.nomesUma) === '["At1","Média (sem atividade)","Média (sem atividade)"]' && r.caixasUma === 1, 'com uma atividade só, as outras colunas usam a média e não têm caixa ' + JSON.stringify(r.nomesUma));
   chk(r.rolaSozinha && r.tituloNoTopo, 'com 40 alunos o quadro rola e o título fica congelado no topo');
-  chk(r.qtdBotoesSug === 4, 'painel tem botão copiar em Atividade 1, 2, 3 e Média SF');
+  chk(r.qtdAntesCadastro === 1, 'sem cadastro na Sala do Futuro: só a Média tem Copiar (sem Copiar nem ícone nas atividades)');
+  chk(r.qtdBotoesSug === 4 && r.qtdDigitar === 3, 'depois do cadastro: Copiar e ícone em Atividade 1, 2, 3 (e Copiar na Média SF)');
   chk(r.copiaSugAtiv1 === r.esperadoSugAtiv1 && r.copiaSugAtiv1.split('\n').length === 2, 'copiar Atividade 1 da sugestão: uma nota por linha ' + JSON.stringify(r.copiaSugAtiv1));
   chk(r.copiaSugMedia === '7\n4', 'copiar Média SF ' + JSON.stringify(r.copiaSugMedia));
   chk(r.copiaAtiv1 === '8,5\n3', 'copiar atividade da planilha ignora o filtro e usa vírgula ' + JSON.stringify(r.copiaAtiv1));

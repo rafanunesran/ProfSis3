@@ -137,11 +137,11 @@ class SalaFuturoActivity : AppCompatActivity() {
             addView(webView)
         }
         val raiz = android.widget.FrameLayout(this).apply { addView(conteudo) }
-        // Modo "digitar notas": janela flutuante com as notas na ordem da lista da Sala do
-        // Futuro, só para o professor LER enquanto digita. O app abre sozinho a tela "Lançar
+        // Modo "digitar notas": etiqueta com a nota ao lado do campo de cada estudante, só para
+        // o professor LER enquanto digita. O app abre sozinho a tela "Lançar
         // Nota" da atividade (só navega), mas não mexe nos campos de nota: a Sala do Futuro
         // recusa preenchimento automatizado.
-        intent.getStringExtra(EXTRA_COLA)?.let { montarPainelCola(raiz, it) }
+        intent.getStringExtra(EXTRA_COLA)?.let { montarPainelCola(it) }
         setContentView(raiz)
 
         registrar(this, "aberto", "")
@@ -152,98 +152,14 @@ class SalaFuturoActivity : AppCompatActivity() {
             if (intent.getBooleanExtra(EXTRA_CONTINUAR, false) || intent.hasExtra(EXTRA_COLA)) INICIO.trimEnd('/') + "/diario-classe__home" else INICIO)
     }
 
-    /**
-     * Painel de consulta das notas: título da atividade e uma linha por aluno ("Nº  NOME  NOTA"),
-     * na ordem da Sala do Futuro. Tocar numa linha marca como digitada (✓, cinza). O botão do
-     * título encolhe/abre o painel.
-     */
+    /** Modo "digitar notas": guarda as notas; elas aparecem como etiquetas ao lado de cada campo. */
     private var colaJson: JSONObject? = null
     private var colaAberta = false
-    private var encolherJanelaCola: (() -> Unit)? = null
 
-    private fun montarPainelCola(raiz: android.widget.FrameLayout, json: String) {
+    private fun montarPainelCola(json: String) {
         val dados = try { JSONObject(json) } catch (e: Exception) { return }
         colaJson = dados
-        val itens = dados.optJSONArray("itens") ?: return
-        status.text = "✍️ Abrindo a tela de notas de \"" + dados.optString("atividade") + "\"… Se pedir, entre com o gov.br. Depois digite as notas da janela (a tecla → do teclado pula para o próximo aluno)."
-        val dp = resources.displayMetrics.density
-        val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(6, 2, 6, 8) }
-        for (i in 0 until itens.length()) {
-            val o = itens.optJSONObject(i) ?: continue
-            val num = if (o.isNull("numero")) "  " else o.optInt("numero").toString().padStart(2, '0')
-            val nota = o.optString("nota", "").ifEmpty { "—" }
-            val linha = TextView(this).apply {
-                text = androidx.core.text.HtmlCompat.fromHtml("<font color='#718096'>$num</font> " + android.text.TextUtils.htmlEncode(o.optString("nome").split(" ").take(2).joinToString(" ")) + " <b><big>$nota</big></b>", androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY)
-                textSize = 15f
-                setTextColor(Color.BLACK)
-                setPadding(6, 8, 6, 8)
-                setBackgroundColor(if (i % 2 == 0) Color.parseColor("#F7FAFC") else Color.WHITE)
-                var marcada = false
-                setOnClickListener {
-                    marcada = !marcada
-                    alpha = if (marcada) 0.35f else 1f
-                    paintFlags = if (marcada) paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG else paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                }
-            }
-            lista.addView(linha)
-        }
-        val rolagem = android.widget.ScrollView(this).apply {
-            setBackgroundColor(Color.WHITE)
-            addView(lista)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        val tituloTxt = dados.optString("atividade")
-        val cabeca = TextView(this).apply {
-            text = "✥ $tituloTxt"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setPadding(14, 12, 8, 12)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val largura = (resources.displayMetrics.widthPixels * 0.46).toInt()
-        val alturaAberta = (resources.displayMetrics.heightPixels * 0.5).toInt()
-        val janela = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            elevation = 12 * dp
-            setBackgroundColor(Color.WHITE)
-            alpha = 0.95f
-            layoutParams = android.widget.FrameLayout.LayoutParams(largura, alturaAberta, Gravity.END or Gravity.TOP).apply {
-                topMargin = (110 * dp).toInt(); rightMargin = (4 * dp).toInt()
-            }
-        }
-        val minimizar = Button(this).apply {
-            text = "–"
-            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            setPadding(22, 4, 22, 4)
-            setOnClickListener {
-                val aberto = rolagem.visibility == android.view.View.VISIBLE
-                rolagem.visibility = if (aberto) android.view.View.GONE else android.view.View.VISIBLE
-                janela.layoutParams = (janela.layoutParams as android.widget.FrameLayout.LayoutParams).apply { height = if (aberto) ViewGroup.LayoutParams.WRAP_CONTENT else alturaAberta }
-                text = if (aberto) "+" else "–"
-            }
-        }
-        val barraJanela = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#2B6CB0"))
-            addView(cabeca)
-            addView(minimizar)
-        }
-        // Arrastar pela barra azul
-        var x0 = 0f; var y0 = 0f; var tx0 = 0f; var ty0 = 0f
-        cabeca.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { x0 = ev.rawX; y0 = ev.rawY; tx0 = janela.translationX; ty0 = janela.translationY }
-                android.view.MotionEvent.ACTION_MOVE -> { janela.translationX = tx0 + ev.rawX - x0; janela.translationY = ty0 + ev.rawY - y0 }
-            }
-            true
-        }
-        encolherJanelaCola = { if (rolagem.visibility == android.view.View.VISIBLE) minimizar.performClick() }
-        janela.addView(barraJanela)
-        janela.addView(rolagem)
-        raiz.addView(janela)
+        status.text = "✍️ Abrindo a tela de notas de \"" + dados.optString("atividade") + "\"… Se pedir, entre com o gov.br. A nota de cada estudante vai aparecer ao lado do campo dele."
     }
 
     /** No modo "digitar notas", leva a Sala do Futuro até a tela "Lançar Nota" da atividade. */
@@ -286,7 +202,7 @@ class SalaFuturoActivity : AppCompatActivity() {
             colaAberta = true
             val ok = try { JSONObject(resultado).optBoolean("ok", true) } catch (e: Exception) { true }
             runOnUiThread {
-                if (ok) { mostrarEtiquetas(webView); encolherJanelaCola?.invoke() }
+                if (ok) mostrarEtiquetas(webView)
                 status.text = if (ok) "✍️ Pronto: a nota de cada estudante está ao lado do campo dele. A tecla → do teclado pula para o próximo. No fim, toque em Salvar Notas."
                 else "Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota."
             }
