@@ -281,7 +281,19 @@ async function avancarChecagemNotas() {
     const ids = Object.keys(r.turmas);
     const turmasR = ids.map(id => r.turmas[id]);
     let mudou = false;
-    if (turmasR.some(t => t.leitura === 'pendente')) return;
+    // Pedido que sumiu da fila do app sem deixar resultado (cancelado no painel do robô, app
+    // reinstalado...): não deixa a checagem presa em "lendo" para sempre.
+    let fila = null;
+    try { fila = JSON.parse(window.EdiProfApp.resultadosNotasSalaFuturo() || '{}'); } catch (e) { }
+    if (fila && !(fila.resultados || []).length) {
+        const naFila = new Set((fila.pendentes || []).filter(p => p && p.controle === r.id).map(p => p.tipo + ':' + p.turmaId));
+        ids.forEach(id => {
+            const t = r.turmas[id];
+            if (t.leitura === 'pendente' && !naFila.has('ler:' + id)) { t.leitura = 'erro'; t.erro = 'O pedido saiu da fila do robô sem resposta (cancelado?). Use 🔄 conferir.'; mudou = true; }
+            if (t.cadastro === 'pendente' && !naFila.has('lancar:' + id)) { t.cadastro = 'erro'; t.erroCadastro = 'O pedido saiu da fila do robô sem resposta.'; mudou = true; }
+        });
+    }
+    if (turmasR.some(t => t.leitura === 'pendente')) { if (mudou) { await persistirDados(); rerenderControle(); } return; }
     if (!r.cadastroPedido) {
         r.cadastroPedido = true;
         mudou = true;
@@ -419,6 +431,11 @@ function renderControle() {
     const tela = document.getElementById('controle');
     if (!tela) return;
     if (!controleDisponivel()) { tela.innerHTML = '<div class="card"><p>Esta página é do robô da Sala do Futuro.</p></div>'; return; }
+    // Ao abrir a página, busca no app o que o robô já terminou (sem esperar o próximo ciclo).
+    if (controleNoApp() && (rodadaControleAtiva() || (typeof rodadaPenteAtiva === 'function' && rodadaPenteAtiva())) && !renderControle._buscando) {
+        renderControle._buscando = true;
+        setTimeout(() => { Promise.resolve(verificarResultadosNotasSF()).finally(() => { renderControle._buscando = false; }); }, 300);
+    }
     tela.innerHTML = `
         <div class="card">
             <h2 style="margin:0 0 4px;">📈 Controle</h2>
@@ -477,7 +494,7 @@ function htmlMacroChecagemNotas() {
         const ts = Object.values(ativa.turmas);
         const lidas = ts.filter(t => t.leitura !== 'pendente').length;
         const cad = ts.filter(t => t.cadastro === 'pendente').length;
-        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está cadastrando atividades em ${cad} turma(s).`} ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
+        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está cadastrando atividades em ${cad} turma(s).`} Cada passo aparece no registro do robô (Perfil › 🤖 Robô). ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
     } else if (r && r.fim) {
         estado = `<p style="font-size:12px; color:#5f6b7f; margin:8px 0;">Última checagem: ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${r.bim}º bimestre${r.cancelada ? ', parada' : ''}).</p>`;
     }
