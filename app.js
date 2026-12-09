@@ -5417,7 +5417,7 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
             ? `<input type="checkbox" class="no-print" ${lancadas[k] ? 'checked' : ''} onchange="marcarLancadoSalaFuturo(${k}, this.checked)" title="Marque quando já tiver lançado esta coluna na Sala do Futuro" style="margin:0; cursor:pointer;">`
             : '';
         return `<th title="${escapeHtmlColar(nome)}" style="border:1px solid #e3e8ef; padding:6px; max-width:180px;">
-            <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label><br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button>${podeDigitarSF ? ` <button type="button" class="btn btn-xs btn-primary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="abrirDigitarNotasSF(${k})" title="Abre a Sala do Futuro com estas notas num painel embaixo, na ordem da lista de lá, para você digitar">✍️ Digitar na SF</button>` : ''}</th>`;
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label><br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button>${podeDigitarSF ? ` <button type="button" class="btn btn-xs btn-primary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="abrirDigitarNotasSF(${k})" title="Digitar na Sala do Futuro: mostra estas notas na ordem da lista de lá, para você digitar" aria-label="Digitar na Sala do Futuro">${ICONE_QUADRADOS_SF}</button>` : ''}</th>`;
     }).join('');
 
     const temDaSF = trabalhos.some(t => t.origemSalaFuturo);
@@ -5657,6 +5657,9 @@ function acompanharPedidosNotasSF() {
 }
 setTimeout(() => { verificarResultadosNotasSF(); if (pedidosNotasSFPendentes().length) acompanharPedidosNotasSF(); }, 25000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(verificarResultadosNotasSF, 2000); });
+
+// Ícone do botão (dois quadrados sobrepostos), no lugar do texto "✍️ Digitar na SF".
+const ICONE_QUADRADOS_SF = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="2" y="2" width="14" height="14" rx="2.5"/><path d="M19 7h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-1"/></svg>';
 
 // --- DIGITAR AS NOTAS NA SALA DO FUTURO (painel de consulta, app Android) ---
 // A Sala do Futuro recusa notas preenchidas por automação, então o professor digita. Para
