@@ -3555,7 +3555,7 @@ function _roboAdicionarDia(dataStr) {
     let l = [];
     try { l = JSON.parse(localStorage.getItem('robo_dias_extras') || '[]'); } catch (x) { }
     l = l.filter(x => x && x.data !== dataStr).concat([{ data: dataStr, em: Date.now() }]);
-    localStorage.setItem('robo_dias_extras', JSON.stringify(l.slice(-10)));
+    localStorage.setItem('robo_dias_extras', JSON.stringify(l.slice(-40)));
 }
 
 // Manda ao app as tarefas de hoje (o app agenda cada uma para o fim da aula). Roda ao abrir

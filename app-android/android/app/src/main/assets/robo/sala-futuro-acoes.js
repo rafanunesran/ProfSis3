@@ -803,24 +803,172 @@
         return irParaAvaliacao();
     }
 
+    // =====================================================================================
+    // PENTE FINO (página Controle do EdiProf): lê o relatório "Frequência e Registro de Aulas"
+    // (Diário de Classe › Relatórios) de cada turma da lista, semana a semana, e devolve ao
+    // EdiProf o que está lançado e o que falta. Só LÊ: não escreve nada na Sala do Futuro.
+    // Telas (mapas de 09/12/2026): /DiarioClasse/Relatorio/Frequencia-RegistroAula com a.item
+    // de cada turma; Detalhes com input[type=date] "Data Base", botão "Gerar Relatório", uma
+    // tabela-resumo (Disciplina | Aulas na Semana | Frequências Lançadas | Registros Lançados) e
+    // a grade table.table-diariodeclasse (Horários x "SEG - 07/12/2026"...). Em cada célula,
+    // o marcador da chamada vem primeiro e o do registro à direita.
+    var URL_RELATORIO = '/DiarioClasse/Relatorio/Frequencia-RegistroAula';
+    function numero(t) { var m = String(t || '').match(/\d+/); return m ? parseInt(m[0], 10) : null; }
+    function corDe(c) { var m = String(c || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/); return m && (m[4] === undefined || parseFloat(m[4]) > 0.1) ? [+m[1], +m[2], +m[3]] : null; }
+    function tomDe(rgb) {
+        if (!rgb) return null;
+        var r = rgb[0], g = rgb[1], b = rgb[2];
+        if (g > r + 40 && g > b + 10) return true;   // verde
+        if (r > g + 60 && r > b + 40) return false;  // vermelho
+        if (r > 200 && g > 120 && b < 90) return false; // laranja/amarelo = pendente
+        return null;
+    }
+    // Um marcador: true = lançado, false = falta, null = não sei.
+    function lerMarcador(el) {
+        var sig = norm([el.getAttribute('class'), el.getAttribute('title'), el.getAttribute('aria-label'), el.getAttribute('alt'),
+            el.getAttribute('src'), el.getAttribute('data-icon'), el.getAttribute('data-bs-original-title'), el.children.length ? '' : el.textContent].join(' '));
+        if (/NAO LANCAD|PENDENTE|FALTA|DANGER|TIMES|XMARK|CLOSE|VERMELH|\bRED\b|ERRO|WARNING|CANCEL|(^|[\s-])X(-|\s|$)|✗|✘|×|❌/.test(sig)) return false;
+        if (/SUCCESS|CHECK|VERDE|GREEN|LANCAD|REALIZAD|CONCLUID|\bOK\b|✓|✔|✅/.test(sig)) return true;
+        try {
+            var cs = getComputedStyle(el);
+            var t = tomDe(corDe(cs.backgroundColor));
+            if (t === null) t = tomDe(corDe(cs.color));
+            if (t === null) t = tomDe(corDe(cs.fill));
+            if (t === null) t = tomDe(corDe(cs.borderColor));
+            return t;
+        } catch (e) { return null; }
+    }
+    function lerCelula(td) {
+        // Marcadores: elementos "folha" (sem filhos) ou ícones (i, svg, img), na ordem da tela.
+        var cands = Array.prototype.slice.call(td.querySelectorAll('i, svg, img, span, div, b, small, button, a')).filter(function (el) {
+            if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') return false;
+            var tag = el.tagName.toLowerCase();
+            if (tag === 'i' || tag === 'svg' || tag === 'img') return true;
+            return !el.children.length && (el.textContent || '').trim().length <= 3;
+        });
+        var marcadores = cands.map(function (el) { return { ok: lerMarcador(el), tag: el.tagName.toLowerCase(), cls: String(el.getAttribute('class') || '').slice(0, 60), titulo: (el.getAttribute('title') || '').slice(0, 60) }; });
+        var conhecidos = marcadores.filter(function (m) { return m.ok !== null; });
+        var txt = (td.innerText || td.textContent || '').replace(/\s+/g, ' ').trim();
+        return { texto: txt.slice(0, 120), chamada: conhecidos[0] ? conhecidos[0].ok : null, registro: conhecidos[1] ? conhecidos[1].ok : null, n: marcadores.length };
+    }
+    function lerRelatorioPente() {
+        var tabs = Array.prototype.slice.call(document.querySelectorAll('table'));
+        var resumoTab = tabs.filter(function (t) { return /DISCIPLINA/.test(norm((t.querySelector('thead') || t).innerText).slice(0, 200)) && /REGISTROS LANCADOS/.test(norm(t.innerText)); })[0];
+        var grade = document.querySelector('table.table-diariodeclasse') || tabs.filter(function (t) { return /HORARIOS/.test(norm((t.querySelector('thead') || t).innerText).slice(0, 80)); })[0];
+        if (!grade) return null;
+        var resumo = [];
+        if (resumoTab) {
+            var cab = Array.prototype.map.call(resumoTab.querySelectorAll('thead th'), function (th) { return norm(th.innerText); });
+            var iD = Math.max(0, cab.indexOf('DISCIPLINA')), iA = cab.indexOf('AULAS NA SEMANA'), iF = cab.indexOf('FREQUENCIAS LANCADAS'), iR = cab.indexOf('REGISTROS LANCADOS');
+            Array.prototype.forEach.call(resumoTab.querySelectorAll('tbody tr'), function (tr) {
+                var tds = tr.querySelectorAll('td');
+                if (tds.length < 2) return;
+                resumo.push({ disciplina: (tds[iD].innerText || '').replace(/\s+/g, ' ').trim(), aulas: numero(tds[iA >= 0 ? iA : 1] && tds[iA >= 0 ? iA : 1].innerText),
+                    frequencias: numero(tds[iF >= 0 ? iF : 2] && tds[iF >= 0 ? iF : 2].innerText), registros: numero(tds[iR >= 0 ? iR : 3] && tds[iR >= 0 ? iR : 3].innerText) });
+            });
+        }
+        var dias = Array.prototype.map.call(grade.querySelectorAll('thead th'), function (th) {
+            var m = (th.innerText || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
+            return m ? m[3] + '-' + m[2] + '-' + m[1] : null;
+        });
+        var linhas = [], amostras = [];
+        Array.prototype.forEach.call(grade.querySelectorAll('tbody tr'), function (tr) {
+            var tds = Array.prototype.slice.call(tr.querySelectorAll('td, th'));
+            if (!tds.length) return;
+            var horario = (tds[0].innerText || '').replace(/\s+/g, ' ').trim();
+            var celulas = [];
+            tds.slice(1).forEach(function (td, k) {
+                var dia = dias[k + 1];
+                var txt = (td.innerText || '').trim();
+                if (!dia || (!txt && !td.querySelector('i, svg, img, span'))) return;
+                var c = lerCelula(td);
+                if (!c.texto && !c.n) return;
+                c.data = dia;
+                celulas.push(c);
+                if (amostras.length < 4) amostras.push(td.innerHTML.replace(/\s+/g, ' ').slice(0, 500));
+            });
+            linhas.push({ horario: horario.slice(0, 40), celulas: celulas });
+        });
+        return { resumo: resumo, dias: dias.filter(Boolean), linhas: linhas, amostras: amostras };
+    }
+    function brData(iso) { var p = iso.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+    function passoPente(j, s) {
+        var url = location.pathname.toLowerCase();
+        var bases = j.datas || [];
+        if (!s.res) { s.res = { turmas: [] }; s.i = 0; s.w = 0; }
+        var noRelatorio = url.indexOf('/diarioclasse/relatorio/frequencia-registroaula') >= 0;
+        var noDetalhe = url.indexOf('frequencia-registroaula-detalhes') >= 0;
+        if (noDetalhe) {
+            var t = s.res.turmas[s.i];
+            if (!t) { location.href = location.origin + URL_RELATORIO; return 'andando'; }
+            var base = bases[s.w];
+            var campo = todos('input[type=date]')[0];
+            if (!campo) return esperar('O campo "Data Base" do relatório não apareceu');
+            var gerar = todos('button').filter(function (b) { return /^GERAR RELATORIO/.test(texto(b)); })[0];
+            if (!gerar) return esperar('Botão "Gerar Relatório" não encontrado');
+            if (s.pedido !== s.i + ':' + s.w) {
+                if (campo.value !== base) { preencher(campo, base); if (window.jQuery) try { window.jQuery(campo).trigger('change'); } catch (e) { } }
+                clicar(gerar);
+                s.pedido = s.i + ':' + s.w; s.esperaRel = 0; pausa = 1;
+                log('Pente fino: ' + t.nome.slice(0, 30) + ', semana de ' + brData(base));
+                return 'andando';
+            }
+            var rel = lerRelatorioPente();
+            var cabOk = rel && (rel.dias.indexOf(base) >= 0 || norm(document.body.innerText).indexOf(brData(base)) >= 0);
+            if (!rel || !cabOk) {
+                s.esperaRel = (s.esperaRel || 0) + 1;
+                if (s.esperaRel > 8) { t.semanas.push({ base: base, erro: 'O relatório não carregou' }); s.pedido = null; s.w++; }
+                else return 'andando';
+            } else {
+                rel.base = base;
+                if (!s.res.amostras && rel.amostras.length) { s.res.amostras = rel.amostras; diagnostico('Pente fino, amostra das células: ' + rel.amostras.join(' || ').slice(0, 1500)); }
+                delete rel.amostras;
+                t.semanas.push(rel);
+                s.w++; s.pedido = null; s.tentativas = 0; esperas = 0;
+            }
+            if (s.w < bases.length) return 'andando';
+            s.w = 0; s.i++;
+            location.href = location.origin + URL_RELATORIO;
+            return 'andando';
+        }
+        if (noRelatorio) {
+            var itens = todos('a.item');
+            if (!itens.length) itens = Array.prototype.slice.call(document.querySelectorAll('a.item'));
+            if (!itens.length) return esperar('A lista de turmas do relatório não apareceu (itens na página: 0)');
+            if (!s.listou) {
+                s.listou = true;
+                s.res.turmas = itens.map(function (a) { return { nome: (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim(), semanas: [] }; });
+                log('Pente fino: ' + s.res.turmas.length + ' turma(s) no relatório: ' + s.res.turmas.map(function (x) { return x.nome.slice(0, 18); }).join('; '));
+            }
+            if (s.i >= s.res.turmas.length) return 'feito';
+            var alvo = itens.filter(function (a) { return (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim() === s.res.turmas[s.i].nome; })[0];
+            if (!alvo) { s.res.turmas[s.i].erro = 'Turma sumiu da lista'; s.i++; return 'andando'; }
+            clicar(alvo);
+            s.pedido = null;
+            return 'andando';
+        }
+        location.href = location.origin + URL_RELATORIO;
+        return 'andando';
+    }
+
     // Roda um passo do pedido de notas e cuida do fim (concluir) e das falhas.
     function passoPedidoNotas(j, s) {
-        if (s.atual !== 'notas:' + j.id) { esperas = 0; s = { atual: 'notas:' + j.id, tentativas: 0, falhas: s.falhas || {} }; log('Início: notas (' + j.tipo + ') ' + j.turma + ' ' + j.disciplina + ' ' + j.bimestre + 'º bim.'); }
+        if (s.atual !== 'notas:' + j.id) { esperas = 0; s = { atual: 'notas:' + j.id, tentativas: 0, falhas: s.falhas || {} }; log(j.tipo === 'pente' ? 'Início: pente fino (' + (j.datas || []).length + ' semana(s))' : 'Início: notas (' + j.tipo + ') ' + j.turma + ' ' + j.disciplina + ' ' + j.bimestre + 'º bim.'); }
         s.tentativas++;
         try {
             if (s.tentativas % 20 === 0) diagnostico('notas: ' + s.tentativas + ' passos sem concluir (fase ' + s.fase + ')');
             if (s.tentativas > LIMITE_TENTATIVAS * 3) throw 'Muitas tentativas sem concluir';
-            var r = passoNotas(j, s);
+            var r = j.tipo === 'pente' ? passoPente(j, s) : passoNotas(j, s);
             if (r === 'atividadeFeita') {
                 app('marcarNotas', j.id, s.k, 'lancada');
                 log('✅ Notas lançadas: ' + j.turma + ' "' + j.atividades[s.k].nome + '"');
                 s = { atual: s.atual, tentativas: 0, falhas: s.falhas, fase: 'notas' };
                 irParaHome();
             } else if (r === 'feito') {
-                var res = j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
+                var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
                 if (j.tipo === 'abrir') { log('✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
-                log('✅ ' + (j.tipo === 'ler' ? 'Notas lidas' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
+                log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();
             }

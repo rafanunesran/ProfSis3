@@ -1,0 +1,328 @@
+// controle_pente.js — aba "Pente diário" da página Controle (controle.js).
+//
+// De tempos em tempos (a cada N dias, escolhido pelo professor), o robô do app abre o
+// relatório "Frequência e Registro de Aulas" da Sala do Futuro (Diário de Classe › Relatórios),
+// turma por turma e semana por semana, cobrindo os últimos D dias. O relatório mostra, por
+// dia e horário, se a chamada (marcador da esquerda) e o registro (da direita) foram feitos,
+// e uma tabela-resumo por disciplina (aulas, frequências e registros lançados).
+//
+// Com isso a aba monta um relatório de todas as turmas que a Sala do Futuro lista e, quando
+// algo falta numa aula que existe na grade do EdiProf, manda o robô lançar aquele dia de forma
+// retroativa, com a MESMA regra de sempre (faltosos e conteúdo do registro, ver
+// tarefasRoboSalaFuturo em app.js). Para não lançar às cegas, as outras aulas desses dias são
+// marcadas como já feitas: o robô só mexe no que o relatório confirmou que falta.
+//
+// Dados:
+//   data.controleAgenda.pente (nuvem) { cadaDias, dias, lancar, ultima }
+//   data.controlePente (deste aparelho) { id, aparelho, inicio, fim, bases, resultado, lancados, erro }
+
+const PENTE_MAX_DIAS = 30; // o app guarda as marcas de "feito" por 30 dias
+
+function _cfgPente() {
+    _agendaChecagemNotas();
+    const a = data.controleAgenda;
+    if (!a.pente || typeof a.pente !== 'object') a.pente = {};
+    const c = a.pente;
+    c.cadaDias = Math.min(30, Math.max(1, parseInt(c.cadaDias) || 7));
+    c.dias = Math.min(PENTE_MAX_DIAS, Math.max(1, parseInt(c.dias) || 7));
+    if (c.lancar === undefined) c.lancar = true;
+    if (c.ativo === undefined) c.ativo = false;
+    return c;
+}
+
+function _isoPente(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Dias úteis de (hoje - D) até ontem, e uma "Data Base" por semana (o último dia da semana
+// que cai no período): o relatório mostra a semana até a Data Base.
+function periodoPente(dias) {
+    const hoje = new Date(_hojeControle() + 'T12:00:00');
+    const lista = [];
+    for (let k = dias; k >= 1; k--) {
+        const d = new Date(hoje); d.setDate(d.getDate() - k);
+        if (d.getDay() === 0 || d.getDay() === 6) continue;
+        lista.push(_isoPente(d));
+    }
+    const porSemana = {};
+    lista.forEach(d => { porSemana[_inicioDaSemana(d)] = d; });
+    return { dias: lista, bases: Object.keys(porSemana).sort().map(k => porSemana[k]) };
+}
+
+function rodadaPente() {
+    const r = data && data.controlePente;
+    return r && typeof r === 'object' && r.id ? r : null;
+}
+function rodadaPenteAtiva() {
+    const r = rodadaPente();
+    if (!r || r.fim) return null;
+    if (Date.now() - (r.inicio || 0) > RODADA_CONTROLE_VALIDADE) return null;
+    return r;
+}
+
+async function iniciarPente(origem) {
+    if (!controleNoApp()) { if (origem !== 'agendada') alert('O pente fino usa o robô do app do EdiProf no celular. Abra esta página pelo app.'); return false; }
+    if (rodadaPenteAtiva()) { if (origem !== 'agendada') alert('O pente fino já está rodando.'); return false; }
+    const cfg = _cfgPente();
+    const per = periodoPente(cfg.dias);
+    if (!per.bases.length) { if (origem !== 'agendada') alert('Não há dias úteis no período escolhido.'); return false; }
+    if (origem !== 'agendada' && _roboPausadoControle()) {
+        if (!confirm('O robô está PAUSADO neste aparelho, então o pente fino ficaria parado.\n\nRetomar o robô agora?')) return false;
+        try { window.EdiProfApp.pausarRoboSalaFuturo(false); } catch (e) { }
+    }
+    const id = 'pente_' + Date.now();
+    const pedido = { id, tipo: 'pente', controle: id, turmaId: 'pente', turma: 'Pente fino', disciplina: '', bimestre: '', datas: per.bases };
+    data.controlePente = { id, aparelho: _aparelhoControle(), origem, inicio: Date.now(), fim: null, bases: per.bases, dias: per.dias, lancar: cfg.lancar };
+    cfg.ultima = _hojeControle();
+    if (!_enviarControle(pedido)) { data.controlePente.fim = Date.now(); data.controlePente.erro = 'O app não aceitou o pedido (atualize o app).'; }
+    await persistirDados();
+    if (typeof acompanharPedidosNotasSF === 'function') acompanharPedidosNotasSF();
+    rerenderControle();
+    return true;
+}
+
+async function rodarPenteAgora() {
+    const cfg = _cfgPente();
+    if (!confirm(`O robô vai abrir o relatório de Frequência e Registro de Aulas da Sala do Futuro e conferir os últimos ${cfg.dias} dia(s), turma por turma.${cfg.lancar ? '\n\nO que faltar numa aula da sua grade ele lança, com a regra de sempre.' : ''}\n\nPode começar?`)) return;
+    await iniciarPente('manual');
+}
+
+// Chamado por controleResultadoNotas (controle.js) quando o robô termina o pedido.
+function controleResultadoPente(pedido, res) {
+    const r = rodadaPente();
+    if (!r || r.id !== pedido.controle) return;
+    r.fim = Date.now();
+    if (!res.ok) { r.erro = res.erro || 'falhou'; return; }
+    r.resultado = res.pente || { turmas: [] };
+    r.analise = analisarPente(r.resultado, r.dias || []);
+    if (r.lancar && r.aparelho === _aparelhoControle()) r.lancados = lancarFaltasPente(r.analise);
+    setTimeout(() => avisarFimPente(r), 300);
+}
+
+// ---------------------------------------------------------------- análise
+// Mesmas regras do robô (sala-futuro-acoes.js) para casar turma e disciplina.
+function serieLetraPente(t) {
+    const m = _normRobo(t).match(/(\d)\s*[°ºª.]?\s*(?:ANO|SERIE|S|EM)?\s*([A-Z])\b/);
+    return m ? m[1] + m[2] : '';
+}
+const _VAZIAS_PENTE = ['E', 'DE', 'DA', 'DO', 'DAS', 'DOS', 'EM', 'ENSINO', 'FUNDAMENTAL', 'MEDIO', 'ANOS', 'FINAIS', 'INICIAIS'];
+function _palavrasPente(t) { return _normRobo(t).split(/[^A-Z0-9]+/).filter(w => w && !_VAZIAS_PENTE.includes(w) && !/^\d+$/.test(w)); }
+function pontuarDisciplinaPente(discEdi, textoSed) {
+    const sed = _palavrasPente(textoSed), edi = _palavrasPente(discEdi);
+    if (!edi.length || !sed.length) return 0;
+    let p = 0;
+    edi.forEach(w => { if (sed.includes(w)) p += 3; else if (w.length >= 3 && sed.some(x => x.startsWith(w))) p += 2; });
+    const sigla = sed.map(x => x[0]).join(''), siglaEdi = edi.join('');
+    if (edi.length === 1 && siglaEdi.length >= 2 && siglaEdi.length <= 6 && sigla.startsWith(siglaEdi)) p += 4;
+    return p;
+}
+function _horaPente(texto) {
+    const m = String(texto || '').match(/(\d{1,2})[:h](\d{2})/);
+    return m ? m[1].padStart(2, '0') + ':' + m[2] : '';
+}
+
+// Uma linha por aula achada no relatório:
+// { turmaSF, data, horario, inicio, disciplina, chamada, registro, edi:{id, turma}|null, motivo }
+function analisarPente(resultado, diasPeriodo) {
+    const aulas = [];
+    const naoNoEdi = {};
+    const hoje = _hojeControle();
+    const periodo = new Set(diasPeriodo);
+    const tarefasDoDia = {};
+    const tarefas = d => tarefasDoDia[d] || (tarefasDoDia[d] = typeof tarefasRoboSalaFuturo === 'function' ? tarefasRoboSalaFuturo(d) : []);
+    ((resultado && resultado.turmas) || []).forEach(tsf => {
+        const sl = serieLetraPente(tsf.nome);
+        (tsf.semanas || []).forEach(sem => {
+            if (sem.erro) return;
+            // Resumo da semana: disciplina com tudo lançado não precisa de marcador.
+            const resumo = sem.resumo || [];
+            const tudo = campo => resumo.length > 0 && resumo.every(x => !x || !x.aulas || x[campo] >= x.aulas);
+            const completo = (disc, campo) => {
+                if (tudo(campo)) return true;
+                const r = disc ? resumo.filter(x => x && x.aulas > 0).map(x => ({ x, p: pontuarDisciplinaPente(x.disciplina, disc) })).sort((a, b) => b.p - a.p)[0] : null;
+                return !!(r && r.p > 0 && r.x[campo] >= r.x.aulas);
+            };
+            (sem.linhas || []).forEach(l => {
+                (l.celulas || []).forEach(c => {
+                    if (!c.data || c.data >= hoje || (periodo.size && !periodo.has(c.data))) return;
+                    const inicio = _horaPente(l.horario);
+                    const disciplina = String(c.texto || '').replace(/[✓✔✗✘×]/g, '').trim();
+                    const chamada = completo(disciplina, 'frequencias') ? true : c.chamada;
+                    const registro = completo(disciplina, 'registros') ? true : c.registro;
+                    // Aula do EdiProf no mesmo dia, mesma série/letra e mesmo horário.
+                    let cand = tarefas(c.data).filter(t => serieLetraPente(t.turma) === sl && sl && (!inicio || t.inicio === inicio));
+                    if (cand.length > 1 && disciplina) cand = cand.sort((a, b) => pontuarDisciplinaPente(b.disciplina, disciplina) - pontuarDisciplinaPente(a.disciplina, disciplina));
+                    const t = cand[0] || null;
+                    let motivo = '';
+                    if (!t) {
+                        const turmaEdi = (data.turmas || []).find(x => serieLetraPente(x.nome || x.ano_serie) === sl && sl && (!disciplina || pontuarDisciplinaPente(x.disciplina, disciplina) > 0));
+                        motivo = turmaEdi ? 'sem esta aula na grade do Edi' : 'não está no Edi';
+                        if (!turmaEdi) { const k = tsf.nome + ' | ' + (disciplina || '?'); naoNoEdi[k] = { turmaSF: tsf.nome, disciplina, eletiva: !sl }; }
+                    }
+                    aulas.push({ turmaSF: tsf.nome, data: c.data, horario: l.horario, inicio, disciplina, chamada, registro,
+                        edi: t ? { id: t.id, turma: `${t.turma} ${t.disciplina}`.trim() } : null, motivo });
+                });
+            });
+        });
+    });
+    aulas.sort((a, b) => (a.turmaSF + a.data + a.inicio).localeCompare(b.turmaSF + b.data + b.inicio));
+    return { aulas, naoNoEdi: Object.values(naoNoEdi), turmasLidas: ((resultado && resultado.turmas) || []).map(t => ({ nome: t.nome, erro: t.erro || ((t.semanas || []).find(s => s.erro) || {}).erro || '' })) };
+}
+
+// Manda o robô lançar as partes que o relatório confirmou que faltam. As outras aulas dos
+// mesmos dias ficam marcadas como feitas, para o robô não lançar às cegas.
+function lancarFaltasPente(analise) {
+    const faltas = analise.aulas.filter(a => a.edi && (a.chamada === false || a.registro === false));
+    if (!faltas.length) return [];
+    const dias = [...new Set(faltas.map(a => a.data))];
+    dias.forEach(d => _roboAdicionarDia(d));
+    try { enviarTarefasRoboApp(); } catch (e) { }
+    const refazer = {};
+    faltas.forEach(a => {
+        if (a.chamada === false) refazer[a.edi.id + ':chamada'] = true;
+        if (a.registro === false) refazer[a.edi.id + ':registro'] = true;
+    });
+    const lancados = [];
+    dias.forEach(d => (tarefasRoboSalaFuturo(d) || []).forEach(t => ['chamada', 'registro'].forEach(parte => {
+        try {
+            if (refazer[t.id + ':' + parte]) { window.EdiProfApp.refazerRoboSalaFuturo(t.id, parte); lancados.push(t.id + ':' + parte); }
+            else window.EdiProfApp.marcarFeitoRoboSalaFuturo(t.id, parte);
+        } catch (e) { }
+    })));
+    try { window.EdiProfApp.rodarRoboSalaFuturo(); } catch (e) { }
+    return lancados;
+}
+
+function resumoPente(r) {
+    const an = (r && r.analise) || { aulas: [], naoNoEdi: [] };
+    const ok = an.aulas.filter(a => a.chamada === true && a.registro === true).length;
+    const faltam = an.aulas.filter(a => a.chamada === false || a.registro === false);
+    const conferir = an.aulas.filter(a => (a.chamada === null || a.registro === null) && a.chamada !== false && a.registro !== false).length;
+    return { total: an.aulas.length, ok, faltam: faltam.length, lancando: faltam.filter(a => a.edi).length, semEdi: faltam.filter(a => !a.edi).length, conferir };
+}
+
+function avisarFimPente(r) {
+    if (r.aparelho !== _aparelhoControle()) return;
+    rerenderControle();
+    if (r.origem === 'agendada' && !r.erro) {
+        const s = resumoPente(r);
+        if (!s.faltam && !s.conferir) return;
+    }
+    const s = resumoPente(r);
+    const msg = r.erro ? `Pente fino não terminou: ${r.erro}` :
+        `Pente fino terminou: ${s.total} aula(s) conferida(s), ${s.ok} em dia.` +
+        (s.lancando ? `\n${s.lancando} aula(s) com chamada ou registro faltando: o robô vai lançar.` : '') +
+        (s.semEdi ? `\n${s.semEdi} aula(s) faltando que não estão na sua grade do Edi.` : '') +
+        (s.conferir ? `\n${s.conferir} aula(s) que não consegui ler: confira no relatório.` : '');
+    const naTela = document.getElementById('controle') && document.getElementById('controle').classList.contains('active');
+    if (naTela) { alert(msg); return; }
+    if (confirm(msg + '\n\nAbrir o Controle?')) { _abaControle = 'penteFino'; showScreen('controle'); }
+}
+
+async function verificarAgendaPente() {
+    if (!controleDisponivel() || !controleNoApp() || !data || !window.dadosCarregados) return;
+    const cfg = _cfgPente();
+    if (!cfg.ativo || rodadaPenteAtiva()) return;
+    const hoje = _hojeControle();
+    if (cfg.ultima) {
+        const dif = Math.round((new Date(hoje + 'T12:00:00') - new Date(cfg.ultima + 'T12:00:00')) / 86400000);
+        if (dif < cfg.cadaDias) return;
+    }
+    await iniciarPente('agendada');
+}
+
+async function salvarCfgPente() {
+    const cfg = _cfgPente();
+    const v = id => (document.getElementById(id) || {}).value;
+    cfg.cadaDias = Math.min(30, Math.max(1, parseInt(v('penteCada')) || 7));
+    cfg.dias = Math.min(PENTE_MAX_DIAS, Math.max(1, parseInt(v('penteDias')) || 7));
+    cfg.lancar = !!(document.getElementById('penteLancar') || {}).checked;
+    cfg.ativo = !!(document.getElementById('penteAtivo') || {}).checked;
+    await persistirDados();
+    rerenderControle();
+}
+
+let _penteMostrarTudo = false;
+function alternarPenteTudo() { _penteMostrarTudo = !_penteMostrarTudo; rerenderControle(); }
+
+function _nomeCurtoPente(n) { return String(n || '').replace(/\s+(Integral|Parcial|Regular|Anual|Ensino|Semestral)\b.*$/i, '').trim() || n; }
+
+function _marcaPente(v) {
+    return v === true ? '<span style="color:#276749;" title="Lançado">✓</span>'
+        : v === false ? '<span style="color:#c53030; font-weight:bold;" title="Falta">✗</span>'
+        : '<span style="color:#b7791f;" title="Não consegui ler">?</span>';
+}
+
+function htmlMacroPente() {
+    const cfg = _cfgPente();
+    const noApp = controleNoApp();
+    const r = rodadaPente();
+    const ativa = rodadaPenteAtiva();
+    const proxima = cfg.ativo
+        ? (cfg.ultima ? (() => { const d = new Date(cfg.ultima + 'T12:00:00'); d.setDate(d.getDate() + cfg.cadaDias); return _isoPente(d); })() : _hojeControle())
+        : null;
+
+    let estado = '';
+    if (ativa) estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ O robô está lendo o relatório da Sala do Futuro (${ativa.bases.length} semana(s) por turma). ${ativa.aparelho === _aparelhoControle() ? '' : '(em outro aparelho)'}</div>`;
+    else if (r && r.erro) estado = `<p style="font-size:12px; color:#c53030; margin:8px 0;">❌ Último pente fino não terminou: ${escapeHtmlColar(r.erro)}</p>`;
+
+    let relatorio = '';
+    if (r && r.analise && !ativa) {
+        const s = resumoPente(r);
+        const an = r.analise;
+        const porTurma = {};
+        an.aulas.forEach(a => { (porTurma[a.turmaSF] || (porTurma[a.turmaSF] = [])).push(a); });
+        const lancados = new Set(r.lancados || []);
+        const situacao = a => {
+            if (a.chamada === true && a.registro === true) return '<span style="color:#276749;">ok</span>';
+            if (a.chamada === false || a.registro === false) {
+                if (!a.edi) return `<span style="color:#c53030;">falta · ${escapeHtmlColar(a.motivo)}</span>`;
+                const vai = lancados.has(a.edi.id + ':chamada') || lancados.has(a.edi.id + ':registro');
+                return vai ? '<span style="color:#2b6cb0;">🤖 lançando</span>' : '<span style="color:#c53030;">falta</span>';
+            }
+            return '<span style="color:#b7791f;">conferir</span>';
+        };
+        const blocos = Object.keys(porTurma).map(nome => {
+            const lista = porTurma[nome];
+            const problemas = lista.filter(a => !(a.chamada === true && a.registro === true));
+            const mostrar = _penteMostrarTudo ? lista : problemas;
+            const linhas = mostrar.map(a => `<tr style="border-top:1px solid #edf2f7;">
+                <td style="padding:4px 6px; white-space:nowrap;">${_dataBR(a.data).slice(0, 5)}</td>
+                <td style="padding:4px 6px; white-space:nowrap;">${escapeHtmlColar(a.inicio || a.horario)}</td>
+                <td style="padding:4px 6px;">${escapeHtmlColar(a.disciplina || '-')}</td>
+                <td style="padding:4px 6px; text-align:center;">${_marcaPente(a.chamada)}</td>
+                <td style="padding:4px 6px; text-align:center;">${_marcaPente(a.registro)}</td>
+                <td style="padding:4px 6px; font-size:12px;">${situacao(a)}</td></tr>`).join('');
+            const turmaErro = (an.turmasLidas || []).find(t => t.nome === nome && t.erro);
+            return `<div style="margin:10px 0;">
+                <div style="font-weight:bold; font-size:13px;">${problemas.length ? '⚠️' : '✅'} ${escapeHtmlColar(_nomeCurtoPente(nome))} <span style="font-weight:normal; color:#7a869a; font-size:12px;">${lista.length - problemas.length}/${lista.length} aula(s) em dia</span></div>
+                ${turmaErro ? `<div style="font-size:11px; color:#c53030;">❌ ${escapeHtmlColar(turmaErro.erro)}</div>` : ''}
+                ${linhas ? `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;"><thead><tr style="color:#5f6b7f;"><th style="text-align:left; padding:4px 6px;">Dia</th><th style="text-align:left; padding:4px 6px;">Hora</th><th style="text-align:left; padding:4px 6px;">Disciplina</th><th style="padding:4px 6px;">Chamada</th><th style="padding:4px 6px;">Registro</th><th style="text-align:left; padding:4px 6px;"></th></tr></thead><tbody>${linhas}</tbody></table></div>` : ''}
+            </div>`;
+        }).join('');
+        const semAula = (an.turmasLidas || []).filter(t => !porTurma[t.nome]).map(t => `<div style="font-size:12px; color:#7a869a; margin:4px 0;">${escapeHtmlColar(t.nome)}: ${t.erro ? '❌ ' + escapeHtmlColar(t.erro) : 'nenhuma aula no período'}</div>`).join('');
+        const naoEdi = an.naoNoEdi.length
+            ? `<div style="margin-top:10px; padding:8px; background:#fff5f5; border:1px solid #fed7d7; border-radius:8px; font-size:12px;"><strong>Na Sala do Futuro, mas não no Edi:</strong><br>${an.naoNoEdi.map(x => `• ${escapeHtmlColar(x.turmaSF)} — ${escapeHtmlColar(x.disciplina || '?')}${x.eletiva ? ' (eletiva)' : ''}`).join('<br>')}</div>`
+            : '';
+        relatorio = `
+            <p style="font-size:13px; margin:10px 0 4px;">Pente fino de ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${_dataBR(r.dias[0] || '')} a ${_dataBR(r.dias[r.dias.length - 1] || '')}): <strong>${s.ok}</strong> de ${s.total} aula(s) em dia${s.lancando ? ` · <strong>${s.lancando}</strong> sendo lançada(s) pelo robô` : ''}${s.semEdi ? ` · <strong>${s.semEdi}</strong> faltando fora da sua grade` : ''}${s.conferir ? ` · <strong>${s.conferir}</strong> para conferir` : ''}.
+            <a href="#" onclick="alternarPenteTudo(); return false;" style="font-size:12px;">${_penteMostrarTudo ? 'mostrar só o que falta' : 'mostrar todas as aulas'}</a></p>
+            ${blocos}${semAula}${naoEdi}`;
+    }
+
+    return `
+        <p style="font-size:12px; color:#5f6b7f; margin:0 0 10px;">O robô abre o relatório <em>Frequência e Registro de Aulas</em> da Sala do Futuro de cada turma e confere os últimos dias. O que faltar numa aula da sua grade ele lança com a regra de sempre (faltosos e conteúdo do registro), de forma retroativa. Ele só lê o relatório; só lança o que o relatório mostrou que falta.</p>
+        <div class="no-print" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13px;">
+            <label style="display:flex; align-items:center; gap:4px;"><input type="checkbox" id="penteAtivo" ${cfg.ativo ? 'checked' : ''} onchange="salvarCfgPente()" style="margin:0;"> Rodar sozinho a cada</label>
+            <input type="number" id="penteCada" min="1" max="30" value="${cfg.cadaDias}" onchange="salvarCfgPente()" style="width:64px;"> dia(s),
+            <span>conferindo os últimos</span>
+            <input type="number" id="penteDias" min="1" max="${PENTE_MAX_DIAS}" value="${cfg.dias}" onchange="salvarCfgPente()" style="width:64px;"> dia(s)
+            <label style="display:flex; align-items:center; gap:4px;"><input type="checkbox" id="penteLancar" ${cfg.lancar ? 'checked' : ''} onchange="salvarCfgPente()" style="margin:0;"> lançar o que faltar</label>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+            ${noApp ? `<button type="button" class="btn btn-sm btn-primary" onclick="rodarPenteAgora()" ${ativa ? 'disabled' : ''}>▶ Rodar agora</button>` : ''}
+            <span style="font-size:12px; color:#5f6b7f;">${cfg.ativo ? `Próximo: ${_dataBR(proxima)} (quando o EdiProf estiver aberto no app).` : 'Automático desligado.'}${cfg.ultima ? ` Último: ${_dataBR(cfg.ultima)}.` : ''}</span>
+        </div>
+        ${estado}
+        ${relatorio}`;
+}

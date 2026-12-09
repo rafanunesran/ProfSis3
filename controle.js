@@ -1,8 +1,8 @@
 // controle.js — página "Controle": relatórios e comandos (macros) do robô da Sala do Futuro.
 //
 // Só aparece para quem tem o robô ligado (currentUser.roboSalaFuturo, chave do Super Admin).
-// Cada macro é um cartão da página (lista MACROS_CONTROLE): para pôr uma macro nova, basta
-// escrever o seu render e acrescentá-la à lista.
+// Cada macro é uma aba da página (lista MACROS_CONTROLE): para pôr uma macro nova, basta
+// escrever o seu render e acrescentá-la à lista. O Pente diário fica em controle_pente.js.
 //
 // MACRO 1 — CHECAGEM DE NOTAS (sugestão para a Sala do Futuro)
 // Nas datas que o professor escolhe (não é recorrente), o robô do app:
@@ -23,7 +23,7 @@
 
 const MACROS_CONTROLE = [
     { id: 'checagemNotas', titulo: '🧮 Notas na Sala do Futuro', render: () => htmlMacroChecagemNotas() },
-    { id: 'penteFino', titulo: '🔎 Pente fino no diário', render: () => '<p style="font-size:13px; color:#5f6b7f; margin:0;">Em breve: procurar chamadas e registros de aula que faltam na Sala do Futuro. Você vai ensinar o caminho e a macro entra aqui.</p>' }
+    { id: 'penteFino', titulo: '🔎 Pente diário', render: () => typeof htmlMacroPente === 'function' ? htmlMacroPente() : '' }
 ];
 
 const RODADA_CONTROLE_VALIDADE = 3 * 60 * 60 * 1000; // rodada parada há 3 h é dada por encerrada
@@ -226,6 +226,7 @@ async function cancelarChecagemNotas() {
 // Chamado por verificarResultadosNotasSF (app.js) para cada resultado de pedido da rodada,
 // DEPOIS de importar as notas lidas / marcar as atividades cadastradas.
 function controleResultadoNotas(pedido, res) {
+    if (pedido.tipo === 'pente') { if (typeof controleResultadoPente === 'function') controleResultadoPente(pedido, res); return; }
     const r = rodadaControle();
     if (!r || r.id !== pedido.controle) return;
     const t = r.turmas[String(pedido.turmaId)] || (r.turmas[String(pedido.turmaId)] = {});
@@ -339,6 +340,7 @@ function avisarFimChecagemNotas(r) {
 // Data programada: no dia marcado (ou na primeira abertura depois), começa sozinha.
 async function verificarAgendaControle() {
     if (!controleDisponivel() || !controleNoApp() || !data || !window.dadosCarregados) return;
+    if (typeof verificarAgendaPente === 'function') { try { await verificarAgendaPente(); } catch (e) { console.warn('Pente:', e); } }
     if (rodadaControleAtiva()) { avancarChecagemNotas(); return; }
     const c = _agendaChecagemNotas();
     const hoje = _hojeControle();
@@ -422,7 +424,22 @@ function renderControle() {
             <h2 style="margin:0 0 4px;">📈 Controle</h2>
             <p style="font-size:13px; color:#5f6b7f; margin:0;">Relatórios e comandos do robô da Sala do Futuro.${controleNoApp() ? '' : ' <strong>Os comandos rodam pelo app do EdiProf no celular;</strong> aqui você vê o resultado e agenda as datas.'}</p>
         </div>
-        ${MACROS_CONTROLE.map(m => `<div class="card" id="macro_${m.id}"><h3 style="margin:0 0 10px;">${m.titulo}</h3>${m.render()}</div>`).join('')}`;
+        <div class="card">
+            <nav class="tab-nav" style="margin-bottom:12px;">${MACROS_CONTROLE.map(m => `<button type="button" class="${m.id === _abaAtualControle() ? 'active' : ''}" onclick="mostrarAbaControle('${m.id}')">${m.titulo}</button>`).join('')}</nav>
+            <div id="macro_${_abaAtualControle()}">${(MACROS_CONTROLE.find(m => m.id === _abaAtualControle()) || MACROS_CONTROLE[0]).render()}</div>
+        </div>`;
+}
+
+// Aba aberta na página Controle (fica guardada no aparelho).
+let _abaControle = null;
+function _abaAtualControle() {
+    if (!_abaControle) { try { _abaControle = localStorage.getItem('controle_aba'); } catch (e) { } }
+    return MACROS_CONTROLE.some(m => m.id === _abaControle) ? _abaControle : MACROS_CONTROLE[0].id;
+}
+function mostrarAbaControle(id) {
+    _abaControle = id;
+    try { localStorage.setItem('controle_aba', id); } catch (e) { }
+    renderControle();
 }
 
 const _ESTILO_CHIP_CTL = 'display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; white-space:nowrap;';
