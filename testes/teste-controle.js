@@ -26,7 +26,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     window.dadosCarregados = true;
     const hoje = getTodayString();
     data = Object.assign(getInitialData(), {
-      turmas: [ { id:500, nome:'8º C', disciplina:'EMA' }, { id:600, nome:'9º A', disciplina:'MAT' }, { id:700, nome:'Eletiva X', tipo:'eletiva' } ],
+      turmas: [ { id:500, nome:'8º C', disciplina:'EMA' }, { id:600, nome:'9º A', disciplina:'MAT' }, { id:700, nome:'Eletiva X', tipo:'eletiva' },
+                { id:800, nome:'1º B', disciplina:'GESTAO' } ],
       configBimestres: [{ bim:4, inicio:'2026-01-01', fim:'2030-12-31' }],
       estudantes: [ { id:1, id_turma:500, nome_completo:'Ana Souza', status:'Ativo' }, { id:2, id_turma:500, nome_completo:'Bruno Lima', status:'Ativo' },
                     { id:3, id_turma:600, nome_completo:'Carla Dias', status:'Ativo' } ],
@@ -36,7 +37,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
       notas: [ { id:'a', id_trabalho:11, id_estudante:1, valor:'8' }, { id:'b', id_trabalho:12, id_estudante:1, valor:'6' },
                { id:'c', id_trabalho:11, id_estudante:2, valor:'5' }, { id:'d', id_trabalho:21, id_estudante:3, valor:'9' } ],
       configNotasSalaFuturo: { colunas: 2 },
-      controleAgenda: { checagemNotas: { datas: [hoje], feitas: {}, bimestre: 'auto' } } });
+      controleAgenda: { checagemNotas: { datas: [hoje], feitas: {}, bimestre: 'auto', fora: ['800'] } } });
     // 9º A tem uma coluna só
     const out = {};
     currentUser = { uid:'p1', roboSalaFuturo:false };
@@ -73,6 +74,9 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.s500 = situacaoNotasTurma(500, 4).colunas.map(c => c.nome + ':' + c.cadastrada + ':' + c.lancada + ':' + c.faltando);
     out.s600 = situacaoNotasTurma(600, 4).colunas.map(c => c.nome + ':' + c.cadastrada + ':' + c.lancada);
     out.eletivaFora = !/Eletiva X/.test(out.texto);
+    out.desmarcada = /1º B GESTAO\s*Fora da checagem/.test(out.texto) && !tela.querySelector('input[onchange*=\'"800"\']').checked;
+    await alternarTurmaChecagem('800', true);
+    out.remarcada = turmasChecadas().some(t => t.id === 800) && data.controleAgenda.checagemNotas.fora.length === 0;
 
     // ícone de digitar: abre o Lançar Nota da turma certa sem mexer na turma aberta
     turmaAtual = 999; currentBimestreTrabalhos = 1;
@@ -102,6 +106,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(JSON.stringify(r.s600) === '["Seminario:true:true"]', '9º A: Seminario lançada: ' + r.s600);
   ok(r.copiar === 2 && r.digitar === 2, 'Copiar e ⧉ só nas colunas a lançar: ' + r.copiar + '/' + r.digitar);
   ok(r.eletivaFora, 'eletiva fora da checagem');
+  ok(r.desmarcada && r.remarcada, 'turma desmarcada fica fora (não é lida) e volta ao marcar');
   ok(r.cola === '8º C|Prova|4' && r.contextoVoltou, 'ícone abre o Lançar Nota da turma certa e não mexe na turma aberta: ' + r.cola);
   ok(r.manual, '"já lancei" marca a coluna');
   ok(r.naoRepete, 'data já feita não dispara de novo');

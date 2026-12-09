@@ -58,6 +58,7 @@ function _agendaChecagemNotas() {
     if (!Array.isArray(c.datas)) c.datas = [];
     if (!c.feitas || typeof c.feitas !== 'object') c.feitas = {};
     if (!c.bimestre) c.bimestre = 'auto';
+    if (!Array.isArray(c.fora)) c.fora = []; // turmas que o professor tirou da checagem
     return c;
 }
 
@@ -87,6 +88,23 @@ function bimestreChecagemNotas() {
 
 function turmasControle() {
     return (data.turmas || []).filter(t => t && t.tipo !== 'eletiva');
+}
+
+// As turmas que entram na checagem: todas, menos as que o professor desmarcou (ex.: turmas
+// que o gestor tem no EdiProf mas não tem na Sala do Futuro).
+function turmaNaChecagem(t) {
+    return !_agendaChecagemNotas().fora.map(String).includes(String(t.id));
+}
+function turmasChecadas() {
+    return turmasControle().filter(turmaNaChecagem);
+}
+
+async function alternarTurmaChecagem(turmaId, incluir) {
+    const c = _agendaChecagemNotas();
+    c.fora = c.fora.filter(x => String(x) !== String(turmaId));
+    if (!incluir) c.fora.push(String(turmaId));
+    await persistirDados();
+    rerenderControle();
 }
 
 function _nomeTurmaControle(t) {
@@ -164,7 +182,7 @@ function _roboPausadoControle() {
 async function iniciarChecagemNotas(origem, turmaIds) {
     if (!controleNoApp()) { alert('A checagem usa o robô do app do EdiProf no celular. Abra esta página pelo app.'); return false; }
     const bim = bimestreChecagemNotas();
-    const turmas = turmasControle().filter(t => !turmaIds || turmaIds.map(String).includes(String(t.id)));
+    const turmas = (turmaIds ? turmasControle() : turmasChecadas()).filter(t => !turmaIds || turmaIds.map(String).includes(String(t.id)));
     if (!turmas.length) { if (origem !== 'agendada') alert('Nenhuma turma para checar.'); return false; }
     if (origem !== 'agendada' && _roboPausadoControle()) {
         if (!confirm('O robô está PAUSADO neste aparelho, então a checagem ficaria parada.\n\nRetomar o robô agora?')) return false;
@@ -185,7 +203,8 @@ async function iniciarChecagemNotas(origem, turmaIds) {
 
 async function checarNotasAgora() {
     const bim = bimestreChecagemNotas();
-    const n = turmasControle().length;
+    const n = turmasChecadas().length;
+    if (!n) return alert('Nenhuma turma marcada para a checagem. Marque as turmas na lista abaixo.');
     if (!confirm(`O robô vai ler as notas das ${n} turma(s) na Sala do Futuro (${bim}º bimestre) e cadastrar as atividades da sugestão que ainda não estiverem lá.\n\nAs notas você digita (a Sala do Futuro recusa notas preenchidas por robô).\n\nPode começar?`)) return;
     await iniciarChecagemNotas('manual');
 }
@@ -292,7 +311,7 @@ async function avancarChecagemNotas() {
 function resumoChecagemNotas(bim) {
     const out = { turmas: 0, aLancar: 0, naoCadastradas: 0, erros: 0 };
     const r = rodadaControle();
-    turmasControle().forEach(t => {
+    turmasChecadas().forEach(t => {
         const s = situacaoNotasTurma(t.id, bim);
         if (s.semAtividades) return;
         out.turmas++;
@@ -448,6 +467,11 @@ function htmlMacroChecagemNotas() {
 
     const tr = (t) => (r && r.bim === bim ? r.turmas[String(t.id)] : null) || null;
     const linhas = turmasControle().map(t => {
+        const idJsF = JSON.stringify(String(t.id)).replace(/"/g, '&quot;');
+        const caixa = `<input type="checkbox" ${turmaNaChecagem(t) ? 'checked' : ''} onchange="alternarTurmaChecagem(${idJsF}, this.checked)" title="Checar esta turma" style="margin:0 4px 0 0; vertical-align:middle; cursor:pointer;">`;
+        if (!turmaNaChecagem(t)) return `<tr style="border-top:1px solid #e3e8ef; opacity:0.55;">
+            <td style="padding:8px 6px; vertical-align:top;"><label style="cursor:pointer;">${caixa}${escapeHtmlColar(_nomeTurmaControle(t))}</label></td>
+            <td style="padding:8px 6px; font-size:12px; color:#7a869a;">Fora da checagem.</td></tr>`;
         const s = situacaoNotasTurma(t.id, bim);
         const rt = tr(t);
         const idJs = JSON.stringify(String(t.id)).replace(/"/g, '&quot;');
@@ -460,7 +484,7 @@ function htmlMacroChecagemNotas() {
         const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada);
         return `<tr style="border-top:1px solid #e3e8ef;">
             <td style="padding:8px 6px; vertical-align:top; min-width:110px;">
-                <a href="#" onclick="abrirTurmaTrabalhosControle(${idJs}, ${bim}); return false;" style="font-weight:bold;" title="Abrir a aba Trabalhos desta turma">${tudoOk ? '✅ ' : ''}${escapeHtmlColar(_nomeTurmaControle(t))}</a>${lendo}
+                ${caixa}<a href="#" onclick="abrirTurmaTrabalhosControle(${idJs}, ${bim}); return false;" style="font-weight:bold;" title="Abrir a aba Trabalhos desta turma">${tudoOk ? '✅ ' : ''}${escapeHtmlColar(_nomeTurmaControle(t))}</a>${lendo}
                 ${lida}
                 ${noApp && !ativa ? `<a href="#" onclick="conferirTurmaControle(${idJs}); return false;" style="font-size:11px;" title="O robô lê de novo só esta turma">🔄 conferir</a>` : ''}
             </td>
@@ -480,6 +504,7 @@ function htmlMacroChecagemNotas() {
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
             <strong style="font-size:13px;">Datas:</strong> ${datas}
         </div>
+        <p style="font-size:12px; color:#5f6b7f; margin:4px 0 6px;">Desmarque na lista as turmas que não estão na sua Sala do Futuro: elas ficam fora da checagem.</p>
         <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <input type="date" id="controleNovaData" min="${hoje}" style="max-width:160px;">
             <button type="button" class="btn btn-sm btn-secondary" onclick="adicionarDataChecagemNotas()">+ Marcar data</button>
