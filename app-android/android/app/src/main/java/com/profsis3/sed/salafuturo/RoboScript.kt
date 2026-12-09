@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Scripts do robô (assets/robo/*.js) atualizados pelo SITE, sem precisar de APK novo (pedido do
+ * Scripts do robô (pasta assets/robo) atualizados pelo SITE, sem precisar de APK novo (pedido do
  * professor, 09/12/2026). A cada rodada o app baixa https://ediprof.vercel.app/robo/<nome> e
  * guarda no aparelho. Ordem de uso: o baixado (se veio desta versão do app ou de depois), senão
  * o que veio dentro do APK. Só aceita arquivo que comece com o comentário de cabeçalho e fale
