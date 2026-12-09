@@ -32,7 +32,7 @@
     var esperas = 0;
     var pausa = 0; // passos de espera depois de escolher data ou horário
     var abriuHorarios = false;
-    var SESSAO_RUIM = 'A Sala do Futuro abriu, mas não mandou a lista de turmas neste aparelho (a turma existe). Provável: você entrou no gov.br em outro aparelho depois deste, e a Sala do Futuro só mantém uma sessão por vez. Entre de novo na Sala do Futuro por este aparelho, ou deixe o outro lançar.';
+    var SESSAO_RUIM = 'A Sala do Futuro abriu, mas não mandou a lista de turmas neste aparelho, nem depois de voltar à home 3 vezes (a turma existe). Provável: você entrou no gov.br em outro aparelho depois deste, e a Sala do Futuro só mantém uma sessão por vez. Entre de novo na Sala do Futuro por este aparelho, ou deixe o outro lançar.';
     function sessaoRuim(erro) { return String(erro).indexOf(SESSAO_RUIM) === 0; }
     function encerrarPorSessao(erro) {
         log('⛔ Rodada parada: ' + SESSAO_RUIM);
@@ -49,6 +49,20 @@
             // 09/12: acontece no aparelho que NÃO foi o último a entrar no gov.br (a Sala do
             // Futuro parece manter uma sessão por vez). Para a rodada, para o outro aparelho
             // (ou um novo login aqui) resolver, em vez de errar turma por turma.
+            // Pedido do professor (09/12): lista vazia às vezes é só falha de carregamento; volta
+            // para a home e tenta de novo, até 3 vezes, antes de desistir.
+            var vazia = corpo.indexOf('CONEXAO FALHOU') >= 0 || (/não encontrada/.test(motivo) && /(linhas: \)|itens na página: 0)/.test(motivo));
+            if (vazia) {
+                var n = parseInt(sessionStorage.getItem('roboSF_vazia') || '0', 10);
+                if (n < 3) {
+                    sessionStorage.setItem('roboSF_vazia', String(n + 1));
+                    log('Lista de turmas veio vazia; voltando para a home e tentando de novo (' + (n + 1) + '/3).');
+                    esperas = 0;
+                    irParaHome();
+                    return 'andando';
+                }
+                sessionStorage.removeItem('roboSF_vazia');
+            }
             if (corpo.indexOf('CONEXAO FALHOU') >= 0) throw SESSAO_RUIM + ' A Sala do Futuro mostrou "Sua conexão falhou". ' + motivo;
             if (/não encontrada/.test(motivo) && /(linhas: \)|itens na página: 0)/.test(motivo)) throw SESSAO_RUIM + ' ' + motivo;
             throw motivo;
@@ -119,6 +133,11 @@
     }
     // lista: [{ el, txt }] (padrão: os a.item das listas de frequência e registro)
     function acharTurma(tarefa, lista) {
+        var r = acharTurma0(tarefa, lista);
+        if (r.el) sessionStorage.removeItem('roboSF_vazia');
+        return r;
+    }
+    function acharTurma0(tarefa, lista) {
         var alvo = serieLetra(tarefa.turma);
         if (!lista) {
             // No tablet a lista às vezes vem com tamanho zero na WebView de segundo plano: sem
