@@ -1,0 +1,492 @@
+// controle.js — página "Controle": relatórios e comandos (macros) do robô da Sala do Futuro.
+//
+// Só aparece para quem tem o robô ligado (currentUser.roboSalaFuturo, chave do Super Admin).
+// Cada macro é um cartão da página (lista MACROS_CONTROLE): para pôr uma macro nova, basta
+// escrever o seu render e acrescentá-la à lista.
+//
+// MACRO 1 — CHECAGEM DE NOTAS (sugestão para a Sala do Futuro)
+// Nas datas que o professor escolhe (não é recorrente), o robô do app:
+//   1. lê as notas de TODAS as turmas na Sala do Futuro (pedido "ler", o mesmo do botão
+//      "🤖 Trazer notas" da aba Trabalhos);
+//   2. confere, coluna por coluna da sugestão, se a atividade está CADASTRADA lá e se as
+//      notas estão LANÇADAS (nenhum estudante sem nota);
+//   3. cadastra sozinho as atividades que faltam (pedido "lancar", que hoje só cadastra);
+//   4. o que falta lançar aparece aqui com 📋 Copiar e o ícone ⧉, que abre a tela
+//      "Lançar Nota" com as etiquetas. As NOTAS são digitadas pelo professor: a Sala do
+//      Futuro recusa notas preenchidas por automação, e isso não é contornado.
+// A checagem programada dispara quando o EdiProf está aberto no app, no dia marcado (ou na
+// primeira vez que abrir depois dele). Na web a página mostra o resultado, mas não dispara.
+//
+// Dados:
+//   data.controleAgenda  (nuvem, sem estudante) { checagemNotas: { datas:[], feitas:{}, bimestre } }
+//   data.controleRodada  (pessoal, deste aparelho) { id, aparelho, origem, bim, inicio, fim, turmas:{} }
+
+const MACROS_CONTROLE = [
+    { id: 'checagemNotas', titulo: '🧮 Notas na Sala do Futuro', render: () => htmlMacroChecagemNotas() },
+    { id: 'penteFino', titulo: '🔎 Pente fino no diário', render: () => '<p style="font-size:13px; color:#5f6b7f; margin:0;">Em breve: procurar chamadas e registros de aula que faltam na Sala do Futuro. Você vai ensinar o caminho e a macro entra aqui.</p>' }
+];
+
+const RODADA_CONTROLE_VALIDADE = 3 * 60 * 60 * 1000; // rodada parada há 3 h é dada por encerrada
+
+function controleDisponivel() {
+    return !!(typeof currentUser !== 'undefined' && currentUser && currentUser.roboSalaFuturo === true);
+}
+
+function controleNoApp() {
+    return typeof roboNotasSFDisponivel === 'function' && roboNotasSFDisponivel();
+}
+
+// Botão do menu (os painéis chamam isto dentro do HTML do menu).
+function botaoNavControleHtml() {
+    if (!controleDisponivel()) return '';
+    return `<button onclick="showScreen('controle', event)"><span class="icon">📈</span><span class="label">Controle</span></button>`;
+}
+
+function _aparelhoControle() {
+    try {
+        let id = localStorage.getItem('controle_aparelho');
+        if (!id) { id = 'a' + Math.random().toString(36).slice(2, 10); localStorage.setItem('controle_aparelho', id); }
+        return id;
+    } catch (e) { return 'web'; }
+}
+
+function _agendaChecagemNotas() {
+    if (!data.controleAgenda || typeof data.controleAgenda !== 'object') data.controleAgenda = {};
+    const a = data.controleAgenda;
+    if (!a.checagemNotas || typeof a.checagemNotas !== 'object') a.checagemNotas = {};
+    const c = a.checagemNotas;
+    if (!Array.isArray(c.datas)) c.datas = [];
+    if (!c.feitas || typeof c.feitas !== 'object') c.feitas = {};
+    if (!c.bimestre) c.bimestre = 'auto';
+    return c;
+}
+
+function _hojeControle() {
+    return typeof getTodayString === 'function' ? getTodayString() : new Date().toISOString().slice(0, 10);
+}
+
+function _dataBR(s) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+}
+
+// Bimestre da checagem: o escolhido, ou o de hoje (fora de bimestre, o último que já começou).
+function bimestreAutomaticoControle() {
+    const hoje = _hojeControle();
+    const configs = (data.configBimestres || []).filter(c => c && c.inicio && c.fim);
+    const dentro = configs.find(c => hoje >= c.inicio && hoje <= c.fim);
+    if (dentro) return parseInt(dentro.bim) || 1;
+    const passados = configs.filter(c => c.inicio <= hoje).sort((a, b) => a.inicio.localeCompare(b.inicio));
+    return passados.length ? (parseInt(passados[passados.length - 1].bim) || 1) : 1;
+}
+
+function bimestreChecagemNotas() {
+    const b = parseInt(_agendaChecagemNotas().bimestre);
+    return b >= 1 && b <= 4 ? b : bimestreAutomaticoControle();
+}
+
+function turmasControle() {
+    return (data.turmas || []).filter(t => t && t.tipo !== 'eletiva');
+}
+
+function _nomeTurmaControle(t) {
+    return `${t.nome || t.ano_serie || ''} ${t.disciplina || ''}`.trim();
+}
+
+// As funções da sugestão (aba Trabalhos) trabalham sobre a turma aberta (turmaAtual e
+// currentBimestreTrabalhos). Aqui elas rodam para qualquer turma e o estado volta como estava.
+function comTurmaControle(turmaId, bim, fn) {
+    const t0 = turmaAtual, b0 = currentBimestreTrabalhos;
+    const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
+    turmaAtual = turma ? turma.id : turmaId;
+    currentBimestreTrabalhos = bim;
+    try { return fn(); } finally { turmaAtual = t0; currentBimestreTrabalhos = b0; }
+}
+
+function _limparNomeSF(x) { return _normRobo(String(x || '').replace(/…$/, '')); }
+function _mesmoNomeSF(a, b) { return a === b || (Math.min(a.length, b.length) >= 10 && (a.startsWith(b) || b.startsWith(a))); }
+
+// Situação de uma turma: uma linha por coluna da sugestão.
+//   { semAtividades, colunas: [{ k, nome, cadastrada, lancada, faltando, manual }], lidaEm }
+function situacaoNotasTurma(turmaId, bim) {
+    return comTurmaControle(turmaId, bim, () => {
+        const trabalhos = trabalhosPlanilhaTrabalhos();
+        const grupos = gruposTrabalhosSalaFuturo(trabalhos);
+        const chave = `${turmaId}_${bim}`;
+        const lidas = ((data.mediasSalaFuturo || {})[chave]) || null;
+        const enviadas = (data.notasSFEnviadas || {})[chave] || [];
+        const colunas = [];
+        grupos.forEach((g, k) => {
+            if (!g.length) return;
+            const nome = enviadas[k] || nomeAtividadeSF(g, k);
+            const cadastrada = colunaCadastradaSF(turmaId, bim, g, k);
+            const meus = [enviadas[k], nomeAtividadeSF(g, k)].filter(Boolean).map(_limparNomeSF);
+            const naLeitura = lidas && Array.isArray(lidas.colunas)
+                ? lidas.colunas.find(c => c && meus.some(m => _mesmoNomeSF(m, _limparNomeSF(c.nome)))) : null;
+            const faltando = naLeitura && typeof naLeitura.faltando === 'number' ? naLeitura.faltando : null;
+            const manual = colunaSalaFuturoLancada(g);
+            colunas.push({ k, nome, cadastrada, faltando, manual, lancada: manual || (cadastrada && faltando === 0) });
+        });
+        return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null };
+    });
+}
+
+// ---------------------------------------------------------------- rodada
+function rodadaControle() {
+    const r = data && data.controleRodada;
+    return r && typeof r === 'object' && r.id ? r : null;
+}
+
+function rodadaControleAtiva() {
+    const r = rodadaControle();
+    if (!r || r.fim) return null;
+    if (Date.now() - (r.inicio || 0) > RODADA_CONTROLE_VALIDADE) return null;
+    return r;
+}
+
+function _pedidoLerControle(turma, bim, rodadaId) {
+    return {
+        id: `notas_ler_${turma.id}_${bim}_${Date.now()}`, tipo: 'ler', controle: rodadaId,
+        turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim
+    };
+}
+
+function _enviarControle(pedido) {
+    try { window.EdiProfApp.pedirNotasSalaFuturo(JSON.stringify(pedido)); return true; } catch (e) { return false; }
+}
+
+function _roboPausadoControle() {
+    try { return !!JSON.parse(window.EdiProfApp.estadoRoboSalaFuturo() || '{}').pausado; } catch (e) { return false; }
+}
+
+// Começa a checagem: um pedido de leitura por turma. `turmaIds` limita a algumas turmas
+// (conferir de novo uma turma só).
+async function iniciarChecagemNotas(origem, turmaIds) {
+    if (!controleNoApp()) { alert('A checagem usa o robô do app do EdiProf no celular. Abra esta página pelo app.'); return false; }
+    const bim = bimestreChecagemNotas();
+    const turmas = turmasControle().filter(t => !turmaIds || turmaIds.map(String).includes(String(t.id)));
+    if (!turmas.length) { if (origem !== 'agendada') alert('Nenhuma turma para checar.'); return false; }
+    if (origem !== 'agendada' && _roboPausadoControle()) {
+        if (!confirm('O robô está PAUSADO neste aparelho, então a checagem ficaria parada.\n\nRetomar o robô agora?')) return false;
+        try { window.EdiProfApp.pausarRoboSalaFuturo(false); } catch (e) { }
+    }
+    const id = 'ctl_' + Date.now();
+    const rodada = { id, aparelho: _aparelhoControle(), origem, bim, inicio: Date.now(), fim: null, turmas: {} };
+    turmas.forEach(t => { rodada.turmas[String(t.id)] = { leitura: 'pendente' }; });
+    data.controleRodada = rodada;
+    let falhou = 0;
+    turmas.forEach(t => { if (!_enviarControle(_pedidoLerControle(t, bim, id))) { rodada.turmas[String(t.id)] = { leitura: 'erro', erro: 'O app não aceitou o pedido (atualize o app).' }; falhou++; } });
+    if (falhou === turmas.length) rodada.fim = Date.now();
+    await persistirDados();
+    if (typeof acompanharPedidosNotasSF === 'function') acompanharPedidosNotasSF();
+    rerenderControle();
+    return true;
+}
+
+async function checarNotasAgora() {
+    const bim = bimestreChecagemNotas();
+    const n = turmasControle().length;
+    if (!confirm(`O robô vai ler as notas das ${n} turma(s) na Sala do Futuro (${bim}º bimestre) e cadastrar as atividades da sugestão que ainda não estiverem lá.\n\nAs notas você digita (a Sala do Futuro recusa notas preenchidas por robô).\n\nPode começar?`)) return;
+    await iniciarChecagemNotas('manual');
+}
+
+async function conferirTurmaControle(turmaId) {
+    if (rodadaControleAtiva()) return alert('Espere a checagem em andamento terminar.');
+    await iniciarChecagemNotas('turma', [turmaId]);
+}
+
+async function cancelarChecagemNotas() {
+    if (!confirm('Parar a checagem? Os pedidos que o robô ainda não fez são cancelados.')) return;
+    try { window.EdiProfApp.cancelarNotasSalaFuturo(); } catch (e) { }
+    const r = rodadaControle();
+    if (r && !r.fim) { r.fim = Date.now(); r.cancelada = true; }
+    await persistirDados();
+    rerenderControle();
+}
+
+// Chamado por verificarResultadosNotasSF (app.js) para cada resultado de pedido da rodada,
+// DEPOIS de importar as notas lidas / marcar as atividades cadastradas.
+function controleResultadoNotas(pedido, res) {
+    const r = rodadaControle();
+    if (!r || r.id !== pedido.controle) return;
+    const t = r.turmas[String(pedido.turmaId)] || (r.turmas[String(pedido.turmaId)] = {});
+    const campo = pedido.tipo === 'ler' ? 'leitura' : 'cadastro';
+    t[campo] = res.ok ? 'ok' : 'erro';
+    if (!res.ok) t[campo === 'leitura' ? 'erro' : 'erroCadastro'] = res.erro || 'falhou';
+}
+
+// Atividades da sugestão que não estão cadastradas na Sala do Futuro: monta o pedido de
+// cadastro (o mesmo do botão "🤖 Cadastrar estas atividades", só com as que faltam).
+function _pedidoCadastroControle(turma, bim, rodadaId) {
+    return comTurmaControle(turma.id, bim, () => {
+        const trabalhos = trabalhosPlanilhaTrabalhos();
+        const grupos = gruposTrabalhosSalaFuturo(trabalhos);
+        const chave = `${turma.id}_${bim}`;
+        const faltam = [];
+        grupos.forEach((g, k) => { if (g.length && !colunaCadastradaSF(turma.id, bim, g, k)) faltam.push(k); });
+        if (!faltam.length) return null;
+        // Peso: o que sobra depois das atividades que já estão lá (o robô confere de novo na
+        // tabela antes de cadastrar).
+        const lidas = ((data.mediasSalaFuturo || {})[chave] || {}).colunas || [];
+        const ocupado = lidas.length
+            ? lidas.reduce((a, c) => a + (c && c.peso > 0 ? c.peso : 0), 0)
+            : trabalhos.filter(t => t.origemSalaFuturo).reduce((a, t) => a + (parseFloat(t.peso) || 0), 0);
+        const sobra = 100 - ocupado;
+        if (sobra < faltam.length) return { erro: `as atividades que já estão na Sala do Futuro somam ${ocupado}% de peso e não sobra peso para mais ${faltam.length}.` };
+        const pesos = pesosIguaisSF(faltam.length, sobra);
+        const atividades = faltam.map((k, i) => ({ nome: nomeAtividadeSF(grupos[k], k), tipo: 'Atividade', peso: pesos[i], notas: [] }));
+        estudantesPlanilhaTrabalhos().forEach(e => {
+            const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
+            if (sug) faltam.forEach((k, i) => atividades[i].notas.push({ nome: e.nome_completo, nota: String(sug.notas[k]) }));
+        });
+        if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
+        const enviadas = (data.notasSFEnviadas[chave] || []).slice();
+        faltam.forEach((k, i) => { enviadas[k] = atividades[i].nome; });
+        data.notasSFEnviadas[chave] = enviadas;
+        return {
+            pedido: {
+                id: `notas_lancar_${turma.id}_${bim}_${Date.now()}`, tipo: 'lancar', controle: rodadaId,
+                data: _diaUtilRoboNotas(), turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '',
+                disciplina: turma.disciplina || '', bimestre: bim, atividades, idsColunas: faltam.map(k => grupos[k].map(t => t.id))
+            }
+        };
+    });
+}
+
+// Faz a rodada andar: terminadas as leituras, pede o cadastro do que falta; terminados os
+// cadastros, encerra e avisa. Só o aparelho que começou a rodada mexe nela.
+async function avancarChecagemNotas() {
+    const r = rodadaControleAtiva();
+    if (!r || r.aparelho !== _aparelhoControle() || !controleNoApp()) return;
+    const ids = Object.keys(r.turmas);
+    const turmasR = ids.map(id => r.turmas[id]);
+    let mudou = false;
+    if (turmasR.some(t => t.leitura === 'pendente')) return;
+    if (!r.cadastroPedido) {
+        r.cadastroPedido = true;
+        mudou = true;
+        ids.forEach(id => {
+            const tr = r.turmas[id];
+            if (tr.leitura !== 'ok') return;
+            const turma = (data.turmas || []).find(t => String(t.id) === id);
+            if (!turma) return;
+            const x = _pedidoCadastroControle(turma, r.bim, r.id);
+            if (!x) return;
+            if (x.erro) { tr.cadastro = 'erro'; tr.erroCadastro = x.erro; return; }
+            tr.cadastro = _enviarControle(x.pedido) ? 'pendente' : 'erro';
+            if (tr.cadastro === 'erro') tr.erroCadastro = 'O app não aceitou o pedido.';
+        });
+    }
+    if (!turmasR.some(t => t.cadastro === 'pendente')) {
+        r.fim = Date.now();
+        mudou = true;
+        if (mudou) await persistirDados();
+        rerenderControle();
+        avisarFimChecagemNotas(r);
+        return;
+    }
+    if (mudou) { await persistirDados(); if (typeof acompanharPedidosNotasSF === 'function') acompanharPedidosNotasSF(); }
+    rerenderControle();
+}
+
+function resumoChecagemNotas(bim) {
+    const out = { turmas: 0, aLancar: 0, naoCadastradas: 0, erros: 0 };
+    const r = rodadaControle();
+    turmasControle().forEach(t => {
+        const s = situacaoNotasTurma(t.id, bim);
+        if (s.semAtividades) return;
+        out.turmas++;
+        if (s.colunas.some(c => !c.cadastrada)) out.naoCadastradas++;
+        else if (s.colunas.some(c => !c.lancada)) out.aLancar++;
+        const tr = r && r.bim === bim ? r.turmas[String(t.id)] : null;
+        if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro')) out.erros++;
+    });
+    return out;
+}
+
+function avisarFimChecagemNotas(r) {
+    if (r.origem === 'turma') return;
+    const s = resumoChecagemNotas(r.bim);
+    const partes = [];
+    if (s.aLancar) partes.push(`${s.aLancar} turma(s) com notas para você lançar`);
+    if (s.naoCadastradas) partes.push(`${s.naoCadastradas} turma(s) com atividade ainda não cadastrada`);
+    if (s.erros) partes.push(`${s.erros} turma(s) com erro do robô`);
+    const msg = `Checagem de notas (${r.bim}º bimestre) terminou.\n\n` + (partes.length ? partes.join('\n') : 'Tudo cadastrado e lançado. 🎉');
+    const naTela = document.getElementById('controle') && document.getElementById('controle').classList.contains('active');
+    if (naTela || !partes.length) { alert(msg); return; }
+    if (confirm(msg + '\n\nAbrir o Controle?')) showScreen('controle');
+}
+
+// Data programada: no dia marcado (ou na primeira abertura depois), começa sozinha.
+async function verificarAgendaControle() {
+    if (!controleDisponivel() || !controleNoApp() || !data || !window.dadosCarregados) return;
+    if (rodadaControleAtiva()) { avancarChecagemNotas(); return; }
+    const c = _agendaChecagemNotas();
+    const hoje = _hojeControle();
+    const vencidas = c.datas.filter(d => d <= hoje && !c.feitas[d]);
+    if (!vencidas.length) return;
+    vencidas.forEach(d => { c.feitas[d] = Date.now(); });
+    await iniciarChecagemNotas('agendada');
+}
+
+setTimeout(verificarAgendaControle, 40000);
+setInterval(verificarAgendaControle, 30 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(verificarAgendaControle, 5000); });
+
+// ---------------------------------------------------------------- agenda (datas)
+async function adicionarDataChecagemNotas() {
+    const campo = document.getElementById('controleNovaData');
+    const d = campo && campo.value;
+    if (!d) return alert('Escolha uma data.');
+    const c = _agendaChecagemNotas();
+    if (!c.datas.includes(d)) c.datas.push(d);
+    c.datas.sort();
+    delete c.feitas[d];
+    await persistirDados();
+    rerenderControle();
+}
+
+async function removerDataChecagemNotas(d) {
+    const c = _agendaChecagemNotas();
+    c.datas = c.datas.filter(x => x !== d);
+    delete c.feitas[d];
+    await persistirDados();
+    rerenderControle();
+}
+
+async function mudarBimestreChecagemNotas(v) {
+    _agendaChecagemNotas().bimestre = v === 'auto' ? 'auto' : parseInt(v);
+    await persistirDados();
+    rerenderControle();
+}
+
+// ---------------------------------------------------------------- ações por coluna
+function copiarColunaControle(turmaId, bim, k, botao) {
+    comTurmaControle(turmaId, bim, () => copiarNotasSugestaoSalaFuturo(k, botao));
+}
+
+function digitarColunaControle(turmaId, bim, k) {
+    comTurmaControle(turmaId, bim, () => abrirDigitarNotasSF(k));
+}
+
+async function marcarColunaLancadaControle(turmaId, bim, k, marcado) {
+    comTurmaControle(turmaId, bim, () => {
+        const g = gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos())[k] || [];
+        g.forEach(t => { t.lancadoSalaFuturo = !!marcado; });
+    });
+    await persistirDados();
+    rerenderControle();
+}
+
+async function abrirTurmaTrabalhosControle(turmaId, bim) {
+    const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
+    if (!turma || typeof abrirTurma !== 'function') return;
+    await abrirTurma(turma.id);
+    currentBimestreTrabalhos = bim;
+    mostrarSugestaoSalaFuturo = true;
+    const botao = document.querySelector('#turmaDetalhe nav button[onclick*="\'trabalhos\'"]');
+    if (botao) botao.click(); else showTurmaTab('trabalhos');
+}
+
+// ---------------------------------------------------------------- tela
+function rerenderControle() {
+    const tela = document.getElementById('controle');
+    if (tela && tela.classList.contains('active')) renderControle();
+}
+
+function renderControle() {
+    const tela = document.getElementById('controle');
+    if (!tela) return;
+    if (!controleDisponivel()) { tela.innerHTML = '<div class="card"><p>Esta página é do robô da Sala do Futuro.</p></div>'; return; }
+    tela.innerHTML = `
+        <div class="card">
+            <h2 style="margin:0 0 4px;">📈 Controle</h2>
+            <p style="font-size:13px; color:#5f6b7f; margin:0;">Relatórios e comandos do robô da Sala do Futuro.${controleNoApp() ? '' : ' <strong>Os comandos rodam pelo app do EdiProf no celular;</strong> aqui você vê o resultado e agenda as datas.'}</p>
+        </div>
+        ${MACROS_CONTROLE.map(m => `<div class="card" id="macro_${m.id}"><h3 style="margin:0 0 10px;">${m.titulo}</h3>${m.render()}</div>`).join('')}`;
+}
+
+const _ESTILO_CHIP_CTL = 'display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; white-space:nowrap;';
+
+function _chipColunaControle(turma, bim, c, tr) {
+    const id = JSON.stringify(String(turma.id)).replace(/"/g, '&quot;');
+    if (!c.cadastrada) {
+        const txt = tr && tr.cadastro === 'pendente' ? '⏳ cadastrando…' : (tr && tr.cadastro === 'erro' ? '❌ não cadastrou' : '✗ não cadastrada');
+        return `<span style="${_ESTILO_CHIP_CTL} background:#fff5f5; color:#c53030;" title="${tr && tr.erroCadastro ? escapeHtmlColar(tr.erroCadastro) : 'A atividade ainda não existe na Sala do Futuro'}">${txt}</span>`;
+    }
+    if (c.lancada) return `<span style="${_ESTILO_CHIP_CTL} background:#f0fff4; color:#276749;">✓ lançada</span>`;
+    const falta = c.faltando != null ? `faltam ${c.faltando} nota(s)` : 'a lançar';
+    return `<span style="${_ESTILO_CHIP_CTL} background:#fffaf0; color:#b7791f;">✍️ ${falta}</span>
+        <button type="button" class="btn btn-xs btn-secondary" style="padding:1px 6px; font-size:11px;" onclick="copiarColunaControle(${id}, ${bim}, ${c.k}, this)" title="Copiar as notas desta coluna, uma por linha">📋 Copiar</button>
+        <button type="button" class="btn btn-xs btn-primary" style="padding:1px 6px; font-size:11px;" onclick="digitarColunaControle(${id}, ${bim}, ${c.k})" title="Abrir o Lançar Nota da Sala do Futuro com as notas ao lado de cada estudante" aria-label="Lançar na Sala do Futuro">${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}</button>
+        <label style="font-size:11px; color:#5f6b7f; white-space:nowrap; cursor:pointer;" title="Marque se já lançou (a próxima checagem também confere sozinha)"><input type="checkbox" style="margin:0 2px 0 4px; vertical-align:middle;" onchange="marcarColunaLancadaControle(${id}, ${bim}, ${c.k}, this.checked)">já lancei</label>`;
+}
+
+function htmlMacroChecagemNotas() {
+    const c = _agendaChecagemNotas();
+    const bim = bimestreChecagemNotas();
+    const noApp = controleNoApp();
+    const r = rodadaControle();
+    const ativa = rodadaControleAtiva();
+    const hoje = _hojeControle();
+
+    const datas = c.datas.length
+        ? c.datas.map(d => `<span style="${_ESTILO_CHIP_CTL} background:${c.feitas[d] ? '#edf2f7' : '#ebf4ff'}; color:${c.feitas[d] ? '#718096' : '#2b6cb0'}; margin:2px;">${c.feitas[d] ? '✓ ' : '📅 '}${_dataBR(d)} <a href="#" onclick="removerDataChecagemNotas('${d}'); return false;" title="Tirar esta data" style="color:inherit; text-decoration:none; margin-left:4px;">✕</a></span>`).join('')
+        : '<span style="font-size:12px; color:#7a869a;">Nenhuma data marcada.</span>';
+
+    const opBim = ['auto', 1, 2, 3, 4].map(v => `<option value="${v}" ${String(c.bimestre) === String(v) ? 'selected' : ''}>${v === 'auto' ? `Bimestre de hoje (${bimestreAutomaticoControle()}º)` : v + 'º bimestre'}</option>`).join('');
+
+    let estado = '';
+    if (ativa) {
+        const ts = Object.values(ativa.turmas);
+        const lidas = ts.filter(t => t.leitura !== 'pendente').length;
+        const cad = ts.filter(t => t.cadastro === 'pendente').length;
+        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está cadastrando atividades em ${cad} turma(s).`} ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
+    } else if (r && r.fim) {
+        estado = `<p style="font-size:12px; color:#5f6b7f; margin:8px 0;">Última checagem: ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${r.bim}º bimestre${r.cancelada ? ', parada' : ''}).</p>`;
+    }
+
+    const tr = (t) => (r && r.bim === bim ? r.turmas[String(t.id)] : null) || null;
+    const linhas = turmasControle().map(t => {
+        const s = situacaoNotasTurma(t.id, bim);
+        const rt = tr(t);
+        const idJs = JSON.stringify(String(t.id)).replace(/"/g, '&quot;');
+        const erroLeitura = rt && rt.leitura === 'erro' ? `<div style="font-size:11px; color:#c53030;">❌ Leitura falhou: ${escapeHtmlColar(rt.erro || '')}</div>` : '';
+        const lendo = rt && rt.leitura === 'pendente' && ativa ? ' <span style="font-size:11px; color:#b7791f;">⏳ lendo…</span>' : '';
+        const lida = s.lidaEm ? `<div style="font-size:10px; color:#7a869a;">lida em ${new Date(s.lidaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<div style="font-size:10px; color:#7a869a;">ainda não lida</div>';
+        const conteudo = s.semAtividades
+            ? '<span style="font-size:12px; color:#7a869a;">Sem atividades com peso neste bimestre.</span>'
+            : s.colunas.map(col => `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px;">${escapeHtmlColar(col.nome)}</span>${_chipColunaControle(t, bim, col, rt)}</div>`).join('');
+        const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada);
+        return `<tr style="border-top:1px solid #e3e8ef;">
+            <td style="padding:8px 6px; vertical-align:top; min-width:110px;">
+                <a href="#" onclick="abrirTurmaTrabalhosControle(${idJs}, ${bim}); return false;" style="font-weight:bold;" title="Abrir a aba Trabalhos desta turma">${tudoOk ? '✅ ' : ''}${escapeHtmlColar(_nomeTurmaControle(t))}</a>${lendo}
+                ${lida}
+                ${noApp && !ativa ? `<a href="#" onclick="conferirTurmaControle(${idJs}); return false;" style="font-size:11px;" title="O robô lê de novo só esta turma">🔄 conferir</a>` : ''}
+            </td>
+            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${conteudo}</td>
+        </tr>`;
+    }).join('');
+
+    const resumo = resumoChecagemNotas(bim);
+    const frase = resumo.turmas
+        ? (resumo.aLancar || resumo.naoCadastradas
+            ? `<strong>${resumo.aLancar}</strong> turma(s) com notas para lançar · <strong>${resumo.naoCadastradas}</strong> com atividade não cadastrada`
+            : '✅ Todas as turmas com atividades estão cadastradas e lançadas (conforme a última leitura).')
+        : 'Nenhuma turma tem atividades com peso neste bimestre.';
+
+    return `
+        <p style="font-size:12px; color:#5f6b7f; margin:0 0 10px;">Nas datas marcadas, o robô lê as notas de todas as turmas na Sala do Futuro, <strong>cadastra sozinho</strong> as atividades da sugestão que faltarem e mostra aqui o que falta lançar. As notas você digita (📋 Copiar ou ${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}, que abre o Lançar Nota com a nota ao lado de cada estudante): a Sala do Futuro recusa notas preenchidas por robô. A checagem dispara quando o EdiProf estiver aberto no app, no dia marcado.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
+            <strong style="font-size:13px;">Datas:</strong> ${datas}
+        </div>
+        <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="date" id="controleNovaData" min="${hoje}" style="max-width:160px;">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="adicionarDataChecagemNotas()">+ Marcar data</button>
+            <select onchange="mudarBimestreChecagemNotas(this.value)" style="max-width:220px;" title="Bimestre conferido">${opBim}</select>
+            ${noApp ? `<button type="button" class="btn btn-sm btn-primary" onclick="checarNotasAgora()" ${ativa ? 'disabled' : ''}>▶ Checar agora</button>` : ''}
+        </div>
+        ${estado}
+        <p style="font-size:13px; margin:10px 0 4px;">${frase}</p>
+        <div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:13px;"><tbody>${linhas}</tbody></table></div>`;
+}

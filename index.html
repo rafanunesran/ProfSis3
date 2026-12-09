@@ -112,11 +112,11 @@
             };
         })();
     </script>
-    <script src="shared.js?v=3.24"></script>
+    <script src="shared.js?v=3.25"></script>
     <!-- Galeria de ícones: troca os emojis do menu, abas, títulos e botões pelo desenho -->
     <script src="icones.js?v=1.5.1" defer></script>
     <!-- Experiência: menu agrupado, "Mais" no celular, busca rápida (Ctrl+K), tela atual no topo -->
-    <script src="ux.js?v=1.6.1" defer></script>
+    <script src="ux.js?v=1.6.2" defer></script>
     <!-- Armazenamento local (IndexedDB): onde o dado pessoal do estudante passa a viver -->
     <script src="localdb.js?v=1.0.1"></script>
     <!-- Backup cifrado (WebCrypto): o Firestore so guarda bloco ilegivel -->
@@ -145,7 +145,7 @@
     <script src="financeiro.js?v=1.2.1" defer></script>
     <script src="gestor.js?v=3.41" defer></script>
     <script src="mapao.js?v=1.3" defer></script>
-    <script src="app.js?v=3.99.5" defer></script>
+    <script src="app.js?v=3.99.6" defer></script>
     <script src="tutoria_lote.js?v=1.4" defer></script>
     <!-- Transicao para a versao local + aviso da data de corte -->
     <script src="migracao.js?v=1.4.1.1" defer></script>
@@ -196,6 +196,8 @@
     <!-- Tutoriais (manuais + aba Iniciante) e o botão "?" com o tour de cada tela -->
     <script src="avisos_ia.js?v=1.3" defer></script>
     <script src="tutoriais.js?v=1.8.0" defer></script>
+    <!-- Controle: relatórios e macros do robô da Sala do Futuro (só com o robô ligado) -->
+    <script src="controle.js?v=1.0" defer></script>
     <!-- Calendário escolar + sincronização com o Google Agenda -->
     <script src="feriados.js?v=1.0" defer></script>
     <script src="google-calendar.js?v=2.1.1.1" defer></script>
@@ -318,6 +320,9 @@
                     <div id="tabDocHistorico" class="documentos-tab" style="display:none;"></div>
                 </div>
             </div>
+
+            <!-- CONTROLE (controle.js): relatórios e macros do robô da Sala do Futuro -->
+            <div id="controle" class="screen"></div>
 
             <!-- DETALHES -->
             <div id="turmaDetalhe" class="screen">

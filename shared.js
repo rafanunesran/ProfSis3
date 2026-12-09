@@ -245,6 +245,7 @@ const CAMPOS_NUVEM = [
     'configBimestres', 'feriadosEscolares', 'opcoesOcorrenciaRapida',
     'presencaMinima',          // % mínima de presença da escola (Faltoso A), definida pela gestão
     'configNotasSalaFuturo',   // regras da sugestão de notas (aba Trabalhos) que o professor escolheu
+    'controleAgenda',          // datas das checagens da página Controle (só datas e bimestre)
     'avaliacoesGestor',        // a DEFINIÇÃO da avaliação; as notas são pessoais
     'mapeamentos',             // só {id_turma, linhas, colunas, assentos:{"3-2": idEstudante}}
     'googleCalendar', 'escolaUF', 'escolaCidade'

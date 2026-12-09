@@ -735,6 +735,7 @@ function renderProfessorPanel() {
         <button onclick="showScreen('tutoria', event)"><span class="icon">🎓</span><span class="label">Tutoria</span></button>
         <button onclick="showScreen('documentos', event)"><span class="icon">📁</span><span class="label">Documentos</span></button>
         <button onclick="showScreen('registrosProfessor', event)"><span class="icon">📂</span><span class="label">Registros</span></button>
+        ${typeof botaoNavControleHtml === 'function' ? botaoNavControleHtml() : ''}
         <button onclick="showScreen('aeeVisaoGeral', event)"><span class="icon">🌟</span><span class="label">Painel AEE</span></button>
         <button onclick="showScreen('biblioteca', event)"><span class="icon">📚</span><span class="label">Biblioteca</span></button>
         <button onclick="showScreen('ferramentas', event)"><span class="icon">🧰</span><span class="label">Ferramentas</span></button>
@@ -753,6 +754,7 @@ function renderAeePanel() {
         <button onclick="showScreen('tutoria', event)"><span class="icon">👥</span><span class="label">Meus Alunos</span></button>
         <button onclick="showScreen('documentos', event)"><span class="icon">📁</span><span class="label">Documentos</span></button>
         <button onclick="showScreen('registrosProfessor', event)"><span class="icon">📂</span><span class="label">Registros</span></button>
+        ${typeof botaoNavControleHtml === 'function' ? botaoNavControleHtml() : ''}
         <button onclick="showScreen('aeeVisaoGeral', event)"><span class="icon">🌟</span><span class="label">Painel AEE</span></button>
         <button onclick="showScreen('biblioteca', event)"><span class="icon">📚</span><span class="label">Biblioteca</span></button>
         <button onclick="showScreen('ferramentas', event)"><span class="icon">🧰</span><span class="label">Ferramentas</span></button>
@@ -769,6 +771,7 @@ function renderProjetoPanel() {
         <button onclick="showScreen('tutoria', event)"><span class="icon">🎓</span><span class="label">Meus Alunos</span></button>
         <button onclick="showScreen('documentos', event)"><span class="icon">📁</span><span class="label">Documentos</span></button>
         <button onclick="showScreen('registrosProfessor', event)"><span class="icon">📂</span><span class="label">Registros</span></button>
+        ${typeof botaoNavControleHtml === 'function' ? botaoNavControleHtml() : ''}
         <button onclick="showScreen('aeeVisaoGeral', event)"><span class="icon">🌟</span><span class="label">Painel AEE</span></button>
         <button onclick="showScreen('biblioteca', event)"><span class="icon">📚</span><span class="label">Biblioteca</span></button>
         <button onclick="showScreen('ferramentas', event)"><span class="icon">🧰</span><span class="label">Ferramentas</span></button>
@@ -820,6 +823,8 @@ function showScreen(screenId, evt) {
     if (screenId === 'ferramentas' && typeof renderFerramentas === 'function') renderFerramentas();
     // Tutoriais (manuais e passo a passo do Iniciante), criada sob demanda — ver tutoriais.js.
     if (screenId === 'tutoriais' && typeof renderTutoriais === 'function') renderTutoriais();
+    // Controle (relatórios e macros do robô da Sala do Futuro) — ver controle.js.
+    if (screenId === 'controle' && typeof renderControle === 'function') renderControle();
 }
 
 function showModal(modalId) {
@@ -5766,8 +5771,15 @@ function importarNotasSalaFuturo(pedido, tabela) {
             const soma = tabela.colunas.reduce((acc, c, i) => acc + (c.peso > 0 && a.notas[i] != null ? a.notas[i] * c.peso : 0), 0);
             if (somaPesos > 0) porEstudante[String(e.id)] = Math.round(soma / somaPesos * 100) / 100;
         });
+        // Quantos estudantes (os que o EdiProf tem nesta turma) ainda estão sem nota em cada
+        // coluna: é o que diz, na página Controle, se a coluna já foi lançada.
+        const daTurma = (tabela.alunos || []).filter(a => porNome[_normRobo(a.nome)]);
+        const conferidos = daTurma.length ? daTurma : (tabela.alunos || []);
+        const colunas = tabela.colunas.map((c, i) => Object.assign({}, c, {
+            faltando: conferidos.filter(a => a.notas[i] === null || a.notas[i] === undefined).length
+        }));
         if (!data.mediasSalaFuturo) data.mediasSalaFuturo = {};
-        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas: tabela.colunas, porEstudante,
+        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas, porEstudante,
             // ordem (e nº) da lista da Sala do Futuro, para o painel de digitar as notas
             ordem: (tabela.alunos || []).map((a, i) => ({ nome: a.nome, numero: a.numero != null ? a.numero : i + 1 })) };
     }
@@ -5795,11 +5807,14 @@ async function verificarResultadosNotasSF() {
     let r;
     try { r = JSON.parse(window.EdiProfApp.resultadosNotasSalaFuturo() || '{}'); } catch (e) { return; }
     const resultados = r.resultados || [];
-    const avisos = [];
+    const avisosGerais = [];
     let mudou = false;
     resultados.forEach(res => {
         const p = res.pedido || {};
         const nomeTurma = `${p.turma || ''} ${p.disciplina || ''}`.trim();
+        // Pedidos da checagem da página Controle não abrem um aviso por turma: o resumo sai
+        // no fim da checagem (controle.js).
+        const avisos = p.controle ? [] : avisosGerais;
         if (!res.ok) {
             avisos.push(`❌ ${p.tipo === 'lancar' ? 'Lançar' : 'Trazer'} notas de ${nomeTurma}: ${res.erro || 'falhou'}`);
         } else if (p.tipo === 'ler') {
@@ -5821,11 +5836,13 @@ async function verificarResultadosNotasSF() {
             }));
             avisos.push(`✅ Notas lançadas na Sala do Futuro: ${nomeTurma}, ${p.bimestre}º bimestre.`);
         }
+        if (p.controle && typeof controleResultadoNotas === 'function') { controleResultadoNotas(p, res); mudou = true; }
         try { window.EdiProfApp.apagarResultadoNotasSalaFuturo(res.id); } catch (e) { }
     });
     if (mudou) await persistirDados();
+    if (typeof avancarChecagemNotas === 'function') { try { await avancarChecagemNotas(); } catch (e) { console.warn('Controle:', e); } }
     if (resultados.length && typeof renderTrabalhos === 'function' && document.getElementById('tabTrabalhos') && turmaAtual) { try { renderTrabalhos(); } catch (e) { } }
-    if (avisos.length) alert(avisos.join('\n\n'));
+    if (avisosGerais.length) alert(avisosGerais.join('\n\n'));
     if (!(r.pendentes || []).length && _timerNotasSF) { clearInterval(_timerNotasSF); _timerNotasSF = null; }
 }
 function acompanharPedidosNotasSF() {

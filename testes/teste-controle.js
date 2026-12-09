@@ -1,0 +1,111 @@
+// PÁGINA CONTROLE (controle.js): relatórios e macros do robô da Sala do Futuro.
+//
+// Ponte do app simulada. Cobre: o botão "Controle" só aparece com a chave 🤖; a data marcada
+// dispara a checagem sozinha (uma leitura por turma, sem aviso por turma); terminadas as
+// leituras, o robô recebe o cadastro só das colunas que faltam; ao fim, a página mostra o que
+// falta lançar com 📋 Copiar e o ícone de digitar, e a coluna sem nota vazia aparece lançada.
+const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path');
+
+const URL = (process.env.PROFSIS_URL || 'http://localhost:8877') + '/index.html';
+const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
+const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'), 'utf8').match(/const FAKE = (\(\) => \{[\s\S]*?\n\};)/)[1].replace(/;$/, '');
+
+(async () => {
+  const b = await chromium.launch({ executablePath: CHROME });
+  const p = await b.newPage();
+  const dialogos = [];
+  p.on('dialog', async d => { dialogos.push(d.message()); await d.accept(); });
+  p.on('pageerror', e => console.log('ERRO NA PÁGINA:', e.message));
+  await p.addInitScript(`(${FAKE_SRC})()`);
+  await p.goto(URL, { waitUntil:'domcontentloaded' });
+  await p.waitForTimeout(1800);
+
+  const r = await p.evaluate(async () => {
+    persistirDados = async () => {};
+    window.dadosCarregados = true;
+    const hoje = getTodayString();
+    data = Object.assign(getInitialData(), {
+      turmas: [ { id:500, nome:'8º C', disciplina:'EMA' }, { id:600, nome:'9º A', disciplina:'MAT' }, { id:700, nome:'Eletiva X', tipo:'eletiva' } ],
+      configBimestres: [{ bim:4, inicio:'2026-01-01', fim:'2030-12-31' }],
+      estudantes: [ { id:1, id_turma:500, nome_completo:'Ana Souza', status:'Ativo' }, { id:2, id_turma:500, nome_completo:'Bruno Lima', status:'Ativo' },
+                    { id:3, id_turma:600, nome_completo:'Carla Dias', status:'Ativo' } ],
+      trabalhos: [ { id:11, id_turma:500, titulo:'Prova', tipo:'comum', peso:10, rubricas:[], bimestre:4 },
+                   { id:12, id_turma:500, titulo:'Caderno', tipo:'comum', peso:10, rubricas:[], bimestre:4 },
+                   { id:21, id_turma:600, titulo:'Seminario', tipo:'comum', peso:10, rubricas:[], bimestre:4 } ],
+      notas: [ { id:'a', id_trabalho:11, id_estudante:1, valor:'8' }, { id:'b', id_trabalho:12, id_estudante:1, valor:'6' },
+               { id:'c', id_trabalho:11, id_estudante:2, valor:'5' }, { id:'d', id_trabalho:21, id_estudante:3, valor:'9' } ],
+      configNotasSalaFuturo: { colunas: 2 },
+      controleAgenda: { checagemNotas: { datas: [hoje], feitas: {}, bimestre: 'auto' } } });
+    // 9º A tem uma coluna só
+    const out = {};
+    currentUser = { uid:'p1', roboSalaFuturo:false };
+    out.semChave = botaoNavControleHtml() === '';
+    currentUser.roboSalaFuturo = true;
+    renderProfessorPanel();
+    out.botaoMenu = !!document.querySelector('nav button[onclick*="controle"]');
+
+    await verificarAgendaControle();
+    out.leituras = window.__pedidos.map(x => x.tipo + ':' + x.turmaId + ':' + x.bimestre + ':' + !!x.controle);
+    out.feita = !!data.controleAgenda.checagemNotas.feitas[hoje];
+    showScreen('controle');
+    out.lendo = /lendo as notas: 0 de 2/.test(document.getElementById('controle').innerText);
+
+    // Robô termina as leituras. 8º C: "Prova" está lá com nota só da Ana; "Caderno" não está.
+    // 9º A: "Seminario" está lá e todos têm nota.
+    const [l500, l600] = window.__pedidos; window.__pedidos = [];
+    window.__resultados[l500.id] = { ok:true, pedido:l500, tabela: { colunas:[ { nome:'Tarefa SP', peso:20 }, { nome:'Prova', peso:40 } ],
+      alunos:[ { nome:'ANA SOUZA', notas:[7, 8] }, { nome:'BRUNO LIMA', notas:[6, null] } ] } };
+    window.__resultados[l600.id] = { ok:true, pedido:l600, tabela: { colunas:[ { nome:'Seminario', peso:100 } ], alunos:[ { nome:'CARLA DIAS', notas:[9] } ] } };
+    await verificarResultadosNotasSF();
+    out.cadastro = window.__pedidos.map(x => x.tipo + ':' + x.turmaId + ':' + x.atividades.map(a => a.nome + '=' + a.peso).join(','));
+    out.idsColunas = window.__pedidos[0] && window.__pedidos[0].idsColunas;
+
+    // Robô cadastra "Caderno"
+    const cad = window.__pedidos[0]; window.__pedidos = [];
+    if (cad) window.__resultados[cad.id] = { ok:true, soCadastro:true, pedido:cad };
+    await verificarResultadosNotasSF();
+    out.fim = !!(data.controleRodada && data.controleRodada.fim);
+    const tela = document.getElementById('controle');
+    out.texto = tela.innerText;
+    out.copiar = tela.querySelectorAll('button[onclick^="copiarColunaControle"]').length;
+    out.digitar = tela.querySelectorAll('button[onclick^="digitarColunaControle"]').length;
+    out.s500 = situacaoNotasTurma(500, 4).colunas.map(c => c.nome + ':' + c.cadastrada + ':' + c.lancada + ':' + c.faltando);
+    out.s600 = situacaoNotasTurma(600, 4).colunas.map(c => c.nome + ':' + c.cadastrada + ':' + c.lancada);
+    out.eletivaFora = !/Eletiva X/.test(out.texto);
+
+    // ícone de digitar: abre o Lançar Nota da turma certa sem mexer na turma aberta
+    turmaAtual = 999; currentBimestreTrabalhos = 1;
+    const bt = tela.querySelector('button[onclick^="digitarColunaControle"]');
+    if (bt) bt.click();
+    out.cola = window.__cola && (window.__cola.turmaNome + '|' + window.__cola.atividade + '|' + window.__cola.bimestre);
+    out.contextoVoltou = turmaAtual === 999 && currentBimestreTrabalhos === 1;
+
+    // "já lancei" marca a coluna
+    await marcarColunaLancadaControle(500, 4, 0, true);
+    out.manual = situacaoNotasTurma(500, 4).colunas[0].lancada;
+    // a data não dispara de novo
+    window.__pedidos = [];
+    await verificarAgendaControle();
+    out.naoRepete = window.__pedidos.length === 0;
+    return out;
+  });
+
+  const ok = (c, m) => { console.log((c ? 'OK    ' : 'FALHOU') + ' ' + m); if (!c) process.exitCode = 1; };
+  ok(r.semChave && r.botaoMenu, 'botão Controle só com a chave 🤖');
+  ok(JSON.stringify(r.leituras) === '["ler:500:4:true","ler:600:4:true"]' && r.feita, 'data marcada dispara uma leitura por turma (sem eletiva): ' + r.leituras);
+  ok(r.lendo, 'página mostra o robô lendo');
+  ok(r.cadastro.length === 1 && r.cadastro[0] === 'lancar:500:Caderno=40', 'cadastra só a coluna que falta, com o peso que sobra: ' + r.cadastro);
+  ok(JSON.stringify(r.idsColunas) === '[[12]]', 'idsColunas da coluna cadastrada');
+  ok(r.fim, 'rodada termina depois do cadastro');
+  ok(JSON.stringify(r.s500) === '["Prova:true:false:1","Caderno:true:false:null"]', '8º C: Prova falta 1 nota, Caderno cadastrado e a lançar: ' + r.s500);
+  ok(JSON.stringify(r.s600) === '["Seminario:true:true"]', '9º A: Seminario lançada: ' + r.s600);
+  ok(r.copiar === 2 && r.digitar === 2, 'Copiar e ⧉ só nas colunas a lançar: ' + r.copiar + '/' + r.digitar);
+  ok(r.eletivaFora, 'eletiva fora da checagem');
+  ok(r.cola === '8º C|Prova|4' && r.contextoVoltou, 'ícone abre o Lançar Nota da turma certa e não mexe na turma aberta: ' + r.cola);
+  ok(r.manual, '"já lancei" marca a coluna');
+  ok(r.naoRepete, 'data já feita não dispara de novo');
+  ok(!dialogos.some(d => /Notas da Sala do Futuro \(/.test(d)) && dialogos.some(d => /Checagem de notas \(4º bimestre\) terminou/.test(d) && /1 turma\(s\) com notas para você lançar/.test(d)),
+    'sem aviso por turma; um resumo no fim: ' + JSON.stringify(dialogos));
+  await b.close();
+})();
