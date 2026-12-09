@@ -476,7 +476,8 @@
                 var m = bruto.match(/-?\d+(?:[.,]\d+)?/);
                 return m ? parseFloat(m[0].replace(',', '.')) : null;
             });
-            alunos.push({ nome: nome, situacao: iSit >= 0 && tds[iSit] ? (tds[iSit].innerText || '').trim() : '', notas: notas });
+            var num = parseInt((tds[0].innerText || tds[0].textContent || '').replace(/\D+/g, ''), 10);
+            alunos.push({ nome: nome, numero: isNaN(num) ? null : num, situacao: iSit >= 0 && tds[iSit] ? (tds[iSit].innerText || '').trim() : '', notas: notas });
         });
         return { colunas: colunas.map(function (c) { return { nome: c.nome, data: c.data, peso: c.peso }; }), alunos: alunos };
     }

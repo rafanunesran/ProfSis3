@@ -129,17 +129,72 @@ class SalaFuturoActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        setContentView(LinearLayout(this).apply {
+        val raiz = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(barra)
             addView(webView)
-        })
+        }
+        // Modo "digitar notas": painel embaixo com as notas na ordem da lista da Sala do Futuro,
+        // só para o professor LER enquanto digita. O app não mexe nos campos (a Sala do Futuro
+        // recusa preenchimento automatizado das notas).
+        intent.getStringExtra(EXTRA_COLA)?.let { montarPainelCola(raiz, it) }
+        setContentView(raiz)
 
         registrar(this, "aberto", "")
         // Aberta pelo robô ("pediu login"): vai direto ao Diário; se a sessão estiver ativa, o
         // robô recomeça sozinho logo que a página confirmar o login (ver conferir).
         if (intent.getBooleanExtra(EXTRA_CONTINUAR, false)) status.text = "🤖 O robô precisa da Sala do Futuro aberta. Se pedir, entre com o gov.br; depois ele continua sozinho."
-        if (savedInstanceState == null) webView.loadUrl(if (intent.getBooleanExtra(EXTRA_CONTINUAR, false)) INICIO.trimEnd('/') + "/diario-classe__home" else INICIO)
+        if (savedInstanceState == null) webView.loadUrl(
+            if (intent.getBooleanExtra(EXTRA_CONTINUAR, false) || intent.hasExtra(EXTRA_COLA)) INICIO.trimEnd('/') + "/diario-classe__home" else INICIO)
+    }
+
+    /**
+     * Painel de consulta das notas: título da atividade e uma linha por aluno ("Nº  NOME  NOTA"),
+     * na ordem da Sala do Futuro. Tocar numa linha marca como digitada (✓, cinza). O botão do
+     * título encolhe/abre o painel.
+     */
+    private fun montarPainelCola(raiz: LinearLayout, json: String) {
+        val dados = try { JSONObject(json) } catch (e: Exception) { return }
+        val itens = dados.optJSONArray("itens") ?: return
+        status.text = "✍️ Abra Avaliação › Notas e Edição › \"" + dados.optString("atividade") + "\" › Lançar Nota e digite as notas do painel. Toque numa linha para marcar como digitada."
+        val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 4, 16, 16) }
+        for (i in 0 until itens.length()) {
+            val o = itens.optJSONObject(i) ?: continue
+            val num = if (o.isNull("numero")) "  " else o.optInt("numero").toString().padStart(2, '0')
+            val nota = o.optString("nota", "")
+            val linha = TextView(this).apply {
+                text = "$num  ${o.optString("nome").take(26).padEnd(26)}  ${if (nota.isEmpty()) "—" else nota}"
+                typeface = android.graphics.Typeface.MONOSPACE
+                textSize = 17f
+                setTextColor(Color.BLACK)
+                setPadding(8, 10, 8, 10)
+                setBackgroundColor(if (i % 2 == 0) Color.parseColor("#F7FAFC") else Color.WHITE)
+                var marcada = false
+                setOnClickListener {
+                    marcada = !marcada
+                    setTextColor(if (marcada) Color.parseColor("#A0AEC0") else Color.BLACK)
+                    paintFlags = if (marcada) paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG else paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
+                }
+            }
+            lista.addView(linha)
+        }
+        val rolagem = android.widget.ScrollView(this).apply {
+            setBackgroundColor(Color.WHITE)
+            addView(lista)
+        }
+        val altura = (resources.displayMetrics.heightPixels * 0.38).toInt()
+        rolagem.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, altura)
+        val titulo = Button(this).apply {
+            text = "▼ Notas: " + dados.optString("atividade") + " (" + dados.optString("turma") + ")"
+            isAllCaps = false
+            setOnClickListener {
+                val aberto = rolagem.visibility == android.view.View.VISIBLE
+                rolagem.visibility = if (aberto) android.view.View.GONE else android.view.View.VISIBLE
+                text = (if (aberto) "▲ " else "▼ ") + "Notas: " + dados.optString("atividade") + " (" + dados.optString("turma") + ")"
+            }
+        }
+        raiz.addView(titulo)
+        raiz.addView(rolagem)
     }
 
     /** Login concluído = de volta à Sala do Futuro, fora das telas de login, sem campo de senha. */
@@ -247,6 +302,7 @@ class SalaFuturoActivity : AppCompatActivity() {
 })()"""
 
         const val EXTRA_CONTINUAR = "continuar"
+        const val EXTRA_COLA = "cola_notas"
         const val INICIO = "https://saladofuturoprofessor.educacao.sp.gov.br/"
         private const val DOMINIO = "saladofuturoprofessor.educacao.sp.gov.br"
         private const val PREFS = "sala_futuro_teste2" // v1 tinha um falso "login aceito"

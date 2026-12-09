@@ -28,6 +28,7 @@ const FAKE = () => {
     resultadosNotasSalaFuturo: () => JSON.stringify({ resultados: Object.keys(window.__resultados).map(k => Object.assign({ id: k }, window.__resultados[k])), pendentes: window.__pedidos }),
     apagarResultadoNotasSalaFuturo: (id) => { delete window.__resultados[id]; },
     cancelarNotasSalaFuturo: () => { window.__pedidos = []; },
+    abrirColaNotasSalaFuturo: (j) => { window.__cola = JSON.parse(j); },
   };
 };
 
@@ -97,6 +98,9 @@ const FAKE = () => {
     out.avisoOrigem = /trazidas da Sala do Futuro/.test(painel.innerText);
     out.sp2ForaDaSugestao = ![...painel.querySelectorAll('thead th')].some(th => /Tarefa SP 2/.test(th.textContent));
     out.icone = /🏫/.test(document.getElementById('tabTrabalhos').innerHTML);
+    out.botaoDigitar = !!painel.querySelector('button[onclick="abrirDigitarNotasSF(0)"]');
+    abrirDigitarNotasSF(0);
+    out.cola = window.__cola;
     return out;
   });
 
@@ -114,5 +118,8 @@ const FAKE = () => {
   ok(Math.abs(r.ler.media[1] - (9*10+10*20+8*34)/69) < 0.01 && Math.abs(r.ler.media[2] - (4*10+5*34)/69) < 0.01, 'média ponderada da Sala do Futuro ' + JSON.stringify(r.ler.media));
   ok(r.colunaMediaSF && r.avisoOrigem && r.sp2ForaDaSugestao && r.icone, 'painel: coluna da média da SF, aviso e 🏫; trazida fica fora da sugestão');
   ok(dialogos.some(d => /Pode cadastrar\?/.test(d)) && dialogos.some(d => /1 estudante\(s\) da Sala do Futuro sem par/.test(d)), 'confirmação antes de lançar e resumo da importação');
+  const c = r.cola;
+  ok(r.botaoDigitar && c && c.atividade === 'At1' && c.itens.map(i => i.numero + ':' + i.nome + '=' + i.nota).join('|') === '1:Ana Souza=8|2:Bruno Lima=5|3:FULANO NOVO=',
+    'painel de digitar: ordem e nº da Sala do Futuro, aluno sem par sem nota ' + JSON.stringify(c && c.itens));
   await b.close();
 })();

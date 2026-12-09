@@ -5398,6 +5398,7 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
     const mediasSF = mediasSalaFuturoDaTurma(turmaAtual, currentBimestreTrabalhos);
     const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
     const lancadas = grupos.map(colunaSalaFuturoLancada);
+    const podeDigitarSF = !!(window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function');
     const linhas = estudantes.map(e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
         const celulas = sug
@@ -5416,7 +5417,7 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
             ? `<input type="checkbox" class="no-print" ${lancadas[k] ? 'checked' : ''} onchange="marcarLancadoSalaFuturo(${k}, this.checked)" title="Marque quando já tiver lançado esta coluna na Sala do Futuro" style="margin:0; cursor:pointer;">`
             : '';
         return `<th title="${escapeHtmlColar(nome)}" style="border:1px solid #e3e8ef; padding:6px; max-width:180px;">
-            <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label><br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button></th>`;
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:${g.length ? 'pointer' : 'default'}; font-weight:bold;">${chave}<span style="${lancadas[k] ? 'opacity:0.5;' : ''}">${escapeHtmlColar(nome)}</span></label><br><button type="button" class="btn btn-xs btn-secondary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="copiarNotasSugestaoSalaFuturo(${k}, this)" title="Copiar as notas desta coluna, uma por linha, para colar na Sala do Futuro">📋 Copiar</button>${podeDigitarSF ? ` <button type="button" class="btn btn-xs btn-primary no-print" style="padding:1px 6px; font-size:10px; margin-top:3px;" onclick="abrirDigitarNotasSF(${k})" title="Abre a Sala do Futuro com estas notas num painel embaixo, na ordem da lista de lá, para você digitar">✍️ Digitar na SF</button>` : ''}</th>`;
     }).join('');
 
     const temDaSF = trabalhos.some(t => t.origemSalaFuturo);
@@ -5598,16 +5599,18 @@ function importarNotasSalaFuturo(pedido, tabela) {
     r.semEstudante = semNome.size;
     // Média ponderada da Sala do Futuro: soma(nota × peso) / soma(pesos); sem nota conta 0.
     const somaPesos = tabela.colunas.reduce((acc, c) => acc + (c.peso > 0 ? c.peso : 0), 0);
-    if (somaPesos > 0) {
+    {
         const porEstudante = {};
         (tabela.alunos || []).forEach(a => {
             const e = porNome[_normRobo(a.nome)];
             if (!e) return;
             const soma = tabela.colunas.reduce((acc, c, i) => acc + (c.peso > 0 && a.notas[i] != null ? a.notas[i] * c.peso : 0), 0);
-            porEstudante[String(e.id)] = Math.round(soma / somaPesos * 100) / 100;
+            if (somaPesos > 0) porEstudante[String(e.id)] = Math.round(soma / somaPesos * 100) / 100;
         });
         if (!data.mediasSalaFuturo) data.mediasSalaFuturo = {};
-        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas: tabela.colunas, porEstudante };
+        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas: tabela.colunas, porEstudante,
+            // ordem (e nº) da lista da Sala do Futuro, para o painel de digitar as notas
+            ordem: (tabela.alunos || []).map((a, i) => ({ nome: a.nome, numero: a.numero != null ? a.numero : i + 1 })) };
     }
     return r;
 }
@@ -5654,6 +5657,45 @@ function acompanharPedidosNotasSF() {
 }
 setTimeout(() => { verificarResultadosNotasSF(); if (pedidosNotasSFPendentes().length) acompanharPedidosNotasSF(); }, 25000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(verificarResultadosNotasSF, 2000); });
+
+// --- DIGITAR AS NOTAS NA SALA DO FUTURO (painel de consulta, app Android) ---
+// A Sala do Futuro recusa notas preenchidas por automação, então o professor digita. Para
+// ficar rápido, o app abre a Sala do Futuro com um painel embaixo: as notas sugeridas de uma
+// coluna, na ordem (e com o nº) da lista de lá — que o "🤖 Trazer notas" guarda. Sem essa
+// leitura, vai em ordem alfabética. O app só MOSTRA as notas; não toca nos campos.
+function itensDigitarNotasSF(coluna, turmaId, bim) {
+    const trabalhos = trabalhosPlanilhaTrabalhos();
+    const estudantes = estudantesPlanilhaTrabalhos();
+    const notaDe = e => {
+        const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
+        return sug ? formatarNotaSF(sug.notas[coluna]) : '';
+    };
+    const porNome = {};
+    estudantes.forEach(e => { porNome[_normRobo(e.nome_completo)] = e; });
+    const ordem = (mediasSalaFuturoDaTurma(turmaId, bim) || {}).ordem;
+    if (!ordem || !ordem.length) return { naOrdemSF: false, itens: estudantes.map(e => ({ numero: null, nome: e.nome_completo, nota: notaDe(e) })) };
+    const usados = new Set();
+    const itens = ordem.map(o => {
+        const e = porNome[_normRobo(o.nome)];
+        if (e) usados.add(e.id);
+        return { numero: o.numero, nome: e ? e.nome_completo : o.nome, nota: e ? notaDe(e) : '' };
+    });
+    estudantes.filter(e => !usados.has(e.id)).forEach(e => itens.push({ numero: null, nome: e.nome_completo + ' (não está na lista da SF)', nota: notaDe(e) }));
+    return { naOrdemSF: true, itens };
+}
+
+function abrirDigitarNotasSF(coluna) {
+    const turma = (data.turmas || []).find(t => String(t.id) === String(turmaAtual));
+    if (!turma) return;
+    const bim = currentBimestreTrabalhos;
+    const grupos = gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos());
+    const nomeAtiv = (((data.notasSFEnviadas || {})[`${turma.id}_${bim}`]) || [])[coluna] || nomeAtividadeSF(grupos[coluna] || [], coluna);
+    const r = itensDigitarNotasSF(coluna, turma.id, bim);
+    if (!r.naOrdemSF && !confirm('O painel vai em ordem alfabética: a ordem da lista da Sala do Futuro ainda não foi lida nesta turma (use "🤖 Trazer notas da Sala do Futuro" uma vez para ela vir com o nº de cada aluno).\n\nAbrir assim mesmo?')) return;
+    try {
+        window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: nomeAtiv, turma: `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim(), itens: r.itens }));
+    } catch (e) { alert('Atualize o app do EdiProf para usar o painel de digitar.'); }
+}
 
 // --- REGRAS DA SUGESTÃO (⚙ Ajustar regras) ---
 const NUMEROS_EXTENSO_SF = ['', 'Uma', 'Duas', 'Três', 'Quatro', 'Cinco', 'Seis'];

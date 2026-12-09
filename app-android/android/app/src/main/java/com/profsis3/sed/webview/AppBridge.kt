@@ -118,4 +118,12 @@ class AppBridge(private val activity: Activity) {
     /** Retratos de tela do robô (diagnóstico), para o EdiProf mandar ao banco. */
     @JavascriptInterface
     fun diagnosticosRoboSalaFuturo(): String = RoboSalaFuturo.diagnosticos(activity)
+
+    /** Abre a Sala do Futuro com o painel das notas de uma atividade, para o professor digitar. */
+    @JavascriptInterface
+    fun abrirColaNotasSalaFuturo(json: String) {
+        activity.runOnUiThread {
+            activity.startActivity(Intent(activity, SalaFuturoActivity::class.java).putExtra(SalaFuturoActivity.EXTRA_COLA, json))
+        }
+    }
 }
