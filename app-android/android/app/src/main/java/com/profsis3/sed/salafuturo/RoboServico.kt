@@ -40,6 +40,13 @@ class RoboServico : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACAO_CANCELAR) {
+            // Cancelar (painel): para só esta rodada; o robô segue ativo para os próximos disparos.
+            if (!rodando) return START_NOT_STICKY
+            RoboSalaFuturo.parar(this, true)
+            encerrar("⏹ Rodada cancelada pelo professor. O robô continua ativo para as próximas aulas.")
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACAO_PARAR) {
             RoboSalaFuturo.parar(this, true)
             RoboSalaFuturo.log(this, "Parado pelo professor (notificação).")
@@ -352,6 +359,7 @@ class RoboServico : Service() {
     companion object {
         private const val CANAL = "robo_sala_futuro_rodando"
         private const val ACAO_PARAR = "parar"
+        private const val ACAO_CANCELAR = "cancelar"
         private const val NOTIF_RODANDO = 7320
         private const val NOTIF_LOGIN = 7321
         private const val NOTIF_FIM = 7322
@@ -365,6 +373,12 @@ class RoboServico : Service() {
         fun parar(ctx: Context) {
             if (!rodando) return
             try { ctx.startService(Intent(ctx, RoboServico::class.java).setAction(ACAO_PARAR)) } catch (e: Exception) { }
+        }
+
+        /** Cancela só a rodada em andamento (sem pausar o robô). */
+        fun cancelar(ctx: Context) {
+            if (!rodando) return
+            try { ctx.startService(Intent(ctx, RoboServico::class.java).setAction(ACAO_CANCELAR)) } catch (e: Exception) { }
         }
 
         /** Começa uma rodada em segundo plano. */

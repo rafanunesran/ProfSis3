@@ -66,6 +66,10 @@ class AppBridge(private val activity: Activity) {
     @JavascriptInterface
     fun pausarRoboSalaFuturo(sim: Boolean) = RoboSalaFuturo.pausar(activity, sim)
 
+    /** Cancela só a rodada em andamento; o robô continua ativo. */
+    @JavascriptInterface
+    fun cancelarRodadaSalaFuturo() = com.profsis3.sed.salafuturo.RoboServico.cancelar(activity)
+
     @JavascriptInterface
     fun recomecarRoboSalaFuturo() { RoboSalaFuturo.recomecarHoje(activity); com.profsis3.sed.salafuturo.RoboSync.sincronizarTudo(activity) }
 

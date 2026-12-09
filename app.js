@@ -3358,6 +3358,7 @@ function renderPainelRobo() {
             ${e.pausado ? `<button class="btn btn-success" onclick="pausarRoboPainel(false)">▶️ Retomar</button>`
                         : `<button class="btn btn-warning" onclick="pausarRoboPainel(true)">⏸ Pausar robô</button>`}
             <button class="btn btn-primary" onclick="rodarRoboSalaFuturoAgora(); setTimeout(renderPainelRobo, 1500);" ${e.pausado || e.rodando ? 'disabled' : ''}>🤖 Lançar agora</button>
+            ${e.rodando && typeof window.EdiProfApp.cancelarRodadaSalaFuturo === 'function' ? `<button class="btn btn-danger" onclick="cancelarRodadaRoboPainel()" title="Para só o que está rodando agora; o robô continua ativo">⏹ Cancelar rodada</button>` : ''}
             <button class="btn btn-secondary" onclick="recomecarRoboPainel()" ${e.rodando ? 'disabled' : ''}>↺ Recomeçar hoje</button>
             <button class="btn btn-secondary" onclick="limparLogRoboPainel()">🧹 Limpar a tela</button>
         </div>
@@ -3395,6 +3396,10 @@ function renderPainelRobo() {
 function pausarRoboPainel(sim) {
     try { window.EdiProfApp.pausarRoboSalaFuturo(!!sim); } catch (x) { alert('Atualize o app.'); return; }
     setTimeout(renderPainelRobo, 600);
+}
+function cancelarRodadaRoboPainel() {
+    try { window.EdiProfApp.cancelarRodadaSalaFuturo(); } catch (x) { alert('Atualize o app.'); return; }
+    setTimeout(renderPainelRobo, 800);
 }
 function recomecarRoboPainel() {
     if (!confirm('Recomeçar as aulas de hoje?\n\nO robô vai esquecer o que já lançou hoje e lançar tudo de novo na próxima rodada (chamada e registro).\nNa chamada, se a Sala do Futuro mostrar que já foi lançada, ele não mexe.')) return;
