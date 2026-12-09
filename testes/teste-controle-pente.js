@@ -43,10 +43,21 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
       estudantes: [ { id:1, id_turma:500, nome_completo:'Ana Souza', status:'Ativo' } ],
       schoolGrade: [1,2,3,4,5].flatMap(d => [{ id:'a'+d, diaSemana:d, inicio:'07:00', fim:'07:50' }, { id:'b'+d, diaSemana:d, inicio:'07:50', fim:'08:40' }]),
       horariosAulas: [1,2,3,4,5].flatMap(d => [{ id_bloco:'a'+d, id_turma:500, tipo:'aula' }, { id_bloco:'b'+d, id_turma:501, tipo:'aula' }]),
-      controleAgenda: { checagemNotas: { datas: [], feitas: {}, bimestre: 'auto' }, pente: { ativo:true, cadaDias:7, dias:7, lancar:true } } });
+      controleAgenda: { checagemNotas: { datas: [], feitas: {}, bimestre: 'auto' }, pente: { ativo:true, horarios:[{ dia: new Date().getDay(), hora:'00:00' }], dias:7, lancar:true } } });
     currentUser = { uid:'p1', roboSalaFuturo:true };
     renderProfessorPanel();
     const out = {};
+    // horário marcado agora, para uma hora que já passou nesta semana: não dispara na hora
+    const cfg0 = data.controleAgenda.pente;
+    const salva = JSON.stringify(cfg0);
+    cfg0.horarios = []; cfg0.desde = 0;
+    localStorage.setItem('controle_aba', 'penteFino'); showScreen('controle');
+    document.getElementById('penteDiaSemana').value = String(new Date().getDay()); document.getElementById('penteHora').value = '00:00';
+    await adicionarHorarioPente();
+    await verificarAgendaControle();
+    out.naoDisparaNaHora = !window.__pedidos.some(x => x.tipo === 'pente');
+    out.proximo = /Próximo: \S+, \d\d\/\d\d às 00:00/.test(document.getElementById('controle').innerText);
+    Object.assign(data.controleAgenda.pente, JSON.parse(salva)); delete data.controleAgenda.pente.desde;
     const per = periodoPente(7);
     out.dias = per.dias;
 
@@ -54,6 +65,10 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     const ped = window.__pedidos.find(x => x.tipo === 'pente');
     out.pedido = ped && { datas: ped.datas, bases: per.bases };
     out.ultima = data.controleAgenda.pente.ultima === getTodayString();
+    // mesmo horário não roda duas vezes
+    const n0 = window.__pedidos.length; data.controlePente.fim = Date.now();
+    await verificarAgendaControle();
+    out.umaVez = window.__pedidos.length === n0; data.controlePente.fim = null;
     localStorage.setItem('controle_aba', 'penteFino');
     showScreen('controle');
     out.lendo = /lendo o relatório/.test(document.getElementById('controle').innerText);
@@ -90,8 +105,10 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   const ok = (c, m) => { console.log((c ? 'OK    ' : 'FALHOU') + ' ' + m); if (!c) process.exitCode = 1; };
   const { ult, pen, ant } = r.d;
   const idA = x => `${x}_a${new Date(x + 'T12:00:00').getDay()}_500`, idB = x => `${x}_b${new Date(x + 'T12:00:00').getDay()}_501`;
-  ok(r.pedido && JSON.stringify(r.pedido.datas) === JSON.stringify(r.pedido.bases) && r.pedido.datas.length >= 1 && r.ultima, 'frequência dispara o pente com uma Data Base por semana: ' + (r.pedido && r.pedido.datas));
+  ok(r.pedido && JSON.stringify(r.pedido.datas) === JSON.stringify(r.pedido.bases) && r.pedido.datas.length >= 1 && r.ultima, 'horário semanal (dia + hora) dispara o pente com uma Data Base por semana: ' + (r.pedido && r.pedido.datas));
   ok(r.lendo, 'aba mostra o robô lendo');
+  ok(r.naoDisparaNaHora && r.proximo, 'horário semanal novo não dispara por hora já passada; mostra o próximo (dia e hora)');
+  ok(r.umaVez, 'cada horário roda uma vez só');
   ok(r.total === r.dias.length * 2 + 1, 'uma linha por aula do relatório: ' + r.total);
   ok(JSON.stringify(r.faltasEdi) === JSON.stringify([`${pen}:${idA(pen)}:true/false`, `${ult}:${idA(ult)}:false/true`]), 'faltas casadas com a aula do Edi (dia, horário, turma): ' + r.faltasEdi);
   ok(r.naoNoEdi.length === 1 && /Geografia/.test(r.naoNoEdi[0]), 'disciplina que não está no Edi: ' + r.naoNoEdi);

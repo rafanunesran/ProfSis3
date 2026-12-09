@@ -13,7 +13,8 @@
 // marcadas como já feitas: o robô só mexe no que o relatório confirmou que falta.
 //
 // Dados:
-//   data.controleAgenda.pente (nuvem) { cadaDias, dias, lancar, ultima }
+//   data.controleAgenda.pente (nuvem) { horarios:[{dia,hora}], dias, lancar, ativo, ultima, ultimaEm, desde }
+//   horarios: dias da semana e hora em que roda sozinho (ex.: segunda 11:00, terça 15:00).
 //   data.controlePente (deste aparelho) { id, aparelho, inicio, fim, bases, resultado, lancados, erro }
 
 const PENTE_MAX_DIAS = 30; // o app guarda as marcas de "feito" por 30 dias
@@ -23,7 +24,8 @@ function _cfgPente() {
     const a = data.controleAgenda;
     if (!a.pente || typeof a.pente !== 'object') a.pente = {};
     const c = a.pente;
-    c.cadaDias = Math.min(30, Math.max(1, parseInt(c.cadaDias) || 7));
+    if (!Array.isArray(c.horarios)) c.horarios = [];
+    c.horarios = c.horarios.filter(h => h && h.dia >= 0 && h.dia <= 6 && /^\d{2}:\d{2}$/.test(h.hora));
     c.dias = Math.min(PENTE_MAX_DIAS, Math.max(1, parseInt(c.dias) || 7));
     if (c.lancar === undefined) c.lancar = true;
     if (c.ativo === undefined) c.ativo = false;
@@ -74,6 +76,7 @@ async function iniciarPente(origem) {
     const pedido = { id, tipo: 'pente', controle: id, turmaId: 'pente', turma: 'Pente fino', disciplina: '', bimestre: '', datas: per.bases };
     data.controlePente = { id, aparelho: _aparelhoControle(), origem, inicio: Date.now(), fim: null, bases: per.bases, dias: per.dias, lancar: cfg.lancar };
     cfg.ultima = _hojeControle();
+    cfg.ultimaEm = Date.now();
     if (!_enviarControle(pedido)) { data.controlePente.fim = Date.now(); data.controlePente.erro = 'O app não aceitou o pedido (atualize o app).'; }
     await persistirDados();
     if (typeof acompanharPedidosNotasSF === 'function') acompanharPedidosNotasSF();
@@ -223,21 +226,61 @@ async function verificarAgendaPente() {
     if (!controleDisponivel() || !controleNoApp() || !data || !window.dadosCarregados) return;
     const cfg = _cfgPente();
     if (!cfg.ativo || rodadaPenteAtiva()) return;
-    const hoje = _hojeControle();
-    if (cfg.ultima) {
-        const dif = Math.round((new Date(hoje + 'T12:00:00') - new Date(cfg.ultima + 'T12:00:00')) / 86400000);
-        if (dif < cfg.cadaDias) return;
-    }
+    const agora = Date.now();
+    const ult = ultimoHorarioPente(cfg, agora);
+    // Roda uma vez por horário vencido; o que venceu há mais de um dia (app fechado) não acumula.
+    if (!ult || ult <= Math.max(cfg.ultimaEm || 0, cfg.desde || 0) || agora - ult > 24 * 3600 * 1000) return;
     await iniciarPente('agendada');
+}
+
+const DIAS_SEMANA_PENTE = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
+// Última (ou próxima) vez de cada horário semanal, em ms.
+function _ocorrenciaPente(h, agora, proxima) {
+    const [hh, mm] = h.hora.split(':').map(Number);
+    const d = new Date(agora);
+    d.setHours(hh, mm, 0, 0);
+    let dif = h.dia - d.getDay();
+    if (proxima) { if (dif < 0 || (dif === 0 && d.getTime() <= agora)) dif += 7; }
+    else { if (dif > 0 || (dif === 0 && d.getTime() > agora)) dif -= 7; }
+    d.setDate(d.getDate() + dif);
+    return d.getTime();
+}
+function ultimoHorarioPente(cfg, agora) {
+    return cfg.horarios.length ? Math.max(...cfg.horarios.map(h => _ocorrenciaPente(h, agora, false))) : 0;
+}
+function proximoHorarioPente(cfg, agora) {
+    return cfg.horarios.length ? Math.min(...cfg.horarios.map(h => _ocorrenciaPente(h, agora, true))) : 0;
+}
+
+async function adicionarHorarioPente() {
+    const dia = parseInt((document.getElementById('penteDiaSemana') || {}).value);
+    const hora = (document.getElementById('penteHora') || {}).value;
+    if (!(dia >= 0 && dia <= 6) || !/^\d{2}:\d{2}$/.test(hora || '')) return alert('Escolha o dia da semana e a hora.');
+    const cfg = _cfgPente();
+    if (!cfg.horarios.some(h => h.dia === dia && h.hora === hora)) cfg.horarios.push({ dia, hora });
+    cfg.horarios.sort((a, b) => (a.dia - b.dia) || a.hora.localeCompare(b.hora));
+    cfg.ativo = true;
+    cfg.desde = Date.now(); // não roda na hora por um horário que já passou nesta semana
+    await persistirDados();
+    rerenderControle();
+}
+
+async function removerHorarioPente(i) {
+    const cfg = _cfgPente();
+    cfg.horarios.splice(i, 1);
+    await persistirDados();
+    rerenderControle();
 }
 
 async function salvarCfgPente() {
     const cfg = _cfgPente();
     const v = id => (document.getElementById(id) || {}).value;
-    cfg.cadaDias = Math.min(30, Math.max(1, parseInt(v('penteCada')) || 7));
     cfg.dias = Math.min(PENTE_MAX_DIAS, Math.max(1, parseInt(v('penteDias')) || 7));
     cfg.lancar = !!(document.getElementById('penteLancar') || {}).checked;
-    cfg.ativo = !!(document.getElementById('penteAtivo') || {}).checked;
+    const ativo = !!(document.getElementById('penteAtivo') || {}).checked;
+    if (ativo && !cfg.ativo) cfg.desde = Date.now();
+    cfg.ativo = ativo;
     await persistirDados();
     rerenderControle();
 }
@@ -258,9 +301,11 @@ function htmlMacroPente() {
     const noApp = controleNoApp();
     const r = rodadaPente();
     const ativa = rodadaPenteAtiva();
-    const proxima = cfg.ativo
-        ? (cfg.ultima ? (() => { const d = new Date(cfg.ultima + 'T12:00:00'); d.setDate(d.getDate() + cfg.cadaDias); return _isoPente(d); })() : _hojeControle())
-        : null;
+    const proxima = cfg.ativo && cfg.horarios.length ? new Date(proximoHorarioPente(cfg, Date.now())) : null;
+    const textoProxima = proxima ? `${DIAS_SEMANA_PENTE[proxima.getDay()].toLowerCase()}, ${proxima.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${proxima.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '';
+    const chips = cfg.horarios.length
+        ? cfg.horarios.map((h, i) => `<span style="${_ESTILO_CHIP_CTL} background:#ebf4ff; color:#2b6cb0; margin:2px;">🕒 ${DIAS_SEMANA_PENTE[h.dia]} ${h.hora} <a href="#" onclick="removerHorarioPente(${i}); return false;" title="Tirar este horário" style="color:inherit; text-decoration:none; margin-left:4px;">✕</a></span>`).join('')
+        : '<span style="font-size:12px; color:#7a869a;">Nenhum horário marcado.</span>';
 
     let estado = '';
     if (ativa) estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ O robô está lendo o relatório da Sala do Futuro (${ativa.bases.length} semana(s) por turma). ${ativa.aparelho === _aparelhoControle() ? '' : '(em outro aparelho)'}</div>`;
@@ -313,15 +358,22 @@ function htmlMacroPente() {
     return `
         <p style="font-size:12px; color:#5f6b7f; margin:0 0 10px;">O robô abre o relatório <em>Frequência e Registro de Aulas</em> da Sala do Futuro de cada turma e confere os últimos dias. O que faltar numa aula da sua grade ele lança com a regra de sempre (faltosos e conteúdo do registro), de forma retroativa. Ele só lê o relatório; só lança o que o relatório mostrou que falta.</p>
         <div class="no-print" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13px;">
-            <label style="display:flex; align-items:center; gap:4px;"><input type="checkbox" id="penteAtivo" ${cfg.ativo ? 'checked' : ''} onchange="salvarCfgPente()" style="margin:0;"> Rodar sozinho a cada</label>
-            <input type="number" id="penteCada" min="1" max="30" value="${cfg.cadaDias}" onchange="salvarCfgPente()" style="width:64px;"> dia(s),
-            <span>conferindo os últimos</span>
+            <label style="display:flex; align-items:center; gap:4px;"><input type="checkbox" id="penteAtivo" ${cfg.ativo ? 'checked' : ''} onchange="salvarCfgPente()" style="margin:0;"> Rodar sozinho toda semana:</label>
+            ${chips}
+        </div>
+        <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:13px; margin-top:6px;">
+            <select id="penteDiaSemana" style="max-width:140px;">${[1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}">${DIAS_SEMANA_PENTE[d]}</option>`).join('')}</select>
+            <input type="time" id="penteHora" value="11:00" style="max-width:120px;">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="adicionarHorarioPente()">+ Horário</button>
+        </div>
+        <div class="no-print" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13px; margin-top:6px;">
+            <span>Conferir os últimos</span>
             <input type="number" id="penteDias" min="1" max="${PENTE_MAX_DIAS}" value="${cfg.dias}" onchange="salvarCfgPente()" style="width:64px;"> dia(s)
             <label style="display:flex; align-items:center; gap:4px;"><input type="checkbox" id="penteLancar" ${cfg.lancar ? 'checked' : ''} onchange="salvarCfgPente()" style="margin:0;"> lançar o que faltar</label>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
             ${noApp ? `<button type="button" class="btn btn-sm btn-primary" onclick="rodarPenteAgora()" ${ativa ? 'disabled' : ''}>▶ Rodar agora</button>` : ''}
-            <span style="font-size:12px; color:#5f6b7f;">${cfg.ativo ? `Próximo: ${_dataBR(proxima)} (quando o EdiProf estiver aberto no app).` : 'Automático desligado.'}${cfg.ultima ? ` Último: ${_dataBR(cfg.ultima)}.` : ''}</span>
+            <span style="font-size:12px; color:#5f6b7f;">${proxima ? `Próximo: ${textoProxima} (o EdiProf precisa estar aberto no app nessa hora, ou ser aberto até o fim do dia).` : cfg.ativo ? 'Marque um dia e hora para rodar sozinho.' : 'Automático desligado.'}${cfg.ultima ? ` Último: ${_dataBR(cfg.ultima)}.` : ''}</span>
         </div>
         ${estado}
         ${relatorio}`;

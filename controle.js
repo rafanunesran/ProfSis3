@@ -351,7 +351,7 @@ async function verificarAgendaControle() {
 }
 
 setTimeout(verificarAgendaControle, 40000);
-setInterval(verificarAgendaControle, 30 * 60 * 1000);
+setInterval(verificarAgendaControle, 5 * 60 * 1000); // o Pente diário tem hora marcada
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(verificarAgendaControle, 5000); });
 
 // ---------------------------------------------------------------- agenda (datas)
