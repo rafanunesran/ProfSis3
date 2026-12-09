@@ -323,7 +323,8 @@ class RoboServico : Service() {
         @JavascriptInterface fun concluirNotas(id: String, resultado: String) =
             RoboSalaFuturo.concluirNotas(this@RoboServico, id, resultado)
         @JavascriptInterface fun terminou(resumo: String) {
-            if (!resumo.contains("falha")) RoboSync.guardarErro(this@RoboServico, null)
+            if (resumo.startsWith("✅")) RoboSync.guardarErro(this@RoboServico, null)
+            else if (resumo.contains("uma sessão por vez")) RoboSync.guardarErro(this@RoboServico, "Sala do Futuro sem a lista de turmas neste aparelho (a sessão do gov.br parece estar no outro aparelho)")
             handler.post { encerrar(resumo.ifBlank { "Rodada terminou." }) }
         }
     }

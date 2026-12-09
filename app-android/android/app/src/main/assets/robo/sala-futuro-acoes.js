@@ -32,14 +32,25 @@
     var esperas = 0;
     var pausa = 0; // passos de espera depois de escolher data ou horário
     var abriuHorarios = false;
+    var SESSAO_RUIM = 'A Sala do Futuro abriu, mas não mandou a lista de turmas neste aparelho (a turma existe). Provável: você entrou no gov.br em outro aparelho depois deste, e a Sala do Futuro só mantém uma sessão por vez. Entre de novo na Sala do Futuro por este aparelho, ou deixe o outro lançar.';
+    function sessaoRuim(erro) { return String(erro).indexOf(SESSAO_RUIM) === 0; }
+    function encerrarPorSessao(erro) {
+        log('⛔ Rodada parada: ' + SESSAO_RUIM);
+        clearInterval(timer); sessionStorage.removeItem(CHAVE);
+        app('terminou', '⚠️ ' + SESSAO_RUIM);
+    }
     function esperar(motivo) {
         esperas++;
         if (esperas > 10) {
             // "Turma não encontrada" com a lista vazia quase sempre é a página que não carregou
             // (conexão ou sessão), não a turma. Diz isso, para não parecer que a turma não existe.
             var corpo = norm(document.body ? document.body.innerText : '');
-            if (corpo.indexOf('CONEXAO FALHOU') >= 0) throw 'A Sala do Futuro mostrou "Sua conexão falhou" e não carregou a lista de turmas (a turma existe; é a conexão ou a sessão deste aparelho). ' + motivo;
-            if (/não encontrada/.test(motivo) && /(linhas: \)|itens na página: 0)/.test(motivo)) throw 'A lista de turmas da Sala do Futuro não carregou neste aparelho (veio vazia). ' + motivo;
+            // Lista vazia: a página abriu, mas a Sala do Futuro não mandou as turmas. Visto em
+            // 09/12: acontece no aparelho que NÃO foi o último a entrar no gov.br (a Sala do
+            // Futuro parece manter uma sessão por vez). Para a rodada, para o outro aparelho
+            // (ou um novo login aqui) resolver, em vez de errar turma por turma.
+            if (corpo.indexOf('CONEXAO FALHOU') >= 0) throw SESSAO_RUIM + ' A Sala do Futuro mostrou "Sua conexão falhou". ' + motivo;
+            if (/não encontrada/.test(motivo) && /(linhas: \)|itens na página: 0)/.test(motivo)) throw SESSAO_RUIM + ' ' + motivo;
             throw motivo;
         }
         return 'andando';
@@ -797,12 +808,13 @@
         } catch (erro) {
             diagnostico('erro: ' + erro);
             var jaSalvou = s.salvouCad || s.salvouNotas;
-            if (!s.repetiu && !jaSalvou && String(erro).indexOf('Não sei qual turma') < 0 && String(erro).indexOf('engajamento') < 0) {
+            if (!s.repetiu && !jaSalvou && !sessaoRuim(erro) && String(erro).indexOf('Não sei qual turma') < 0 && String(erro).indexOf('engajamento') < 0) {
                 log('↻ notas ' + j.turma + ': ' + erro + ' Recarregando para tentar de novo.');
                 s = { atual: s.atual, tentativas: 0, falhas: s.falhas, repetiu: true };
                 salvarEstado(s); esperas = 0; irParaHome();
                 return;
             }
+            if (sessaoRuim(erro)) { log('❌ notas ' + j.turma + ': ' + erro); encerrarPorSessao(erro); return; }
             app('concluirNotas', j.id, JSON.stringify({ ok: false, erro: String(erro) }));
             log('❌ notas ' + j.turma + ': ' + erro);
             s = { falhas: s.falhas };
@@ -855,7 +867,7 @@
             // 1º erro: recarrega (volta ao início do Diário) e refaz a parte do zero. Não refaz
             // o registro depois de já ter clicado em Salvar (poderia duplicar), nem quando a
             // turma é ambígua (recarregar não resolve).
-            var podeRepetir = !s.repetiu && !(parte === 'registro' && s.salvou) && String(erro).indexOf('Não sei qual turma') < 0;
+            var podeRepetir = !s.repetiu && !sessaoRuim(erro) && !(parte === 'registro' && s.salvou) && String(erro).indexOf('Não sei qual turma') < 0;
             if (podeRepetir) {
                 log('↻ ' + parte + ' ' + t.turma + ' ' + t.inicio + ': ' + erro + ' Recarregando para tentar de novo.');
                 s = { atual: s.atual, tentativas: 0, falhas: s.falhas, repetiu: true };
@@ -867,6 +879,7 @@
             s.falhas[t.id + ':' + parte] = String(erro);
             app('falhou', t.id, parte, String(erro));
             log('❌ ' + parte + ' ' + t.turma + ' ' + t.inicio + ': ' + erro);
+            if (sessaoRuim(erro)) { encerrarPorSessao(erro); return; }
             s = { falhas: s.falhas };
         }
         salvarEstado(s);
