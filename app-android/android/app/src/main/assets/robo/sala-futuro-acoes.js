@@ -805,6 +805,13 @@
         var tarefas = [];
         try { tarefas = JSON.parse(app('tarefas') || '[]'); } catch (e) { }
         var s = estado();
+        // Pedido de notas (o professor tocou num botão e está esperando) vem antes das aulas.
+        // Se uma aula estiver no meio, termina ela primeiro.
+        if (!s.atual || String(s.atual).indexOf('notas:') === 0) {
+            var pedidosAntes = [];
+            try { pedidosAntes = JSON.parse(app('notas') || '[]'); } catch (e) { }
+            if (pedidosAntes.length) { passoPedidoNotas(pedidosAntes[0], s); return; }
+        }
         // Próxima parte pendente: primeiro a chamada, depois o registro de cada aula.
         var t = null, parte = null, falhas = s.falhas || {};
         for (var i = 0; i < tarefas.length && !t; i++) {

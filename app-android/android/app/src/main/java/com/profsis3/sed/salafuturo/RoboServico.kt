@@ -47,11 +47,21 @@ class RoboServico : Service() {
             return START_NOT_STICKY
         }
         iniciarPrimeiroPlano("Conferindo os outros aparelhos…")
-        if (webView != null || preparando) return START_NOT_STICKY // já rodando
+        // Já rodando: o pedido novo entra na fila desta rodada. Se a preparação ficou presa
+        // (rede sem resposta) por mais de 90 s, recomeça em vez de ignorar o pedido.
+        if (preparando && System.currentTimeMillis() - preparandoDesde > 90_000) {
+            RoboSalaFuturo.log(this, "Preparação anterior travou; recomeçando.")
+            preparando = false
+        }
+        if (webView != null || preparando) {
+            RoboSalaFuturo.log(this, "Robô já está rodando neste aparelho; o pedido novo entra nesta rodada.")
+            return START_NOT_STICKY
+        }
         RoboSalaFuturo.parar(this, false)
         if (RoboSalaFuturo.pausado(this)) { encerrar("⏸ Robô pausado. Retome no painel do robô (Perfil do EdiProf)."); return START_NOT_STICKY }
         rodando = true
         preparando = true
+        preparandoDesde = System.currentTimeMillis()
         // Antes de abrir a Sala do Futuro: traz o que os outros aparelhos já lançaram e pega a
         // vez (trava na nuvem). Rede fora da thread principal.
         val app = applicationContext
@@ -65,6 +75,7 @@ class RoboServico : Service() {
     }
 
     private var preparando = false
+    private var preparandoDesde = 0L
     private var temTrava = false
 
     private fun comecar(vez: RoboSync.Vez?) {

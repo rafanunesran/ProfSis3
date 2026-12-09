@@ -5591,7 +5591,13 @@ function _diaUtilRoboNotas() {
 }
 
 function _enviarPedidoNotasSF(pedido) {
+    // Robô pausado neste aparelho: o pedido ficaria parado. O toque do professor no botão vale
+    // como "retomar", mas só depois de perguntar.
+    let pausado = false;
+    try { pausado = !!JSON.parse(window.EdiProfApp.estadoRoboSalaFuturo() || '{}').pausado; } catch (e) { }
+    if (pausado && !confirm('O robô está PAUSADO neste aparelho, então o pedido ficaria parado.\n\nRetomar o robô agora para ele fazer este pedido?')) return false;
     try { window.EdiProfApp.pedirNotasSalaFuturo(JSON.stringify(pedido)); } catch (e) { alert('Atualize o app do EdiProf para usar o robô de notas.'); return false; }
+    if (pausado) { try { window.EdiProfApp.pausarRoboSalaFuturo(false); } catch (e) { } }
     acompanharPedidosNotasSF();
     if (typeof renderTrabalhos === 'function') renderTrabalhos();
     return true;
