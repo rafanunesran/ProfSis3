@@ -132,6 +132,29 @@ object RoboSalaFuturo {
         prefs(ctx).edit().putString("feitos_em", em.toString()).putString("feitos_fila", fila.toString()).apply()
     }
 
+    /**
+     * Marcas feitas antes da sincronização existir (ou sem hora): sobem uma vez, com hora
+     * baixa, para que qualquer ação mais nova em outro aparelho continue valendo.
+     */
+    @Synchronized fun subirFeitosAntigos(ctx: Context) {
+        if (prefs(ctx).getBoolean("feitos_antigos_subidos", false)) return
+        val f = feitos(ctx)
+        val em = feitosEm(ctx)
+        val fila = feitosParaEnviar(ctx)
+        val por = RoboSync.nome(ctx)
+        f.keys().forEach { id ->
+            val aula = f.optJSONObject(id) ?: return@forEach
+            aula.keys().forEach { parte ->
+                if (aula.optBoolean(parte) && !em.has("$id:$parte")) {
+                    em.put("$id:$parte", JSONObject().put("v", true).put("em", 2L).put("por", por))
+                    fila.put(JSONObject().put("id", id).put("parte", parte).put("v", true).put("em", 2L).put("por", por))
+                }
+            }
+        }
+        prefs(ctx).edit().putString("feitos_em", em.toString()).putString("feitos_fila", fila.toString())
+            .putBoolean("feitos_antigos_subidos", true).apply()
+    }
+
     @Synchronized fun feitosParaEnviar(ctx: Context): JSONArray =
         try { JSONArray(prefs(ctx).getString("feitos_fila", "[]")) } catch (e: Exception) { JSONArray() }
 
@@ -265,9 +288,12 @@ object RoboSalaFuturo {
     /** Pausa geral (painel do robô): nenhum alarme nem botão lança até retomar. */
     fun pausado(ctx: Context) = prefs(ctx).getBoolean("pausado", false)
     fun pausar(ctx: Context, sim: Boolean) {
-        prefs(ctx).edit().putBoolean("pausado", sim).apply()
+        val ed = prefs(ctx).edit().putBoolean("pausado", sim)
+        if (!sim) ed.putBoolean("parado", false)
+        ed.apply()
         log(ctx, if (sim) "⏸ Robô pausado pelo professor." else "▶️ Robô retomado pelo professor.")
-        if (sim) RoboServico.parar(ctx) else agendarProximo(ctx)
+        // Retomar já lança o que estava esperando (pedido de notas, aula vencida).
+        if (sim) RoboServico.parar(ctx) else disparar(ctx)
     }
 
     /** Recomeçar: esquece as marcas de feito de HOJE, para a próxima rodada refazer tudo. */
@@ -412,7 +438,8 @@ object RoboSalaFuturo {
 
     /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
     fun disparar(ctx: Context) {
-        if (parado(ctx) || !temTrabalho(ctx)) { agendarProximo(ctx); return }
+        // O ⛔ da notificação para só a rodada em curso; quem segura os próximos é a pausa.
+        if (pausado(ctx) || !temTrabalho(ctx)) { agendarProximo(ctx); return }
         try {
             RoboServico.iniciar(ctx)
         } catch (e: Exception) {
