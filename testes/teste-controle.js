@@ -92,6 +92,12 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     window.__pedidos = [];
     await verificarAgendaControle();
     out.naoRepete = window.__pedidos.length === 0;
+    // Sincronia entre aparelhos: o andamento e o relatório vão na nuvem; a leitura da Sala do
+    // Futuro (pessoal) junta turma por turma e vale a mais nova.
+    out.naNuvem = ['controleAgenda', 'controleRodada', 'controlePente', 'notasSFCadastradas', 'notasSFEnviadas'].every(k => CAMPOS_NUVEM.includes(k));
+    const alvo = { mediasSalaFuturo: { '500_4': { em: 10 }, '600_4': { em: 50 } } };
+    unirCamadaPessoal(alvo, { mediasSalaFuturo: { '500_4': { em: 20 }, '600_4': { em: 40 }, '700_4': { em: 1 } } });
+    out.medias = JSON.stringify(alvo.mediasSalaFuturo);
     return out;
   });
 
@@ -110,6 +116,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.cola === '8º C|Prova|4' && r.contextoVoltou, 'ícone abre o Lançar Nota da turma certa e não mexe na turma aberta: ' + r.cola);
   ok(r.manual, '"já lancei" marca a coluna');
   ok(r.naoRepete, 'data já feita não dispara de novo');
+  ok(r.naNuvem && r.medias === '{"500_4":{"em":20},"600_4":{"em":50},"700_4":{"em":1}}', 'sincronia: Controle na nuvem; leitura da SF junta por turma, a mais nova vale ' + r.medias);
   ok(!dialogos.some(d => /Notas da Sala do Futuro \(/.test(d)) && dialogos.some(d => /Checagem de notas \(4º bimestre\) terminou/.test(d) && /1 turma\(s\) com notas para você lançar/.test(d)),
     'sem aviso por turma; um resumo no fim: ' + JSON.stringify(dialogos));
   await b.close();

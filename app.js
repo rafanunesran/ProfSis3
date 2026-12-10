@@ -1013,7 +1013,8 @@ async function confirmarAssumirTerminal(botao) {
 const RENDER_SINCRONIZAVEL = {
     dashboard: () => renderDashboard(), turmas: () => renderTurmas(), tutoria: () => renderTutoria(),
     registrosProfessor: () => renderRegistrosProfessor(), registrosGestor: () => renderRegistrosGestor(),
-    ocorrenciasGestor: () => renderOcorrenciasGestor(), tutoriasGestor: () => renderTutoriasGestor()
+    ocorrenciasGestor: () => renderOcorrenciasGestor(), tutoriasGestor: () => renderTutoriasGestor(),
+    controle: () => { if (typeof renderControle === 'function') renderControle(); }
 };
 let _timerTelaSincronizada = null;
 function atualizarTelaAposSincronizar() {

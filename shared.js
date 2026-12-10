@@ -246,6 +246,8 @@ const CAMPOS_NUVEM = [
     'presencaMinima',          // % mínima de presença da escola (Faltoso A), definida pela gestão
     'configNotasSalaFuturo',   // regras da sugestão de notas (aba Trabalhos) que o professor escolheu
     'controleAgenda',          // datas das checagens da página Controle (só datas e bimestre)
+    'controleRodada', 'controlePente', // andamento e relatório das macros do Controle (turma, disciplina, dia; sem estudante)
+    'notasSFEnviadas', 'notasSFCadastradas', // nomes das atividades cadastradas na Sala do Futuro, por turma
     'avaliacoesGestor',        // a DEFINIÇÃO da avaliação; as notas são pessoais
     'mapeamentos',             // só {id_turma, linhas, colunas, assentos:{"3-2": idEstudante}}
     'googleCalendar', 'escolaUF', 'escolaCidade'
@@ -282,11 +284,18 @@ function dividirDados(dados) {
 // transição os dois documentos são cópias completas, e deixar o lado local sobrescrever
 // tudo faria o professor que usou outro aparelho ontem ver a turma de anteontem.
 function juntarDados(local, nuvem) {
-    return Object.assign({},
+    const junto = Object.assign({},
         getInitialData(),
         dividirDados(nuvem || {}).nuvem,
         dividirDados(local || {}).local);
+    // Campos que passaram de "só no aparelho" para a nuvem (10/12/2026): enquanto a nuvem
+    // ainda não os tem, vale a cópia que estava no aparelho (senão sumiriam na abertura).
+    CAMPOS_MOVIDOS_PARA_NUVEM.forEach(k => {
+        if (local && local[k] !== undefined && (!nuvem || _semConteudo(nuvem[k]))) junto[k] = local[k];
+    });
+    return junto;
 }
+const CAMPOS_MOVIDOS_PARA_NUVEM = ['controleRodada', 'controlePente', 'notasSFEnviadas', 'notasSFCadastradas'];
 
 // "Vazio" para efeito de remontagem: nada que o professor tenha escrito. Um array
 // sem itens, um objeto sem chaves e uma string em branco contam como ausência.
@@ -521,6 +530,19 @@ function unirCamadaPessoal(alvo, vindo) {
         // Campo solto (objeto, configuração): só preenche o que aqui está vazio.
         if (_semConteudo(alvo[chave]) && !_semConteudo(lista)) {
             alvo[chave] = lista; por[chave] = 1; total++;
+            return;
+        }
+        // Objeto de entradas com hora (ex.: mediasSalaFuturo["turma_bim"] = { em, ... }):
+        // junta entrada por entrada e vale a mais nova. Antes, depois de o aparelho ter
+        // qualquer entrada, o que outro aparelho lia na Sala do Futuro nunca chegava aqui.
+        if (lista && typeof lista === 'object' && alvo[chave] && typeof alvo[chave] === 'object') {
+            let n = 0;
+            Object.keys(lista).forEach(k => {
+                const v = lista[k], a = alvo[chave][k];
+                if (!v || typeof v !== 'object' || typeof v.em !== 'number') return;
+                if (!a || typeof a.em !== 'number' || v.em > a.em) { alvo[chave][k] = v; n++; }
+            });
+            if (n) { por[chave] = n; total += n; }
         }
     });
     return { por: por, total: total };
