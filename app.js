@@ -5883,8 +5883,16 @@ function importarNotasSalaFuturo(pedido, tabela) {
         const colunas = tabela.colunas.map((c, i) => Object.assign({}, c, {
             faltando: conferidos.filter(a => a.notas[i] === null || a.notas[i] === undefined).length
         }));
+        // Fechamento (média calculada e salva na Sala do Futuro): só para a página Controle.
+        let fechamento = null;
+        if (tabela.fechamento) {
+            const comMedia = conferidos.filter(a => a.media !== null && a.media !== undefined);
+            fechamento = { coluna: !!tabela.fechamento.coluna, faltando: conferidos.length - comMedia.length,
+                naoInteiras: comMedia.filter(a => Math.abs(a.media - Math.round(a.media)) > 1e-9).length };
+            fechamento.feito = fechamento.coluna && fechamento.faltando === 0 && conferidos.length > 0;
+        }
         if (!data.mediasSalaFuturo) data.mediasSalaFuturo = {};
-        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas, porEstudante,
+        data.mediasSalaFuturo[`${turmaId}_${bim}`] = { em: Date.now(), colunas, porEstudante, fechamento,
             // ordem (e nº) da lista da Sala do Futuro, para o painel de digitar as notas
             ordem: (tabela.alunos || []).map((a, i) => ({ nome: a.nome, numero: a.numero != null ? a.numero : i + 1 })) };
     }
@@ -6021,7 +6029,7 @@ function itensDigitarNotasSF(coluna, turmaId, bim) {
     const estudantes = estudantesPlanilhaTrabalhos();
     const notaDe = e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
-        return sug ? formatarNotaSF(sug.notas[coluna]) : '';
+        return sug ? formatarNotaSF(coluna === 'media' ? sug.alvo : sug.notas[coluna]) : '';
     };
     const porNome = {};
     estudantes.forEach(e => { porNome[_normRobo(e.nome_completo)] = e; });

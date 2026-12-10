@@ -155,7 +155,10 @@ function situacaoNotasTurma(turmaId, bim) {
                 nomeNaSF: errados[k] && errados[k].naLeitura ? errados[k].de : null,
                 lancada: manual || (cadastrada && faltando === 0 && leituraValida) });
         });
-        return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null };
+        const fm = ((_agendaChecagemNotas().fechamentoManual) || {})[chave];
+        const lidoF = lidas && lidas.fechamento ? lidas.fechamento : null;
+        const fechamento = { lido: lidoF, manual: !!fm, feito: !!fm || !!(lidoF && lidoF.feito) };
+        return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null, fechamento };
     });
 }
 
@@ -364,7 +367,7 @@ async function avancarChecagemNotas() {
 }
 
 function resumoChecagemNotas(bim) {
-    const out = { turmas: 0, aLancar: 0, naoCadastradas: 0, erros: 0 };
+    const out = { turmas: 0, aLancar: 0, naoCadastradas: 0, erros: 0, semFechamento: 0 };
     const r = rodadaControle();
     turmasChecadas().forEach(t => {
         const s = situacaoNotasTurma(t.id, bim);
@@ -372,6 +375,7 @@ function resumoChecagemNotas(bim) {
         out.turmas++;
         if (s.colunas.some(c => !c.cadastrada)) out.naoCadastradas++;
         else if (s.colunas.some(c => !c.lancada)) out.aLancar++;
+        else if (s.fechamento.lido && !s.fechamento.feito) out.semFechamento++;
         const tr = r && r.bim === bim ? r.turmas[String(t.id)] : null;
         if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro' || tr.renomear === 'erro')) out.erros++;
     });
@@ -384,6 +388,7 @@ function avisarFimChecagemNotas(r) {
     const partes = [];
     if (s.aLancar) partes.push(`${s.aLancar} turma(s) com notas para você lançar`);
     if (s.naoCadastradas) partes.push(`${s.naoCadastradas} turma(s) com atividade ainda não cadastrada`);
+    if (s.semFechamento) partes.push(`${s.semFechamento} turma(s) com notas lançadas e o fechamento (média) por calcular`);
     if (s.erros) partes.push(`${s.erros} turma(s) com erro do robô`);
     const msg = `Checagem de notas (${r.bim}º bimestre) terminou.\n\n` + (partes.length ? partes.join('\n') : 'Tudo cadastrado e lançado. 🎉');
     const naTela = document.getElementById('controle') && document.getElementById('controle').classList.contains('active');
@@ -474,6 +479,52 @@ async function abrirTurmaTrabalhosControle(turmaId, bim) {
     mostrarSugestaoSalaFuturo = true;
     const botao = document.querySelector('#turmaDetalhe nav button[onclick*="\'trabalhos\'"]');
     if (botao) botao.click(); else showTurmaTab('trabalhos');
+}
+
+// ---------------------------------------------------------------- fechamento
+// "Fechamento calculado" (só controle): o robô vê na leitura se a média do bimestre já foi
+// calculada e salva na Sala do Futuro (coluna med.Nota em Notas e Edição). O ícone abre Notas
+// e Edição da turma no app, com a Média SF do EdiProf ao lado de cada campo de média: o
+// professor clica "Calcular Média", arredonda e "Salvar Média". O robô não fecha nada.
+function abrirFechamentoControle(turmaId, bim) {
+    comTurmaControle(turmaId, bim, () => {
+        const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
+        if (!turma) return;
+        const r = itensDigitarNotasSF('media', turma.id, bim);
+        const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
+        if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
+            try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: '__fechamento__', turma: nomeTurma, turmaNome: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim, itens: r.itens })); return; } catch (e) { }
+        }
+        abrirJanelaDigitarNotasSF('Fechamento: Média SF', nomeTurma, r.itens);
+    });
+}
+
+async function marcarFechamentoControle(turmaId, bim, marcado) {
+    const c = _agendaChecagemNotas();
+    if (!c.fechamentoManual) c.fechamentoManual = {};
+    const chave = `${turmaId}_${bim}`;
+    if (marcado) c.fechamentoManual[chave] = Date.now(); else delete c.fechamentoManual[chave];
+    await persistirDados();
+    rerenderControle();
+}
+
+function _linhaFechamentoControle(turma, bim, s) {
+    const id = JSON.stringify(String(turma.id)).replace(/"/g, '&quot;');
+    const f = s.fechamento;
+    const colunasOk = s.colunas.every(c => c.lancada);
+    let chip;
+    if (f.feito) {
+        const aviso = f.lido && f.lido.naoInteiras ? ` · ⚠ ${f.lido.naoInteiras} sem arredondar` : '';
+        chip = `<span style="${_ESTILO_CHIP_CTL} background:#f0fff4; color:#276749;">✓ calculado${aviso}</span>`
+            + (f.manual ? ` <label style="font-size:11px; color:#5f6b7f; cursor:pointer;"><input type="checkbox" checked style="margin:0 2px 0 4px; vertical-align:middle;" onchange="marcarFechamentoControle(${id}, ${bim}, this.checked)">já fechei</label>` : '');
+    } else {
+        const txt = !f.lido ? '? ainda não conferido (🔄 conferir)' : (colunasOk ? '✍️ falta calcular' : 'falta calcular (lance as notas antes)');
+        const cor = !f.lido || !colunasOk ? 'background:#edf2f7; color:#4a5568;' : 'background:#fffaf0; color:#b7791f;';
+        chip = `<span style="${_ESTILO_CHIP_CTL} ${cor}">${txt}</span>
+            <button type="button" class="btn btn-xs btn-primary" style="padding:1px 6px; font-size:11px;" onclick="abrirFechamentoControle(${id}, ${bim})" title="Abrir Notas e Edição da turma para Calcular Média, arredondar e Salvar Média (a Média SF do EdiProf aparece ao lado de cada aluno)" aria-label="Fazer o fechamento na Sala do Futuro">${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}</button>
+            <label style="font-size:11px; color:#5f6b7f; white-space:nowrap; cursor:pointer;" title="Marque se já fez o fechamento (a próxima checagem também confere sozinha)"><input type="checkbox" style="margin:0 2px 0 4px; vertical-align:middle;" onchange="marcarFechamentoControle(${id}, ${bim}, this.checked)">já fechei</label>`;
+    }
+    return `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:6px 0 3px; padding-top:4px; border-top:1px dashed #e3e8ef;"><span style="font-size:12px; font-weight:bold; min-width:120px; color:#4a5568;">Fechamento calculado</span>${chip}</div>`;
 }
 
 // ---------------------------------------------------------------- tela
@@ -573,21 +624,21 @@ function htmlMacroChecagemNotas() {
             : s.colunas.map(col => `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px;">${escapeHtmlColar(col.nome)}${col.nomeNaSF ? `<br><span style="font-weight:normal; font-size:11px; color:#c05621;" title="O robô troca o nome lá na próxima checagem (ou em 🔄 conferir)">✏️ na SF está "${escapeHtmlColar(col.nomeNaSF)}"${rt && rt.renomear === 'pendente' && ativa ? ' (corrigindo…)' : ''}</span>` : ''}</span>${_chipColunaControle(t, bim, col, rt)}</div>`).join('');
         const erroRen = rt && rt.renomear === 'erro' ? `<div style="font-size:11px; color:#c53030;">❌ Não corrigiu os nomes: ${escapeHtmlColar(rt.erroRenomear || '')}</div>` : '';
         const okRen = rt && rt.renomear === 'ok' && (rt.renomeadas || []).length ? `<div style="font-size:11px; color:#276749;">✏️ Nome corrigido na SF: ${escapeHtmlColar(rt.renomeadas.join(', '))}</div>` : '';
-        const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada);
+        const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada) && s.fechamento.feito;
         return `<tr style="border-top:1px solid #e3e8ef;">
             <td style="padding:8px 6px; vertical-align:top; min-width:110px;">
                 ${caixa}<a href="#" onclick="abrirTurmaTrabalhosControle(${idJs}, ${bim}); return false;" style="font-weight:bold;" title="Abrir a aba Trabalhos desta turma">${tudoOk ? '✅ ' : ''}${escapeHtmlColar(_nomeTurmaControle(t))}</a>${lendo}
                 ${lida}
                 ${noApp && !ativa ? `<a href="#" onclick="conferirTurmaControle(${idJs}); return false;" style="font-size:11px;" title="O robô lê de novo só esta turma">🔄 conferir</a>` : ''}
             </td>
-            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${erroRen}${okRen}${conteudo}</td>
+            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${erroRen}${okRen}${conteudo}${s.semAtividades ? '' : _linhaFechamentoControle(t, bim, s)}</td>
         </tr>`;
     }).join('');
 
     const resumo = resumoChecagemNotas(bim);
     const frase = resumo.turmas
-        ? (resumo.aLancar || resumo.naoCadastradas
-            ? `<strong>${resumo.aLancar}</strong> turma(s) com notas para lançar · <strong>${resumo.naoCadastradas}</strong> com atividade não cadastrada`
+        ? (resumo.aLancar || resumo.naoCadastradas || resumo.semFechamento
+            ? `<strong>${resumo.aLancar}</strong> turma(s) com notas para lançar · <strong>${resumo.naoCadastradas}</strong> com atividade não cadastrada` + (resumo.semFechamento ? ` · <strong>${resumo.semFechamento}</strong> com o fechamento por calcular` : '')
             : '✅ Todas as turmas com atividades estão cadastradas e lançadas (conforme a última leitura).')
         : 'Nenhuma turma tem atividades com peso neste bimestre.';
 

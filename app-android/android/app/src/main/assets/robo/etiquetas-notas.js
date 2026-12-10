@@ -42,13 +42,33 @@
 
   function num(v) { var n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : n; }
 
+  // Fechamento (Notas e Edição): depois de "Calcular Média", cada linha da tabela ganha um
+  // input[name="med.Nota"]; o nome do aluno está na coluna "Nome" da mesma linha.
+  function camposFechamento() {
+    var out = [];
+    var inputs = document.querySelectorAll('input[name="med.Nota"]');
+    if (!inputs.length) return out;
+    var tab = inputs[0].closest('table');
+    var ths = tab ? tab.querySelectorAll('thead th') : [];
+    var iNome = 2;
+    for (var k = 0; k < ths.length; k++) if (norm(ths[k].textContent) === 'NOME') iNome = k;
+    for (var i = 0; i < inputs.length; i++) {
+      var tr = inputs[i].closest('tr');
+      var td = tr && tr.querySelectorAll('td')[iNome];
+      if (td) out.push({ inp: inputs[i], nomeEl: td });
+    }
+    return out;
+  }
+
   function desenhar() {
     var cards = document.querySelectorAll('.card_aluno_avaliacao');
+    var campos = [];
+    for (var c = 0; c < cards.length; c++) campos.push({ inp: cards[c].querySelector('input.nota, input[name="n.NotaAtribuida"]'), nomeEl: cards[c].querySelector('.nome_aluno') });
+    campos = campos.concat(camposFechamento());
     var usadas = 0;
-    for (var i = 0; i < cards.length; i++) {
-      var card = cards[i];
-      var inp = card.querySelector('input.nota, input[name="n.NotaAtribuida"]');
-      var nomeEl = card.querySelector('.nome_aluno');
+    for (var i = 0; i < campos.length; i++) {
+      var inp = campos[i].inp;
+      var nomeEl = campos[i].nomeEl;
       if (!inp || !nomeEl) continue;
       var r = inp.getBoundingClientRect();
       if (!r.width || r.bottom < 0 || r.top > innerHeight) continue;

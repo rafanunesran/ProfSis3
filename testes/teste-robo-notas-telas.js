@@ -30,8 +30,8 @@ const paginas = {
  <select id="ddlTipoRelatorio" class="form-select"><option>Exportar</option></select><table id="tableDiarioClasse" class="display table-diariodeclasse-avaliacao"><thead></thead><tbody></tbody></table>
  <div id="modal" style="display:none"><input name="avaliacao.DescricaoAtividade" id="InputNome"><button class="btn btn-outline-danger">Excluir</button><button type="submit" onclick="var d=db();d.atv[T][A].nome=document.getElementById(\'InputNome\').value;sdb(d);location.reload()">Salvar</button><button id="btn_lancar_notas" onclick="location.href='/diario-classe__avalicao___lancamentoDetalhes?t='+T+'&a='+A">Lançar Nota</button></div>
  <script>var T=new URLSearchParams(location.search).get('t'),A;var d=db();var at=(d.atv[T]||[]);
- document.querySelector('thead').innerHTML='<tr><th>N°</th><th>Situação</th><th>Nome</th>'+at.map((a,i)=>'<th><a class="table-link-avaliacao" href="javascript:void(0)" onclick="A='+i+';document.getElementById(\\'InputNome\\').value=\\''+a.nome+'\\';document.getElementById(\\'modal\\').style.display=\\'block\\'">'+a.nome+' '+a.data+' Peso: '+a.peso+'%</a></th>').join('')+'</tr>';
- document.querySelector('tbody').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<tr><td>'+(k+1)+'</td><td>Ativo</td><td>'+n+'</td>'+at.map(a=>'<td>'+(a.notas[n]!=null?String(a.notas[n]).replace('.',','):'')+'</td>').join('')+'</tr>').join('');</script></body></html>`,
+ document.querySelector('thead').innerHTML='<tr><th>N°</th><th>Situação</th><th>Nome</th>'+at.map((a,i)=>'<th><a class="table-link-avaliacao" href="javascript:void(0)" onclick="A='+i+';document.getElementById(\\'InputNome\\').value=\\''+a.nome+'\\';document.getElementById(\\'modal\\').style.display=\\'block\\'">'+a.nome+' '+a.data+' Peso: '+a.peso+'%</a></th>').join('')+(d.med&&d.med[T]?'<th>Média</th>':'')+'</tr>';
+ document.querySelector('tbody').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<tr><td>'+(k+1)+'</td><td>Ativo</td><td>'+n+'</td>'+at.map(a=>'<td>'+(a.notas[n]!=null?String(a.notas[n]).replace('.',','):'')+'</td>').join('')+(d.med&&d.med[T]?'<td><input type="number" class="form-control nota" name="med.Nota" value="'+(d.med[T][n]!=null?d.med[T][n]:'')+'"></td>':'')+'</tr>').join('');</script></body></html>`,
  '/diario-classe__avalicao___lancamentoDetalhes': `${head}<script>${db}</script><label>Bimestre:</label><select class="form-select"><option>Selecione...</option><option>1º Bimestre</option><option>4º Bimestre</option></select>
  <h3 class="titulo-tabela">Avaliações e Notas</h3>${ALUNOS.map((n,k)=>`<div class="card_aluno_avaliacao"><div class="card_aluno__numero">${k+1}</div><p class="nome_aluno">${String(k+1).padStart(2,'0')} - ${n}</p><input type="number" class="form-control nota" name="n.NotaAtribuida" onkeyup="this.dataset.digitou=1"></div>`).join('')}
  <button class="btn btn-primary" onclick="document.getElementById('perg').classList.add('show')">Salvar Notas</button><div id="msg"></div>
@@ -118,6 +118,23 @@ const roboApp = `window.RoboApp={
   const pd = ren.db.atv[1].find(a => a.nome === 'P.D');
   ok(pd && pd.peso === '28' && nomes.includes('Prova') && nomes.length === 4, 'renomear: peso e outras atividades intactos; não renomeia quando o nome certo já existe');
   ok(ren.res && ren.res.renomeadas.length === 1 && ren.res.naoAchadas.length === 1 && ren.res.jaCertas.length === 1 && ren.res.tabela.colunas.some(c => c.nome === 'P.D'), 'renomear: resultado separa corrigidas / não achadas / já certas e traz a tabela nova');
+  // Fechamento: coluna de média (med.Nota) não é atividade; a leitura conta quem tem média.
+  await pg.evaluate(() => { const d = JSON.parse(localStorage.getItem('sfdb')); d.med = { 1: { 'ANA SOUZA': 8, 'BRUNO LIMA': 6.5 } }; localStorage.setItem('sfdb', JSON.stringify(d));
+    localStorage.setItem('pedidos', JSON.stringify([{ id: 'F1', tipo: 'ler', turmaId: '9', turma: '8º C', disciplina: 'EMA', bimestre: 4 },
+      { id: 'F2', tipo: 'abrir', turma: '8º C', disciplina: 'EMA', bimestre: 4, atividades: [{ nome: '__fechamento__', cadastrada: true }] }])); });
+  await pg.goto(ORIG + '/diario-classe__home');
+  for (let i = 0; i < 160; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').F2).catch(() => null); if (f) break; }
+  await pg.waitForTimeout(800);
+  const fe = await pg.evaluate(() => ({ r: JSON.parse(localStorage.getItem('res') || '{}'), url: location.pathname }));
+  const tf = fe.r.F1 && fe.r.F1.tabela;
+  console.log('FECH', JSON.stringify(tf && tf.fechamento), JSON.stringify(tf && tf.alunos.map(a => a.media)));
+  ok(tf && tf.colunas.length === 4 && !tf.colunas.some(c => /dia/i.test(c.nome)) && tf.fechamento.coluna && tf.fechamento.comMedia === 2 && tf.fechamento.total === 3, 'fechamento: coluna da média fora das atividades; conta quem tem média');
+  ok(fe.r.F2 && fe.r.F2.ok && fe.url === '/diario-classe__avalicao___consulta-detalhes', 'fechamento: ⧉ para em Notas e Edição da turma (onde ficam Calcular/Salvar Média)');
+  await pg.evaluate((js) => { window.__ediprofEtiquetas = false; window.RoboApp.itensCola = () => JSON.stringify([{ numero: 1, nome: 'Ana Souza', nota: '8' }, { numero: 3, nome: 'Carla Dias', nota: '9' }]); eval(js); }, ETQ);
+  await pg.waitForTimeout(700);
+  const etqF = await pg.evaluate(() => [...document.querySelectorAll('input[name="med.Nota"]')].map(inp => { const r = inp.getBoundingClientRect(); const e = [...document.querySelectorAll('#ediprof-etiquetas > div')].find(d => Math.abs(d.getBoundingClientRect().top + d.offsetHeight / 2 - (r.top + r.height / 2)) < 2); return e ? e.textContent : null; }));
+  console.log('ETQ FECH', JSON.stringify(etqF));
+  ok(etqF[0] === '✓ 8' && etqF[1] === '?' && etqF[2] === '9', 'fechamento: Média SF do EdiProf ao lado de cada campo de média');
   // Modo "atividades como foram criadas": peso proporcional ao do EdiProf no que sobra.
   await pg.evaluate(() => { localStorage.setItem('pedidos', JSON.stringify([{ id: 'P1', tipo: 'lancar', data: '2026-12-08', turmaId: '8', turma: '8º C', disciplina: 'Arte', bimestre: 4, pesoProporcional: true,
     atividades: [{ nome: 'Caderno', tipo: 'Atividade', peso: 10, notas: [] }, { nome: 'Prova bimestral', tipo: 'Atividade', peso: 30, notas: [] }] }])); });

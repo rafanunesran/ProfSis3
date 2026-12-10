@@ -570,11 +570,21 @@
         var iNome = cab.map(norm).indexOf('NOME');
         var iSit = cab.map(norm).indexOf('SITUACAO');
         if (iNome < 0) iNome = 2;
-        var colunas = [];
-        cab.forEach(function (c, i) { if (i > iNome && c) { var h = lerCabecalho(c); h.indice = i; colunas.push(h); } });
         var linhas = null;
         try { if (window.jQuery && window.jQuery.fn.dataTable && window.jQuery.fn.dataTable.isDataTable(tab)) linhas = window.jQuery(tab).DataTable().rows().nodes().toArray(); } catch (e) { }
         if (!linhas) linhas = Array.prototype.slice.call(tab.querySelectorAll('tbody tr'));
+        // Fechamento (mapas de 10/12/2026): "Calcular Média" (#btnGerarMedia) põe uma coluna com
+        // input[name="med.Nota"] em cada aluno e o botão "Salvar Média". Depois de salvo, a coluna
+        // já vem na tabela ao abrir a página. Essa coluna NÃO é atividade.
+        var iMed = -1;
+        linhas.some(function (tr) {
+            var tds = tr.querySelectorAll('td');
+            for (var q = 0; q < tds.length; q++) if (tds[q].querySelector('input[name="med.Nota"]')) { iMed = q; return true; }
+            return false;
+        });
+        if (iMed < 0) cab.forEach(function (c, i) { if (iMed < 0 && i > iNome && /^MEDIA\b/.test(norm(c)) && !/PESO/.test(norm(c))) iMed = i; });
+        var colunas = [];
+        cab.forEach(function (c, i) { if (i > iNome && c && i !== iMed) { var h = lerCabecalho(c); h.indice = i; colunas.push(h); } });
         var alunos = [];
         linhas.forEach(function (tr) {
             var tds = tr.querySelectorAll('td');
@@ -590,9 +600,16 @@
                 return m ? parseFloat(m[0].replace(',', '.')) : null;
             });
             var num = parseInt((tds[0].innerText || tds[0].textContent || '').replace(/\D+/g, ''), 10);
-            alunos.push({ nome: nome, numero: isNaN(num) ? null : num, situacao: iSit >= 0 && tds[iSit] ? (tds[iSit].innerText || '').trim() : '', notas: notas });
+            var media = null;
+            if (iMed >= 0 && tds[iMed]) {
+                var im = tds[iMed].querySelector('input');
+                var bm = ((im && im.value) || tds[iMed].innerText || '').replace(/\s+/g, ' ').trim().match(/-?\d+(?:[.,]\d+)?/);
+                media = bm ? parseFloat(bm[0].replace(',', '.')) : null;
+            }
+            alunos.push({ nome: nome, numero: isNaN(num) ? null : num, situacao: iSit >= 0 && tds[iSit] ? (tds[iSit].innerText || '').trim() : '', notas: notas, media: media });
         });
-        return { colunas: colunas.map(function (c) { return { nome: c.nome, data: c.data, peso: c.peso }; }), alunos: alunos };
+        return { colunas: colunas.map(function (c) { return { nome: c.nome, data: c.data, peso: c.peso }; }), alunos: alunos,
+            fechamento: { coluna: iMed >= 0, comMedia: alunos.filter(function (a) { return a.media !== null; }).length, total: alunos.length } };
     }
 
     // Pedido "lancar", em duas etapas (a Sala do Futuro pede assim):
@@ -696,7 +713,11 @@
             var tab = lerTabelaConsulta();
             if (!tab) return esperar('A tabela de notas não apareceu');
             if (!tab.alunos.length) return esperar('A tabela de notas está vazia');
+            // Painel do Controle "Fechamento calculado": só abre Notas e Edição da turma (onde
+            // ficam "Calcular Média" e "Salvar Média") e para. Quem calcula e arredonda é o professor.
+            if (j.tipo === 'abrir' && a && a.nome === '__fechamento__') return 'feito';
             if (j.tipo === 'ler') {
+                if (tab.fechamento.coluna) log(rot + ': fechamento: média em ' + tab.fechamento.comMedia + ' de ' + tab.fechamento.total + ' aluno(s)');
                 log(rot + ': ' + tab.colunas.length + ' atividade(s) na Sala do Futuro: ' + tab.colunas.map(function (c) { return c.nome + ' (' + c.peso + '%)'; }).join('; ').slice(0, 200));
                 s.resultado = tab;
                 return 'feito';
@@ -1047,7 +1068,7 @@
                 var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado }
                     : j.tipo === 'renomear' ? { ok: true, tabela: s.resultado, renomeadas: s.ren.feitas, naoAchadas: s.ren.naoAchadas, jaCertas: s.ren.jaCertas } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
-                if (j.tipo === 'abrir') { log('✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
+                if (j.tipo === 'abrir') { log((j.atividades[0] || {}).nome === '__fechamento__' ? '✅ Notas e Edição aberta para o fechamento: ' + j.turma + '. Calcular Média, arredondar e Salvar Média é com o professor.' : '✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
                 log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : j.tipo === 'renomear' ? 'Nomes conferidos (' + s.ren.feitas.length + ' corrigido(s))' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();

@@ -149,6 +149,24 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
       + '|' + JSON.stringify(data.notasSFEnviadas['500_4_cada']);
     await mudarModoNotasSF('sugestao');
     out.volta = !data.configNotasSalaFuturo || data.configNotasSalaFuturo.divisao !== 'cada';
+
+    // Fechamento calculado: a leitura vê a coluna de média (med.Nota) da Sala do Futuro.
+    importarNotasSalaFuturo({ turmaId: '600', bimestre: 4 }, { colunas: [ { nome: 'Seminario', peso: 100 } ], alunos: [ { nome: 'CARLA DIAS', notas: [9], media: null } ],
+      fechamento: { coluna: false, comMedia: 0, total: 1 } });
+    showScreen('controle');
+    const s6f = situacaoNotasTurma(600, 4);
+    const linha600 = [...document.querySelectorAll('#controle tr')].find(tr => /9º A/.test(tr.innerText));
+    out.fechFalta = s6f.fechamento.feito + '|' + /Fechamento calculado\s*✍️ falta calcular/.test(linha600.innerText) + '|' + !!linha600.querySelector('button[onclick^="abrirFechamentoControle"]');
+    window.__cola = null;
+    linha600.querySelector('button[onclick^="abrirFechamentoControle"]').click();
+    out.colaFech = window.__cola && (window.__cola.atividade + '|' + window.__cola.turmaNome + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota)));
+    importarNotasSalaFuturo({ turmaId: '600', bimestre: 4 }, { colunas: [ { nome: 'Seminario', peso: 100 } ], alunos: [ { nome: 'CARLA DIAS', notas: [9], media: 9.4 } ],
+      fechamento: { coluna: true, comMedia: 1, total: 1 } });
+    rerenderControle();
+    const f2 = situacaoNotasTurma(600, 4).fechamento;
+    out.fechFeito = f2.feito + '|' + f2.lido.naoInteiras + '|' + /✓ calculado · ⚠ 1 sem arredondar/.test(document.getElementById('controle').innerText);
+    await marcarFechamentoControle(500, 4, true);
+    out.fechManual = situacaoNotasTurma(500, 4).fechamento.feito && !!data.controleAgenda.checagemNotas.fechamentoManual['500_4'];
     return out;
   });
 
@@ -178,5 +196,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.modoCfg === 'cada' && r.cada === 'Prova:true,Caderno:true' && r.notasBruno === '[5,null]' && r.copia === '6\n', 'modo "como foram criadas": uma coluna por atividade, nota daqui (vazia fica vazia): ' + r.cada + ' ' + r.notasBruno + ' ' + JSON.stringify(r.copia));
   ok(r.renomeiaNoModo === 0, 'no modo "como foram criadas" não renomeia por posição');
   ok(r.cadCada === 'Prova=20,Caderno=60|true|["6"]|["Prova","Caderno"]' && r.volta, 'cadastro no modo "como foram criadas": peso proporcional ao daqui no que sobra (80 → 20/60), só notas dadas: ' + r.cadCada);
+  ok(r.fechFalta === 'false|true|true', 'fechamento: sem média na SF e notas lançadas → "falta calcular" com ⧉: ' + r.fechFalta);
+  ok(r.colaFech === '__fechamento__|9º A|["Carla Dias=9"]', '⧉ do fechamento abre Notas e Edição com a Média SF do EdiProf de cada aluno: ' + r.colaFech);
+  ok(r.fechFeito === 'true|1|true' && r.fechManual, 'fechamento calculado (avisa média sem arredondar) e "já fechei": ' + r.fechFeito);
   await b.close();
 })();
