@@ -1,0 +1,68 @@
+{
+  "name": "ediprof-windows",
+  "productName": "EdiProf",
+  "version": "1.0.0",
+  "description": "EdiProf para Windows: o site do EdiProf com o robô da Sala do Futuro em segundo plano.",
+  "author": "EdiProf",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "copiar-robo": "node scripts/copiar-robo.js",
+    "start": "npm run copiar-robo && electron .",
+    "dist": "npm run copiar-robo && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.profsis3.ediprof",
+    "productName": "EdiProf",
+    "copyright": "EdiProf",
+    "directories": {
+      "output": "dist-build",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "robo/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "EdiProf-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "EdiProf",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://ediprof.vercel.app/app-windows/dist/"
+      }
+    ],
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "compression": "maximum"
+  }
+}

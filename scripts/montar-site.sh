@@ -76,5 +76,29 @@ elif [ -n "$VERCEL" ]; then
   fi
   rm -rf "$TMP_APK"
 fi
+# Instalador do app Windows (app-windows/dist, montado pelo GitHub Actions no Windows).
+if [ -f app-windows/dist/latest.yml ]; then
+  mkdir -p _site/app-windows
+  cp -r app-windows/dist _site/app-windows/dist
+elif [ -n "$VERCEL" ]; then
+  # Mesmo caminho do APK: a Vercel copia do github.io (o wi-fi da escola bloqueia o GitHub, o
+  # app Windows baixa as atualizacoes da Vercel). A espera pelo commit ja foi feita acima (o
+  # APK e o instalador saem no mesmo deploy do Pages); aqui so confere o version.json.
+  ORIGEM_WIN="https://rafanunesran.github.io/ProfSis3/app-windows/dist"
+  TMP_WIN="$(mktemp -d)"
+  if curl -fsSL --retry 3 -o "$TMP_WIN/latest.yml" "$ORIGEM_WIN/latest.yml" \
+     && curl -fsSL --retry 3 -o "$TMP_WIN/version.json" "$ORIGEM_WIN/version.json" \
+     && curl -fsSL --retry 3 -o "$TMP_WIN/EdiProf-Setup.exe" "$ORIGEM_WIN/EdiProf-Setup.exe" \
+     && grep -q 'sha512' "$TMP_WIN/latest.yml" \
+     && [ "$(head -c 2 "$TMP_WIN/EdiProf-Setup.exe")" = "MZ" ]; then
+    curl -fsSL --retry 3 -o "$TMP_WIN/EdiProf-Setup.exe.blockmap" "$ORIGEM_WIN/EdiProf-Setup.exe.blockmap" || rm -f "$TMP_WIN/EdiProf-Setup.exe.blockmap"
+    mkdir -p _site/app-windows/dist
+    cp "$TMP_WIN"/* _site/app-windows/dist/
+    echo "Instalador Windows copiado do github.io: $(cat _site/app-windows/dist/version.json)"
+  else
+    echo "Nao deu para copiar o instalador Windows do github.io - publicando o site sem ele desta vez."
+  fi
+  rm -rf "$TMP_WIN"
+fi
 echo "Conteudo publicado:"
 find _site -maxdepth 2 -type f | sort

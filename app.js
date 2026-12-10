@@ -3110,7 +3110,10 @@ function renderSecaoRoboPerfil() {
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Os lançamentos rodam em segundo plano quando você salva a chamada (ou 5 min antes do fim da aula); acompanhe no Painel do robô.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
-        <p style="font-size:12px; color:#5f6b7f; margin:0;">Por enquanto o robô funciona só no app Android (abra o EdiProf no celular).</p>
+        ${/Windows/i.test(navigator.userAgent) ? `
+        <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-windows/dist/EdiProf-Setup.exe" download onclick="avisoExeRobo()">💻 Baixar o app EdiProf para Windows (com o robô)</a>
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O robô roda no app (Android ou Windows), não no navegador. O app do Windows atualiza sozinho.</p>` : `
+        <p style="font-size:12px; color:#5f6b7f; margin:0;">O robô roda no app Android ou no app para Windows (abra o EdiProf no celular ou num computador com Windows).</p>`}
         <div id="roboAparelhos" style="font-size:12px; margin:6px 0 0;">${_roboAparelhosHtml()}</div>`)}`;
     atualizarAparelhosRobo();
 }
@@ -3667,6 +3670,13 @@ async function enviarLogRoboNuvem() {
 setInterval(enviarLogRoboNuvem, 60000);
 setTimeout(enviarLogRoboNuvem, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(enviarLogRoboNuvem, 3000); });
+
+function avisoExeRobo() {
+    setTimeout(() => alert('Quando o download terminar, abra o arquivo EdiProf-Setup.exe. Ele instala e abre sozinho (sem perguntas).\n\n' +
+        'Se o Windows mostrar "O Windows protegeu o computador": clique em "Mais informações" e depois em "Executar assim mesmo".\n' +
+        'Se o navegador disser que o arquivo "não é baixado com frequência": clique nos três pontinhos do download e em "Manter".\n\n' +
+        'Depois, no app, entre em Meu Perfil › Robô › Abrir a Sala do Futuro no app e faça o login do gov.br uma vez.'), 500);
+}
 
 function avisoApkRobo() {
     setTimeout(() => alert('Quando o download terminar, toque no arquivo profsis3-debug.apk.\n\n' +
