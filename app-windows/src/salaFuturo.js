@@ -85,7 +85,10 @@ function abrir(opcoes = {}) {
     try { s.colaJson = JSON.parse(opcoes.cola); } catch (e) { s.colaJson = null; }
     if (s.colaJson) {
       pontes.registrar(pagina.webContents, ponteCola(s));
-      textoInicial = '✍️ Abrindo a tela de notas de "' + (s.colaJson.atividade || '') + '"… Se pedir, entre com o gov.br. A nota de cada estudante vai aparecer ao lado do campo dele.';
+      // "__fechamento__" (Controle › Fechamento calculado): só abre Notas e Edição da turma.
+      textoInicial = s.colaJson.atividade === '__fechamento__'
+        ? '✍️ Abrindo Notas e Edição de ' + (s.colaJson.turma || '') + ' para o fechamento… Se pedir, entre com o gov.br.'
+        : '✍️ Abrindo a tela de notas de "' + (s.colaJson.atividade || '') + '"… Se pedir, entre com o gov.br. A nota de cada estudante vai aparecer ao lado do campo dele.';
     }
   }
   if (opcoes.continuar) textoInicial = '🤖 O robô precisa da Sala do Futuro aberta. Se pedir, entre com o gov.br; depois ele continua sozinho.';
@@ -127,7 +130,9 @@ function ponteCola(s) {
       s.colaAberta = true;
       let ok = true; try { const r = JSON.parse(resultado); ok = r.ok !== false; } catch (e) { }
       if (ok) mostrarEtiquetas(s);
-      status(ok ? '✍️ Pronto: a nota de cada estudante está ao lado do campo dele. Tab pula para o próximo. No fim, clique em Salvar Notas.'
+      const fech = s.colaJson && s.colaJson.atividade === '__fechamento__';
+      status(ok && fech ? '✍️ Pronto: clique em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e clique em Salvar Média.'
+        : ok ? '✍️ Pronto: a nota de cada estudante está ao lado do campo dele. Tab pula para o próximo. No fim, clique em Salvar Notas.'
         : 'Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota.');
     },
     concluir: () => { }, falhou: () => { }, terminou: () => { },
