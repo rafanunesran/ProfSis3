@@ -210,7 +210,8 @@ class SalaFuturoActivity : AppCompatActivity() {
                 if (ok) mostrarEtiquetas(webView)
                 val fech = colaJson?.optString("atividade") == FECHAMENTO
                 val med = colaJson?.optString("atividade") == MEDIA
-                status.text = if (ok && med) "✍️ Pronto: a Média SF do EdiProf está ao lado do campo de cada aluno. Confira, lance e toque em Salvar."
+                status.text = if (ok && med && colaJson?.optInt("bimestre") == 5) "✍️ Pronto: o 5º conceito projetado (média dos 4 bimestres) está ao lado de cada aluno. Confira, lance e toque em Salvar."
+                else if (ok && med) "✍️ Pronto: a Média SF do EdiProf está ao lado do campo de cada aluno. Confira, lance e toque em Salvar."
                 else if (ok && fech) "✍️ Pronto: toque em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e toque em Salvar Média."
                 else if (ok) "✍️ Pronto: a nota de cada estudante está ao lado do campo dele. A tecla → do teclado pula para o próximo. No fim, toque em Salvar Notas."
                 else "Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota."

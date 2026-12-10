@@ -961,6 +961,44 @@ async function metasBimestreTurma(turmaId, bim) {
     return porEst;
 }
 
+// 5º conceito (Conselho Final) projetado de cada estudante da turma: média dos 4 bimestres
+// pelos mapões da SED. Bimestre que ainda não tem mapão entra com a nota do EdiProf
+// (`complemento` = { estId: { 4: 6.5 } }, a Média SF daquele bimestre), se houver.
+// Devolve { estId: { valor (arredondado), media (sem arredondar), usados, faltam: [bims] } }.
+async function quintoConceitoTurma(turmaId, complemento) {
+    const turma = (data.turmas || []).find(t => t.id == turmaId) || {};
+    let fonte = null;
+    try {
+        fonte = (typeof currentViewMode !== 'undefined' && currentViewMode === 'gestor') ? data : await obterDadosGestor();
+    } catch (e) { }
+    const estudantes = (data.estudantes || []).filter(e => e.id_turma == turmaId);
+    const nomes = new Set(estudantes.map(e => normNomeNotasOficiais(e.nome_completo)));
+    const todas = ((fonte && fonte.notasBimestraisOficiais) || []).filter(n => nomes.has(normNomeNotasOficiais(n.nome_estudante_norm)));
+    const gruposDisc = agruparDisciplinasBoletim(todas.filter(n => n.disciplina !== MAPAO_DISCIPLINA_TOTAL));
+    const disciplina = disciplinaDaTurmaNoMapao(turma.disciplina, Object.keys(gruposDisc));
+    const notasDisc = disciplina ? gruposDisc[disciplina].registros : [];
+    const num = (v) => { const x = parseFloat(String(v).replace(',', '.')); return isNaN(x) ? null : x; };
+    const porEst = {};
+    estudantes.forEach(e => {
+        const k = normNomeNotasOficiais(e.nome_completo);
+        const minhas = notasDisc.filter(n => normNomeNotasOficiais(n.nome_estudante_norm) === k);
+        const comp = (complemento || {})[String(e.id)] || {};
+        const notas = [], faltam = [];
+        const origem = {};
+        [1, 2, 3, 4].forEach(b => {
+            const of = minhas.find(n => n.bimestre == b && num(n.valor) !== null);
+            if (of) { notas.push(num(of.valor)); origem[b] = 'sed'; return; }
+            const c = num(comp[b]);
+            if (c !== null) { notas.push(c); origem[b] = 'edi'; return; }
+            faltam.push(b);
+        });
+        if (!notas.length) return;
+        const media = notas.reduce((a, x) => a + x, 0) / notas.length;
+        porEst[String(e.id)] = { valor: Math.round(media), media: Math.round(media * 100) / 100, origem, faltam };
+    });
+    return porEst;
+}
+
 // Texto curto da meta para a etiqueta ao lado do campo na Sala do Futuro: "mín 6", "✓" ou "✕".
 function textoMetaCurto(meta) {
     if (!meta) return '';

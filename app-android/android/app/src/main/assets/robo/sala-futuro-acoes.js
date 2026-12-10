@@ -1101,11 +1101,14 @@
             }
             var sel = todos('select.form-select').filter(function (x) { return /CONSELHO|BIMESTRE/.test(norm(x.innerText || x.textContent)); })[0];
             if (!sel) return esperar('O campo "Tipo" (Conselho do bimestre) não apareceu');
+            // Bimestre 5 = 5º conceito: "Conselho Final".
+            var final = parseInt(j.bimestre, 10) === 5;
             var ord = ORDINAIS_BIM[parseInt(j.bimestre, 10)] || '';
+            var ehOpcao = function (x) { return final ? x.indexOf('FINAL') >= 0 : x.indexOf(ord) >= 0 && x.indexOf('BIMESTRE') >= 0; };
             var opAtual = norm((sel.options[sel.selectedIndex] || {}).text || '');
-            if (opAtual.indexOf(ord) < 0 || opAtual.indexOf('BIMESTRE') < 0) {
-                if ((s.trocouTipo || 0) > 3) throw 'Não consegui escolher "Conselho ' + ord.toLowerCase() + ' bimestre" no Fechamento.';
-                if (!escolherOpcao(sel, function (x) { return x.indexOf(ord) >= 0 && x.indexOf('BIMESTRE') >= 0; })) throw 'O Fechamento não tem a opção do ' + j.bimestre + 'º bimestre (opções: ' + Array.prototype.map.call(sel.options, function (o) { return o.text; }).join('; ').slice(0, 150) + ').';
+            if (!ehOpcao(opAtual)) {
+                if ((s.trocouTipo || 0) > 3) throw 'Não consegui escolher "' + (final ? 'Conselho Final' : 'Conselho ' + ord.toLowerCase() + ' bimestre') + '" no Fechamento.';
+                if (!escolherOpcao(sel, ehOpcao)) throw 'O Fechamento não tem a opção ' + (final ? 'Conselho Final' : 'do ' + j.bimestre + 'º bimestre') + ' (opções: ' + Array.prototype.map.call(sel.options, function (o) { return o.text; }).join('; ').slice(0, 150) + ').';
                 s.trocouTipo = (s.trocouTipo || 0) + 1; pausa = 1;
                 log(rot + ': tipo = "' + (sel.options[sel.selectedIndex] || {}).text + '"');
                 return 'andando';

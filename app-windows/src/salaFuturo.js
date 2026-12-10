@@ -134,7 +134,8 @@ function ponteCola(s) {
       if (ok) mostrarEtiquetas(s);
       const fech = s.colaJson && s.colaJson.atividade === '__fechamento__';
       const med = s.colaJson && s.colaJson.atividade === '__media__';
-      status(ok && med ? '✍️ Pronto: a Média SF do EdiProf está ao lado do campo de cada aluno. Confira, lance e clique em Salvar.'
+      status(ok && med && Number(s.colaJson.bimestre) === 5 ? '✍️ Pronto: o 5º conceito projetado (média dos 4 bimestres) está ao lado de cada aluno. Confira, lance e clique em Salvar.'
+        : ok && med ? '✍️ Pronto: a Média SF do EdiProf está ao lado do campo de cada aluno. Confira, lance e clique em Salvar.'
         : ok && fech ? '✍️ Pronto: clique em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e clique em Salvar Média.'
         : ok ? '✍️ Pronto: a nota de cada estudante está ao lado do campo dele. Tab pula para o próximo. No fim, clique em Salvar Notas.'
         : 'Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota.');

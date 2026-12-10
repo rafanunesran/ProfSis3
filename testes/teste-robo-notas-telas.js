@@ -164,6 +164,14 @@ const roboApp = `window.RoboApp={
     return e.textContent + (cobre ? ' COBRE' : '') + (re.left > r.right ? '' : ' SOBRE-NOME'); }));
   console.log('ETQ MEDIA', JSON.stringify(etqM));
   ok(etqM[0] === '✓ 8mín 6' && etqM[1] === '7' && etqM[2] === '?', 'média: etiqueta ao lado do NOME (sem cobrir campos), confere o campo "Nota" (não o de recuperação), com a nota mínima embaixo');
+  // 5º conceito: bimestre 5 = "Conselho Final".
+  await pg.evaluate(() => { const d = JSON.parse(localStorage.getItem('sfdb')); d.medF['1_5'] = { 'ANA SOUZA': 7 }; localStorage.setItem('sfdb', JSON.stringify(d));
+    localStorage.setItem('pedidos', JSON.stringify([{ id: 'Q1', tipo: 'media', turmaId: '9', turma: '8º C', disciplina: 'EMA', bimestre: 5 }])); });
+  await pg.goto(ORIG + '/diario-classe__home');
+  for (let i = 0; i < 160; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').Q1).catch(() => null); if (f) break; }
+  const q5 = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').Q1);
+  console.log('QUINTO', JSON.stringify(q5));
+  ok(q5 && q5.ok && /Final/.test(q5.media.tipo) && q5.media.alunos[0].media === 7 && q5.media.alunos[1].media === null, '5º conceito: escolhe "Conselho Final" e só lê');
   // Modo "atividades como foram criadas": peso proporcional ao do EdiProf no que sobra.
   await pg.evaluate(() => { localStorage.setItem('pedidos', JSON.stringify([{ id: 'P1', tipo: 'lancar', data: '2026-12-08', turmaId: '8', turma: '8º C', disciplina: 'Arte', bimestre: 4, pesoProporcional: true,
     atividades: [{ nome: 'Caderno', tipo: 'Atividade', peso: 10, notas: [] }, { nome: 'Prova bimestral', tipo: 'Atividade', peso: 30, notas: [] }] }])); });

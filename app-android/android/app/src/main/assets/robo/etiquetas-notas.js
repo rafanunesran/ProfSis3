@@ -118,7 +118,7 @@
         et.appendChild(a); et.appendChild(b);
       } else et.textContent = principal;
       var cor = !it || nota === '' ? '#A0AEC0' : (digitada ? '#2F855A' : '#2B6CB0');
-      var larg = minimo ? 70 : 64, alt = minimo ? 42 : Math.max(30, Math.min(r.height, 44));
+      var larg = minimo ? Math.max(70, minimo.length * 7 + 8) : 64, alt = minimo ? 42 : Math.max(30, Math.min(r.height, 44));
       // Ao lado do campo: à direita se couber; senão à esquerda. No Fechamento, ao lado do nome
       // (depois do texto e do ícone ⓘ que vem junto).
       var x, topo;

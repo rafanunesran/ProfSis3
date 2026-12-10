@@ -184,6 +184,24 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.colaMedia = window.__cola && window.__cola.atividade + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota + (i.minimo ? '/' + i.minimo : '')));
     await marcarMediaControle(600, 4, true);
     out.mediaManual = situacaoNotasTurma(600, 4).media.feito;
+    // 5º conceito: só consulta o Conselho Final e orienta (média dos 4 bimestres).
+    obterDadosGestor = async () => ({ notasBimestraisOficiais: [1, 2, 3].map((bi, i) => ({ nome_estudante_norm:'CARLA DIAS', disciplina:'MATEMATICA', bimestre:bi, valor:String([6, 7, 4][i]) })) });
+    await mudarBimestreChecagemNotas('5');
+    window.__pedidos = []; data.controleRodada = null;
+    out.opcao5 = /5º conceito \(final\)/.test(document.getElementById('controle').innerText);
+    await iniciarChecagemNotas('manual');
+    out.ped5 = window.__pedidos.map(x => x.tipo + ':' + x.turmaId + ':' + x.bimestre).join(',');
+    const pm = window.__pedidos.filter(x => x.tipo === 'media'); window.__pedidos = [];
+    pm.forEach(x => { window.__resultados[x.id] = { ok:true, pedido:x, media: { alunos: x.turmaId === '600' ? [ { nome:'CARLA DIAS', media:null, ativo:true } ] : [ { nome:'ANA SOUZA', media:7, ativo:true }, { nome:'BRUNO LIMA', media:5, ativo:true } ] } }; });
+    await verificarResultadosNotasSF();
+    out.fim5 = !!data.controleRodada.fim + '|' + window.__pedidos.length;
+    const l6c = [...document.querySelectorAll('#controle tr')].find(tr => /9º A/.test(tr.innerText));
+    out.linha5 = /5º conceito lançado\s*✍️ faltam 1 conceito/.test(l6c.innerText) + '|' + !/Fechamento calculado/.test(l6c.innerText);
+    window.__cola = null;
+    l6c.querySelector('button[onclick^="abrirMediaControle"]').click();
+    await new Promise(r => setTimeout(r, 1500));
+    out.cola5 = window.__cola && window.__cola.atividade + '|' + window.__cola.bimestre + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota + (i.minimo ? '/' + i.minimo : '')));
+    await mudarBimestreChecagemNotas('auto');
     return out;
   });
 
@@ -219,5 +237,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.mediaLida === 'true|false|1|true', 'média lançada: conta só os alunos daqui; falta → "faltam N média(s)": ' + r.mediaLida);
   ok(r.colaMedia === '__media__|["Carla Dias=9/mín 5"]' && r.mediaManual, '⧉ da média abre o Fechamento com a Média SF ao lado; "já lancei" marca: ' + r.colaMedia);
   ok(r.fechFeito === 'true|1|true' && r.fechManual, 'fechamento calculado (avisa média sem arredondar) e "já fechei": ' + r.fechFeito);
+  ok(r.opcao5 && r.ped5 === 'media:500:5,media:600:5,media:800:5' && r.fim5 === 'true|0', '5º conceito: só pede a consulta do Fechamento (nada de ler/cadastrar): ' + r.ped5 + ' ' + r.fim5);
+  ok(r.linha5 === 'true|true', '5º conceito: linha "5º conceito lançado" com o que falta: ' + r.linha5);
+  ok(r.cola5 === '__media__|5|["Carla Dias=7/média 6,5"]', '⧉ do 5º conceito: média dos 4 bimestres (mapões 6,7,4 + 4º do EdiProf 9): ' + r.cola5);
   await b.close();
 })();

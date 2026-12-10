@@ -83,8 +83,11 @@ function bimestreAutomaticoControle() {
 
 function bimestreChecagemNotas() {
     const b = parseInt(_agendaChecagemNotas().bimestre);
-    return b >= 1 && b <= 4 ? b : bimestreAutomaticoControle();
+    return b >= 1 && b <= 5 ? b : bimestreAutomaticoControle();
 }
+
+// "5" no seletor = 5º conceito (Conselho Final): a checagem só confere o Fechamento.
+function rotuloBimControle(bim) { return bim === 5 ? '5º conceito' : bim + 'º bimestre'; }
 
 function turmasControle() {
     return (data.turmas || []).filter(t => t && t.tipo !== 'eletiva');
@@ -207,17 +210,17 @@ async function iniciarChecagemNotas(origem, turmaIds) {
     }
     const id = 'ctl_' + Date.now();
     const rodada = { id, aparelho: _aparelhoControle(), origem, bim, inicio: Date.now(), fim: null, turmas: {} };
-    turmas.forEach(t => { rodada.turmas[String(t.id)] = { leitura: 'pendente', media: 'pendente' }; });
+    turmas.forEach(t => { rodada.turmas[String(t.id)] = { leitura: bim === 5 ? 'ok' : 'pendente', media: 'pendente' }; });
     data.controleRodada = rodada;
     let falhou = 0;
-    turmas.forEach(t => { if (!_enviarControle(_pedidoLerControle(t, bim, id))) { rodada.turmas[String(t.id)] = { leitura: 'erro', erro: 'O app não aceitou o pedido (atualize o app).' }; falhou++; } });
+    if (bim !== 5) turmas.forEach(t => { if (!_enviarControle(_pedidoLerControle(t, bim, id))) { rodada.turmas[String(t.id)] = { leitura: 'erro', erro: 'O app não aceitou o pedido (atualize o app).' }; falhou++; } });
     // Depois das leituras de notas, a da média lançada no Fechamento (Diário › Fechamento).
     turmas.forEach(t => {
         const tr = rodada.turmas[String(t.id)];
         if (tr.leitura === 'erro') { delete tr.media; return; }
         const p = _pedidoLerControle(t, bim, id);
         p.id = p.id.replace('notas_ler_', 'notas_media_'); p.tipo = 'media';
-        if (!_enviarControle(p)) { tr.media = 'erro'; tr.erroMedia = 'O app não aceitou o pedido.'; }
+        if (!_enviarControle(p)) { tr.media = 'erro'; tr.erroMedia = 'O app não aceitou o pedido.'; if (bim === 5) falhou++; }
     });
     if (falhou === turmas.length) rodada.fim = Date.now();
     await persistirDados();
@@ -230,6 +233,11 @@ async function checarNotasAgora() {
     const bim = bimestreChecagemNotas();
     const n = turmasChecadas().length;
     if (!n) return alert('Nenhuma turma marcada para a checagem. Marque as turmas na lista abaixo.');
+    if (bim === 5) {
+        if (!confirm(`O robô vai abrir o Fechamento (Conselho Final) das ${n} turma(s) na Sala do Futuro e ver se o 5º conceito já foi lançado. Ele só consulta, não preenche nada.\n\nPode começar?`)) return;
+        await iniciarChecagemNotas('manual');
+        return;
+    }
     if (!confirm(`O robô vai ler as notas das ${n} turma(s) na Sala do Futuro (${bim}º bimestre) e cadastrar as atividades da sugestão que ainda não estiverem lá.\n\nAs notas você digita (a Sala do Futuro recusa notas preenchidas por robô).\n\nPode começar?`)) return;
     await iniciarChecagemNotas('manual');
 }
@@ -348,6 +356,7 @@ async function avancarChecagemNotas() {
     if (turmasR.some(t => t.leitura === 'pendente')) { if (mudou) { await persistirDados(); rerenderControle(); } return; }
     if (!r.cadastroPedido) {
         r.cadastroPedido = true;
+        if (r.bim === 5) ids.length = 0; // 5º conceito: nada a cadastrar
         mudou = true;
         ids.forEach(id => {
             const tr = r.turmas[id];
@@ -385,13 +394,19 @@ function resumoChecagemNotas(bim) {
     const r = rodadaControle();
     turmasChecadas().forEach(t => {
         const s = situacaoNotasTurma(t.id, bim);
+        const tr = r && r.bim === bim ? r.turmas[String(t.id)] : null;
+        if (bim === 5) {
+            out.turmas++;
+            if (s.media.lido && !s.media.feito) out.semMedia++;
+            if (tr && tr.media === 'erro') out.erros++;
+            return;
+        }
         if (s.semAtividades) return;
         out.turmas++;
         if (s.colunas.some(c => !c.cadastrada)) out.naoCadastradas++;
         else if (s.colunas.some(c => !c.lancada)) out.aLancar++;
         else if (s.fechamento.lido && !s.fechamento.feito) out.semFechamento++;
         else if (s.media.lido && !s.media.feito) out.semMedia++;
-        const tr = r && r.bim === bim ? r.turmas[String(t.id)] : null;
         if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro' || tr.renomear === 'erro' || tr.media === 'erro')) out.erros++;
     });
     return out;
@@ -404,9 +419,9 @@ function avisarFimChecagemNotas(r) {
     if (s.aLancar) partes.push(`${s.aLancar} turma(s) com notas para você lançar`);
     if (s.naoCadastradas) partes.push(`${s.naoCadastradas} turma(s) com atividade ainda não cadastrada`);
     if (s.semFechamento) partes.push(`${s.semFechamento} turma(s) com notas lançadas e o fechamento (média) por calcular`);
-    if (s.semMedia) partes.push(`${s.semMedia} turma(s) com a média por lançar no Fechamento`);
+    if (s.semMedia) partes.push(r.bim === 5 ? `${s.semMedia} turma(s) com o 5º conceito por lançar` : `${s.semMedia} turma(s) com a média por lançar no Fechamento`);
     if (s.erros) partes.push(`${s.erros} turma(s) com erro do robô`);
-    const msg = `Checagem de notas (${r.bim}º bimestre) terminou.\n\n` + (partes.length ? partes.join('\n') : 'Tudo cadastrado e lançado. 🎉');
+    const msg = `Checagem de notas (${rotuloBimControle(r.bim)}) terminou.\n\n` + (partes.length ? partes.join('\n') : (r.bim === 5 ? '5º conceito lançado em todas as turmas. 🎉' : 'Tudo cadastrado e lançado. 🎉'));
     const naTela = document.getElementById('controle') && document.getElementById('controle').classList.contains('active');
     if (naTela || !partes.length) { alert(msg); return; }
     if (confirm(msg + '\n\nAbrir o Controle?')) showScreen('controle');
@@ -554,8 +569,36 @@ function guardarMediaLidaControle(pedido, m) {
     c.mediaLida[`${turmaId}_${bim}`] = { em: Date.now(), faltando, total: conferidos.length, feito: conferidos.length > 0 && faltando === 0 };
 }
 
+// 5º conceito: a média dos 4 bimestres (mapões da SED; bimestre sem mapão entra com a
+// Média SF do EdiProf). Etiqueta: o conceito arredondado e, embaixo, a média sem arredondar.
+async function _itensQuintoConceitoControle(turmaId) {
+    const comp = {};
+    [1, 2, 3, 4].forEach(b => comTurmaControle(turmaId, b, () => {
+        const trabalhos = trabalhosPlanilhaTrabalhos();
+        estudantesPlanilhaTrabalhos().forEach(e => {
+            const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
+            const v = sug ? parseFloat(String(sug.alvo).replace(',', '.')) : NaN;
+            if (!isNaN(v)) (comp[String(e.id)] = comp[String(e.id)] || {})[b] = v;
+        });
+    }));
+    let conceitos = {};
+    try { if (typeof quintoConceitoTurma === 'function') conceitos = await quintoConceitoTurma(turmaId, comp) || {}; } catch (e) { }
+    return comTurmaControle(turmaId, 4, () => {
+        const r = itensDigitarNotasSF('media', turmaId, 4);
+        const porNome = {};
+        (data.estudantes || []).filter(e => String(e.id_turma) === String(turmaId)).forEach(e => { porNome[_normRobo(e.nome_completo)] = conceitos[String(e.id)]; });
+        r.itens.forEach(i => {
+            const c = porNome[_normRobo(String(i.nome).replace(/ \(não está na lista da SF\)$/, ''))];
+            if (!c) { i.nota = ''; return; }
+            i.nota = String(c.valor);
+            i.minimo = 'média ' + String(c.media).replace('.', ',') + (c.faltam.length ? ' (sem ' + c.faltam.map(b => b + 'º').join(',') + ')' : '');
+        });
+        return r;
+    });
+}
+
 async function abrirMediaControle(turmaId, bim) {
-    const r = await _itensMediaComMetaControle(turmaId, bim);
+    const r = bim === 5 ? await _itensQuintoConceitoControle(turmaId) : await _itensMediaComMetaControle(turmaId, bim);
     comTurmaControle(turmaId, bim, () => {
         const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
         if (!turma) return;
@@ -563,7 +606,7 @@ async function abrirMediaControle(turmaId, bim) {
         if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
             try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: '__media__', turma: nomeTurma, turmaNome: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim, itens: r.itens })); return; } catch (e) { }
         }
-        abrirJanelaDigitarNotasSF('Média do bimestre (Fechamento)', nomeTurma, r.itens);
+        abrirJanelaDigitarNotasSF(bim === 5 ? '5º conceito (Conselho Final)' : 'Média do bimestre (Fechamento)', nomeTurma, r.itens);
     });
 }
 
@@ -587,13 +630,14 @@ function _linhaMediaControle(turma, bim, s, rt) {
         const lendo = rt && rt.media === 'pendente' && rodadaControleAtiva();
         const erro = rt && rt.media === 'erro' ? rt.erroMedia || 'falhou' : '';
         const txt = lendo ? '⏳ conferindo…' : erro ? '❌ não consegui ler' : !m.lido ? '? ainda não conferida (🔄 conferir)'
+            : bim === 5 ? `✍️ faltam ${m.lido.faltando} conceito(s)`
             : (s.fechamento.feito ? `✍️ faltam ${m.lido.faltando} média(s)` : `faltam ${m.lido.faltando} média(s) (calcule o fechamento antes)`);
         const cor = lendo || !m.lido || erro ? 'background:#edf2f7; color:#4a5568;' : 'background:#fffaf0; color:#b7791f;';
         chip = `<span style="${_ESTILO_CHIP_CTL} ${cor}" ${erro ? `title="${escapeHtmlColar(erro)}"` : ''}>${txt}</span>
-            <button type="button" class="btn btn-xs btn-primary" style="padding:1px 6px; font-size:11px;" onclick="abrirMediaControle(${id}, ${bim})" title="Abrir Diário › Fechamento › Lançamento desta turma no bimestre (a Média SF do EdiProf aparece ao lado de cada aluno)" aria-label="Lançar a média no Fechamento">${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}</button>
+            <button type="button" class="btn btn-xs btn-primary" style="padding:1px 6px; font-size:11px;" onclick="abrirMediaControle(${id}, ${bim})" title="${bim === 5 ? 'Abrir Diário › Fechamento › Lançamento desta turma no Conselho Final (o 5º conceito projetado, média dos 4 bimestres, aparece ao lado de cada aluno)' : 'Abrir Diário › Fechamento › Lançamento desta turma no bimestre (a Média SF do EdiProf aparece ao lado de cada aluno)'}" aria-label="Lançar a média no Fechamento">${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}</button>
             <label style="font-size:11px; color:#5f6b7f; white-space:nowrap; cursor:pointer;" title="Marque se já lançou a média no Fechamento"><input type="checkbox" style="margin:0 2px 0 4px; vertical-align:middle;" onchange="marcarMediaControle(${id}, ${bim}, this.checked)">já lancei</label>`;
     }
-    return `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px; color:#4a5568;">Média lançada</span>${chip}</div>`;
+    return `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px; color:#4a5568;">${bim === 5 ? '5º conceito lançado' : 'Média lançada'}</span>${chip}</div>`;
 }
 
 function _linhaFechamentoControle(turma, bim, s) {
@@ -682,7 +726,7 @@ function htmlMacroChecagemNotas() {
         ? c.datas.map(d => `<span style="${_ESTILO_CHIP_CTL} background:${c.feitas[d] ? '#edf2f7' : '#ebf4ff'}; color:${c.feitas[d] ? '#718096' : '#2b6cb0'}; margin:2px;">${c.feitas[d] ? '✓ ' : '📅 '}${_dataBR(d)} <a href="#" onclick="removerDataChecagemNotas('${d}'); return false;" title="Tirar esta data" style="color:inherit; text-decoration:none; margin-left:4px;">✕</a></span>`).join('')
         : '<span style="font-size:12px; color:#7a869a;">Nenhuma data marcada.</span>';
 
-    const opBim = ['auto', 1, 2, 3, 4].map(v => `<option value="${v}" ${String(c.bimestre) === String(v) ? 'selected' : ''}>${v === 'auto' ? `Bimestre de hoje (${bimestreAutomaticoControle()}º)` : v + 'º bimestre'}</option>`).join('');
+    const opBim = ['auto', 1, 2, 3, 4, 5].map(v => `<option value="${v}" ${String(c.bimestre) === String(v) ? 'selected' : ''}>${v === 'auto' ? `Bimestre de hoje (${bimestreAutomaticoControle()}º)` : v === 5 ? '5º conceito (final)' : v + 'º bimestre'}</option>`).join('');
 
     let estado = '';
     if (ativa) {
@@ -691,7 +735,7 @@ function htmlMacroChecagemNotas() {
         const cad = ts.filter(t => t.cadastro === 'pendente' || t.renomear === 'pendente' || t.media === 'pendente').length;
         estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está conferindo a média no Fechamento / cadastrando atividades em ${cad} turma(s).`} Cada passo aparece no registro do robô (Perfil › 🤖 Robô). ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
     } else if (r && r.fim) {
-        estado = `<p style="font-size:12px; color:#5f6b7f; margin:8px 0;">Última checagem: ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${r.bim}º bimestre${r.cancelada ? ', parada' : ''}).</p>`;
+        estado = `<p style="font-size:12px; color:#5f6b7f; margin:8px 0;">Última checagem: ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${rotuloBimControle(r.bim)}${r.cancelada ? ', parada' : ''}).</p>`;
     }
 
     const tr = (t) => (r && r.bim === bim ? r.turmas[String(t.id)] : null) || null;
@@ -706,6 +750,17 @@ function htmlMacroChecagemNotas() {
         const idJs = JSON.stringify(String(t.id)).replace(/"/g, '&quot;');
         const erroLeitura = rt && rt.leitura === 'erro' ? `<div style="font-size:11px; color:#c53030;">❌ Leitura falhou: ${escapeHtmlColar(rt.erro || '')}</div>` : '';
         const lendo = rt && rt.leitura === 'pendente' && ativa ? ' <span style="font-size:11px; color:#b7791f;">⏳ lendo…</span>' : '';
+        if (bim === 5) {
+            const lidaM = s.media.lido && s.media.lido.em ? `<div style="font-size:10px; color:#7a869a;">conferida em ${new Date(s.media.lido.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<div style="font-size:10px; color:#7a869a;">ainda não conferida</div>';
+            return `<tr style="border-top:1px solid #e3e8ef;">
+            <td style="padding:8px 6px; vertical-align:top; min-width:110px;">
+                ${caixa}<a href="#" onclick="abrirTurmaTrabalhosControle(${idJs}, 4); return false;" style="font-weight:bold;" title="Abrir a aba Trabalhos desta turma">${s.media.feito ? '✅ ' : ''}${escapeHtmlColar(_nomeTurmaControle(t))}</a>${rt && rt.media === 'pendente' && ativa ? ' <span style="font-size:11px; color:#b7791f;">⏳ conferindo…</span>' : ''}
+                ${lidaM}
+                ${noApp && !ativa ? `<a href="#" onclick="conferirTurmaControle(${idJs}); return false;" style="font-size:11px;" title="O robô confere de novo só esta turma">🔄 conferir</a>` : ''}
+            </td>
+            <td style="padding:8px 6px; vertical-align:top;">${_linhaMediaControle(t, bim, s, rt)}</td>
+        </tr>`;
+        }
         const lida = s.lidaEm ? `<div style="font-size:10px; color:#7a869a;">lida em ${new Date(s.lidaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<div style="font-size:10px; color:#7a869a;">ainda não lida</div>';
         const conteudo = s.semAtividades
             ? '<span style="font-size:12px; color:#7a869a;">Sem atividades com peso neste bimestre.</span>'
@@ -724,7 +779,9 @@ function htmlMacroChecagemNotas() {
     }).join('');
 
     const resumo = resumoChecagemNotas(bim);
-    const frase = resumo.turmas
+    const frase = bim === 5
+        ? (resumo.semMedia ? `<strong>${resumo.semMedia}</strong> turma(s) com o 5º conceito por lançar.` : 'O 5º conceito (Conselho Final) só é consultado: o robô vê se já foi lançado e ⧉ abre o Fechamento com o conceito projetado (média dos 4 bimestres) ao lado de cada aluno.')
+        : resumo.turmas
         ? (resumo.aLancar || resumo.naoCadastradas || resumo.semFechamento || resumo.semMedia
             ? `<strong>${resumo.aLancar}</strong> turma(s) com notas para lançar · <strong>${resumo.naoCadastradas}</strong> com atividade não cadastrada` + (resumo.semFechamento ? ` · <strong>${resumo.semFechamento}</strong> com o fechamento por calcular` : '') + (resumo.semMedia ? ` · <strong>${resumo.semMedia}</strong> com a média por lançar` : '')
             : '✅ Todas as turmas com atividades estão cadastradas e lançadas (conforme a última leitura).')
