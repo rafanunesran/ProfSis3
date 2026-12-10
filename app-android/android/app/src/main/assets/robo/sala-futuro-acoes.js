@@ -1062,16 +1062,31 @@
     var ORDINAIS_BIM = ['', 'PRIMEIRO', 'SEGUNDO', 'TERCEIRO', 'QUARTO'];
     function rotuloCampo(inp) {
         var l = inp.id ? document.querySelector('label[for="' + inp.id + '"]') : null;
+        if (!l) l = rotuloAcima(inp);
         if (!l) { var p = inp.previousElementSibling; while (p && p.tagName !== 'LABEL') p = p.previousElementSibling; l = p; }
         if (!l && inp.parentElement) l = inp.parentElement.querySelector('label');
         return norm(l ? l.textContent : (inp.getAttribute('placeholder') || inp.name || ''));
     }
+    // Sem rótulo ligado ao campo (rótulos numa linha e campos na outra): o rótulo logo acima.
+    function rotuloAcima(x) {
+      var card = x.closest('.card_aluno') || document, ri = x.getBoundingClientRect(), melhor = null, dist = 1e9;
+      Array.prototype.forEach.call(card.querySelectorAll('label'), function (l) {
+        var rl = l.getBoundingClientRect();
+        if (!rl.width || rl.bottom > ri.top + 4 || rl.right < ri.left || rl.left > ri.right) return;
+        var d = ri.top - rl.bottom;
+        if (d < dist) { dist = d; melhor = l; }
+      });
+      return melhor;
+    }
     // Campo da média no cartão: o rotulado Nota/Média/Conceito; sem rótulo assim, o 1º número.
+    // Campos lado a lado (foto de 10/12): "Nota Recuperação" (S/N, desabilitado), "Nota",
+    // "Faltas", "Ausências Compensadas"... A média é a "Nota".
     function campoMediaCartao(card) {
-        var nums = Array.prototype.slice.call(card.querySelectorAll('input[type=number], input.nota'));
+        var nums = Array.prototype.slice.call(card.querySelectorAll('input[type=number], input.nota')).filter(function (i) { return !i.disabled && !i.readOnly; });
         if (!nums.length) return null;
-        var porRotulo = nums.filter(function (i) { var r = rotuloCampo(i); return /NOTA|MEDIA|CONCEITO/.test(r) && !/FALTA|COMPENS|AULA/.test(r); })[0];
-        return porRotulo || nums[0];
+        return nums.filter(function (i) { return rotuloCampo(i) === 'NOTA'; })[0]
+            || nums.filter(function (i) { var r = rotuloCampo(i); return /NOTA|MEDIA|CONCEITO/.test(r) && !/RECUPERA|FALTA|COMPENS|AULA|AUSENC/.test(r); })[0]
+            || nums.filter(function (i) { return !/RECUPERA|FALTA|COMPENS|AULA|AUSENC/.test(rotuloCampo(i)); })[0] || null;
     }
     function passoMedia(j, s) {
         var url = location.pathname.toLowerCase();

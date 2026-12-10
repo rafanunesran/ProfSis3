@@ -60,23 +60,41 @@
     return out;
   }
 
+
+  // Sem rótulo ligado ao campo (rótulos numa linha e campos na outra): o rótulo logo acima.
+  function rotuloAcima(x) {
+    var card = x.closest('.card_aluno') || document, ri = x.getBoundingClientRect(), melhor = null, dist = 1e9;
+    Array.prototype.forEach.call(card.querySelectorAll('label'), function (l) {
+      var rl = l.getBoundingClientRect();
+      if (!rl.width || rl.bottom > ri.top + 4 || rl.right < ri.left || rl.left > ri.right) return;
+      var d = ri.top - rl.bottom;
+      if (d < dist) { dist = d; melhor = l; }
+    });
+    return melhor;
+  }
+
   function desenhar() {
     var cards = document.querySelectorAll('.card_aluno_avaliacao');
     var campos = [];
     for (var c = 0; c < cards.length; c++) campos.push({ inp: cards[c].querySelector('input.nota, input[name="n.NotaAtribuida"]'), nomeEl: cards[c].querySelector('.nome_aluno') });
     campos = campos.concat(camposFechamento());
-    // Fechamento › Lançamento: um .card_aluno por estudante; o campo da média é o rotulado
-    // Nota/Média/Conceito (senão o 1º campo de número).
+    // Fechamento › Lançamento: um .card_aluno por estudante (campos lado a lado: Nota
+    // Recuperação, Nota, Faltas...). O campo da média é o "Nota" (nunca o de recuperação nem um
+    // desabilitado). A etiqueta vai AO LADO DO NOME, para não cobrir nenhum campo.
     var cardsF = document.querySelectorAll('.card_aluno');
     for (var f = 0; f < cardsF.length; f++) {
-      var nums = Array.prototype.slice.call(cardsF[f].querySelectorAll('input[type=number], input.nota'));
-      var alvo = nums.filter(function (x) {
+      var nums = Array.prototype.slice.call(cardsF[f].querySelectorAll('input[type=number], input.nota')).filter(function (x) { return !x.disabled && !x.readOnly; });
+      var rot = function (x) {
         var l = x.id ? document.querySelector('label[for="' + x.id + '"]') : null;
+        if (!l) l = rotuloAcima(x);
         if (!l) { var p = x.previousElementSibling; while (p && p.tagName !== 'LABEL') p = p.previousElementSibling; l = p; }
-        var r = norm(l ? l.textContent : '');
-        return /NOTA|MEDIA|CONCEITO/.test(r) && !/FALTA|COMPENS|AULA/.test(r);
-      })[0] || nums[0];
-      campos.push({ inp: alvo, nomeEl: cardsF[f].querySelector('.nome_aluno') });
+        if (!l && x.parentElement) l = x.parentElement.querySelector('label');
+        return norm(l ? l.textContent : '');
+      };
+      var alvo = nums.filter(function (x) { return rot(x) === 'NOTA'; })[0]
+        || nums.filter(function (x) { var r = rot(x); return /NOTA|MEDIA|CONCEITO/.test(r) && !/RECUPERA|FALTA|COMPENS|AULA|AUSENC/.test(r); })[0]
+        || nums.filter(function (x) { return !/RECUPERA|FALTA|COMPENS|AULA|AUSENC/.test(rot(x)); })[0];
+      campos.push({ inp: alvo, nomeEl: cardsF[f].querySelector('.nome_aluno'), aoLadoDoNome: true });
     }
     var usadas = 0;
     for (var i = 0; i < campos.length; i++) {
@@ -101,9 +119,21 @@
       } else et.textContent = principal;
       var cor = !it || nota === '' ? '#A0AEC0' : (digitada ? '#2F855A' : '#2B6CB0');
       var larg = minimo ? 70 : 64, alt = minimo ? 42 : Math.max(30, Math.min(r.height, 44));
-      // Ao lado do campo: à direita se couber; senão à esquerda.
-      var x = r.right + 6 + larg <= innerWidth ? r.right + 6 : Math.max(0, r.left - larg - 6);
-      et.style.cssText = 'position:fixed;left:' + x + 'px;top:' + (r.top + (r.height - alt) / 2) + 'px;width:' + larg + 'px;height:' + alt + 'px;' +
+      // Ao lado do campo: à direita se couber; senão à esquerda. No Fechamento, ao lado do nome
+      // (depois do texto e do ícone ⓘ que vem junto).
+      var x, topo;
+      if (campos[i].aoLadoDoNome) {
+        var rg = document.createRange(); rg.selectNodeContents(nomeEl);
+        var rn = rg.getBoundingClientRect();
+        if (!rn.width) rn = nomeEl.getBoundingClientRect();
+        x = Math.min(innerWidth - larg - 4, rn.right + 48);
+        topo = rn.top + (rn.height - alt) / 2;
+        if (rn.bottom < 0 || rn.top > innerHeight) { usadas--; camada.removeChild(et); continue; }
+      } else {
+        x = r.right + 6 + larg <= innerWidth ? r.right + 6 : Math.max(0, r.left - larg - 6);
+        topo = r.top + (r.height - alt) / 2;
+      }
+      et.style.cssText = 'position:fixed;left:' + x + 'px;top:' + topo + 'px;width:' + larg + 'px;height:' + alt + 'px;' +
         'display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;font:bold 20px sans-serif;' +
         'color:#fff;background:' + cor + ';box-shadow:0 1px 4px rgba(0,0,0,.3);opacity:.92;pointer-events:none';
     }
