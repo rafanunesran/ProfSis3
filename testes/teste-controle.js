@@ -47,14 +47,19 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.botaoMenu = !!document.querySelector('nav button[onclick*="controle"]');
 
     await verificarAgendaControle();
-    out.leituras = window.__pedidos.map(x => x.tipo + ':' + x.turmaId + ':' + x.bimestre + ':' + !!x.controle);
+    out.leituras = window.__pedidos.filter(x => x.tipo === 'ler').map(x => x.tipo + ':' + x.turmaId + ':' + x.bimestre + ':' + !!x.controle);
+    out.pedMedias = window.__pedidos.filter(x => x.tipo === 'media').map(x => x.turmaId).join(',');
     out.feita = !!data.controleAgenda.checagemNotas.feitas[hoje];
     showScreen('controle');
     out.lendo = /lendo as notas: 0 de 2/.test(document.getElementById('controle').innerText);
 
     // Robô termina as leituras. 8º C: "Prova" está lá com nota só da Ana; "Caderno" não está.
     // 9º A: "Seminario" está lá e todos têm nota.
-    const [l500, l600] = window.__pedidos; window.__pedidos = [];
+    const [l500, l600] = window.__pedidos.filter(x => x.tipo === 'ler');
+    const [m500, m600] = window.__pedidos.filter(x => x.tipo === 'media'); window.__pedidos = [];
+    // Média no Fechamento: 8º C com as duas; 9º A sem a da Carla.
+    window.__resultados[m500.id] = { ok:true, pedido:m500, media: { alunos:[ { nome:'ANA SOUZA', media:8, ativo:true }, { nome:'BRUNO LIMA', media:5, ativo:true }, { nome:'FULANO DE OUTRA', media:null, ativo:true } ] } };
+    window.__resultados[m600.id] = { ok:true, pedido:m600, media: { alunos:[ { nome:'CARLA DIAS', media:null, ativo:true } ] } };
     window.__resultados[l500.id] = { ok:true, pedido:l500, tabela: { colunas:[ { nome:'Tarefa SP', peso:20 }, { nome:'Prova', peso:40 } ],
       alunos:[ { nome:'ANA SOUZA', notas:[7, 8] }, { nome:'BRUNO LIMA', notas:[6, null] } ] } };
     window.__resultados[l600.id] = { ok:true, pedido:l600, tabela: { colunas:[ { nome:'Seminario', peso:100 } ], alunos:[ { nome:'CARLA DIAS', notas:[9] } ] } };
@@ -113,7 +118,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     data.notasSFCadastradas['600_4'] = ['Pesquisa'];
     window.__pedidos = [];
     await iniciarChecagemNotas('turma', ['600']);
-    const l6 = window.__pedidos[0]; window.__pedidos = [];
+    const l6 = window.__pedidos.find(x => x.tipo === 'ler'); const m6 = window.__pedidos.find(x => x.tipo === 'media'); window.__pedidos = [];
+    window.__resultados[m6.id] = { ok:true, pedido:m6, media: { alunos:[ { nome:'CARLA DIAS', media:null, ativo:true } ] } };
     window.__resultados[l6.id] = { ok:true, pedido:l6, tabela: { colunas:[ { nome:'Pesquisa', peso:100 } ], alunos:[ { nome:'CARLA DIAS', notas:[9] } ] } };
     await verificarResultadosNotasSF();
     const sErr = situacaoNotasTurma(600, 4).colunas[0];
@@ -167,6 +173,15 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.fechFeito = f2.feito + '|' + f2.lido.naoInteiras + '|' + /✓ calculado · ⚠ 1 sem arredondar/.test(document.getElementById('controle').innerText);
     await marcarFechamentoControle(500, 4, true);
     out.fechManual = situacaoNotasTurma(500, 4).fechamento.feito && !!data.controleAgenda.checagemNotas.fechamentoManual['500_4'];
+    // Média lançada
+    const sm5 = situacaoNotasTurma(500, 4).media, sm6 = situacaoNotasTurma(600, 4).media;
+    const l6m = [...document.querySelectorAll('#controle tr')].find(tr => /9º A/.test(tr.innerText));
+    out.mediaLida = sm5.feito + '|' + sm6.feito + '|' + sm6.lido.faltando + '|' + /Média lançada\s*✍️ faltam 1 média/.test(l6m.innerText);
+    window.__cola = null;
+    l6m.querySelector('button[onclick^="abrirMediaControle"]').click();
+    out.colaMedia = window.__cola && window.__cola.atividade + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota));
+    await marcarMediaControle(600, 4, true);
+    out.mediaManual = situacaoNotasTurma(600, 4).media.feito;
     return out;
   });
 
@@ -198,6 +213,9 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.cadCada === 'Prova=20,Caderno=60|true|["6"]|["Prova","Caderno"]' && r.volta, 'cadastro no modo "como foram criadas": peso proporcional ao daqui no que sobra (80 → 20/60), só notas dadas: ' + r.cadCada);
   ok(r.fechFalta === 'false|true|true', 'fechamento: sem média na SF e notas lançadas → "falta calcular" com ⧉: ' + r.fechFalta);
   ok(r.colaFech === '__fechamento__|9º A|["Carla Dias=9"]', '⧉ do fechamento abre Notas e Edição com a Média SF do EdiProf de cada aluno: ' + r.colaFech);
+  ok(r.pedMedias === '500,600', 'checagem também pede a leitura da média no Fechamento de cada turma: ' + r.pedMedias);
+  ok(r.mediaLida === 'true|false|1|true', 'média lançada: conta só os alunos daqui; falta → "faltam N média(s)": ' + r.mediaLida);
+  ok(r.colaMedia === '__media__|["Carla Dias=9"]' && r.mediaManual, '⧉ da média abre o Fechamento com a Média SF ao lado; "já lancei" marca: ' + r.colaMedia);
   ok(r.fechFeito === 'true|1|true' && r.fechManual, 'fechamento calculado (avisa média sem arredondar) e "já fechei": ' + r.fechFeito);
   await b.close();
 })();

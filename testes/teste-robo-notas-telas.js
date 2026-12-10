@@ -32,6 +32,11 @@ const paginas = {
  <script>var T=new URLSearchParams(location.search).get('t'),A;var d=db();var at=(d.atv[T]||[]);
  document.querySelector('thead').innerHTML='<tr><th>N°</th><th>Situação</th><th>Nome</th>'+at.map((a,i)=>'<th><a class="table-link-avaliacao" href="javascript:void(0)" onclick="A='+i+';document.getElementById(\\'InputNome\\').value=\\''+a.nome+'\\';document.getElementById(\\'modal\\').style.display=\\'block\\'">'+a.nome+' '+a.data+' Peso: '+a.peso+'%</a></th>').join('')+(d.med&&d.med[T]?'<th>Média</th>':'')+'</tr>';
  document.querySelector('tbody').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<tr><td>'+(k+1)+'</td><td>Ativo</td><td>'+n+'</td>'+at.map(a=>'<td>'+(a.notas[n]!=null?String(a.notas[n]).replace('.',','):'')+'</td>').join('')+(d.med&&d.med[T]?'<td><input type="number" class="form-control nota" name="med.Nota" value="'+(d.med[T][n]!=null?d.med[T][n]:'')+'"></td>':'')+'</tr>').join('');</script></body></html>`,
+ '/diario-classe__fechamento___lancamento': `${head}${['8° Ano C Integral 9H Anual 8466 - Arte Ensino Fund','8° Ano C Integral 9H Anual 52003 - Esporte-Musica-Arte Ensino Fundamental'].map((t,i)=>`<a class="item" href="javascript:void(0)" onclick="location.href='/diario-classe__fechamento___lancamentoDetalhes?t=${i}'">${t}</a>`).join('')}</body></html>`,
+ '/diario-classe__fechamento___lancamentoDetalhes': `${head}<script>${db}</script><div class="modal show" id="al"><h4 class="text-warning">ALERTA</h4><p>Selecione o tipo de fechamento.</p><button class="btn btn-primary btn-icon" onclick="document.getElementById('al').remove()">OK</button></div>
+ <label>Tipo:</label><select class="form-select" onchange="mostrar(this.value)"><option>Selecione...</option><option value="1">Conselho Primeiro Bimestre</option><option value="2">Conselho Segundo Bimestre</option><option value="3">Conselho Terceiro Bimestre</option><option value="4">Conselho Quarto Bimestre</option><option value="5">Conselho Final</option></select>
+ <div class="listagem-alunos" id="lista"></div><button id="btnSalvar" class="btn btn-primary btn-opcoes mt-2">Salvar</button>
+ <script>var T=new URLSearchParams(location.search).get('t');function mostrar(b){var m=((db().medF||{})[T+'_'+b])||{};document.getElementById('lista').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<div class="card_aluno"><div class="card_aluno__numero">'+(k+1)+'</div><div class="card_aluno__infoaluno"><p class="nome_aluno">'+String(k+1).padStart(2,'0')+' - '+n+'</p><span class="tag_aluno aluno_ativo">Ativo</span></div><div class="card_faltas"><label>Faltas</label><input type="number" value="2"><label>Nota</label><input type="number" value="'+(m[n]!=null?m[n]:'')+'"><textarea class="form-control"></textarea></div></div>').join('')}</script></body></html>`,
  '/diario-classe__avalicao___lancamentoDetalhes': `${head}<script>${db}</script><label>Bimestre:</label><select class="form-select"><option>Selecione...</option><option>1º Bimestre</option><option>4º Bimestre</option></select>
  <h3 class="titulo-tabela">Avaliações e Notas</h3>${ALUNOS.map((n,k)=>`<div class="card_aluno_avaliacao"><div class="card_aluno__numero">${k+1}</div><p class="nome_aluno">${String(k+1).padStart(2,'0')} - ${n}</p><input type="number" class="form-control nota" name="n.NotaAtribuida" onkeyup="this.dataset.digitou=1"></div>`).join('')}
  <button class="btn btn-primary" onclick="document.getElementById('perg').classList.add('show')">Salvar Notas</button><div id="msg"></div>
@@ -135,6 +140,24 @@ const roboApp = `window.RoboApp={
   const etqF = await pg.evaluate(() => [...document.querySelectorAll('input[name="med.Nota"]')].map(inp => { const r = inp.getBoundingClientRect(); const e = [...document.querySelectorAll('#ediprof-etiquetas > div')].find(d => Math.abs(d.getBoundingClientRect().top + d.offsetHeight / 2 - (r.top + r.height / 2)) < 2); return e ? e.textContent : null; }));
   console.log('ETQ FECH', JSON.stringify(etqF));
   ok(etqF[0] === '✓ 8' && etqF[1] === '?' && etqF[2] === '9', 'fechamento: Média SF do EdiProf ao lado de cada campo de média');
+  // Média lançada (Diário › Fechamento › Lançamento): só lê; o ⧉ só navega.
+  await pg.evaluate(() => { const d = JSON.parse(localStorage.getItem('sfdb')); d.medF = { '1_4': { 'ANA SOUZA': 8, 'CARLA DIAS': 9 } }; localStorage.setItem('sfdb', JSON.stringify(d));
+    localStorage.setItem('pedidos', JSON.stringify([{ id: 'M1', tipo: 'media', turmaId: '9', turma: '8º C', disciplina: 'EMA', bimestre: 4 },
+      { id: 'M2', tipo: 'abrir', turma: '8º C', disciplina: 'EMA', bimestre: 4, atividades: [{ nome: '__media__', cadastrada: true }] }])); });
+  await pg.goto(ORIG + '/diario-classe__home');
+  for (let i = 0; i < 160; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').M2).catch(() => null); if (f) break; }
+  await pg.waitForTimeout(800);
+  const me = await pg.evaluate(() => ({ r: JSON.parse(localStorage.getItem('res') || '{}'), url: location.pathname + location.search, sel: (document.querySelector('select.form-select') || {}).value, log: JSON.parse(localStorage.getItem('log') || '[]').filter(l => /Média|Fechamento/.test(l)) }));
+  console.log(me.log.join('\n'));
+  console.log('MEDIA', JSON.stringify(me.r.M1));
+  const al = me.r.M1 && me.r.M1.media && me.r.M1.media.alunos;
+  ok(al && al.length === 3 && al[0].media === 8 && al[1].media === null && al[2].media === 9 && /Quarto/.test(me.r.M1.media.tipo), 'média lançada: lê o campo Nota de cada aluno no Conselho do bimestre (não o de faltas)');
+  ok(me.r.M2 && me.r.M2.ok && me.url === '/diario-classe__fechamento___lancamentoDetalhes?t=1' && me.sel === '4', 'média: ⧉ para no Fechamento da turma certa, já no Conselho do bimestre');
+  await pg.evaluate((js) => { window.__ediprofEtiquetas = false; window.RoboApp.itensCola = () => JSON.stringify([{ numero: 1, nome: 'Ana Souza', nota: '8' }, { numero: 2, nome: 'Bruno Lima', nota: '7' }]); eval(js); }, ETQ);
+  await pg.waitForTimeout(700);
+  const etqM = await pg.evaluate(() => [...document.querySelectorAll('.card_aluno')].map(c => { const inp = c.querySelectorAll('input')[1]; const r = inp.getBoundingClientRect(); const e = [...document.querySelectorAll('#ediprof-etiquetas > div')].find(d => Math.abs(d.getBoundingClientRect().top + d.offsetHeight / 2 - (r.top + r.height / 2)) < 2); return e ? e.textContent : null; }));
+  console.log('ETQ MEDIA', JSON.stringify(etqM));
+  ok(etqM[0] === '✓ 8' && etqM[1] === '7' && etqM[2] === '?', 'média: Média SF do EdiProf ao lado do campo Nota de cada aluno');
   // Modo "atividades como foram criadas": peso proporcional ao do EdiProf no que sobra.
   await pg.evaluate(() => { localStorage.setItem('pedidos', JSON.stringify([{ id: 'P1', tipo: 'lancar', data: '2026-12-08', turmaId: '8', turma: '8º C', disciplina: 'Arte', bimestre: 4, pesoProporcional: true,
     atividades: [{ nome: 'Caderno', tipo: 'Atividade', peso: 10, notas: [] }, { nome: 'Prova bimestral', tipo: 'Atividade', peso: 30, notas: [] }] }])); });

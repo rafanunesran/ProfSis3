@@ -1051,6 +1051,82 @@
         return 'andando';
     }
 
+    // =====================================================================================
+    // MÉDIA LANÇADA (página Controle do EdiProf): Diário de Classe › Fechamento › Lançamento.
+    // Mapas de 10/12/2026: /diario-classe__fechamento___lancamento com a.item de cada turma;
+    // Detalhes com select "Tipo:" (Conselho Primeiro/Segundo/... Bimestre), um .card_aluno por
+    // estudante (.nome_aluno, inputs de número, textarea) e #btnSalvar. Pedido "media" só LÊ;
+    // "abrir" com a atividade "__media__" (⧉ do Controle) só navega até lá e para. O robô
+    // nunca preenche nem salva nada nesta tela.
+    var URL_FECHAMENTO = '/diario-classe__fechamento___lancamento';
+    var ORDINAIS_BIM = ['', 'PRIMEIRO', 'SEGUNDO', 'TERCEIRO', 'QUARTO'];
+    function rotuloCampo(inp) {
+        var l = inp.id ? document.querySelector('label[for="' + inp.id + '"]') : null;
+        if (!l) { var p = inp.previousElementSibling; while (p && p.tagName !== 'LABEL') p = p.previousElementSibling; l = p; }
+        if (!l && inp.parentElement) l = inp.parentElement.querySelector('label');
+        return norm(l ? l.textContent : (inp.getAttribute('placeholder') || inp.name || ''));
+    }
+    // Campo da média no cartão: o rotulado Nota/Média/Conceito; sem rótulo assim, o 1º número.
+    function campoMediaCartao(card) {
+        var nums = Array.prototype.slice.call(card.querySelectorAll('input[type=number], input.nota'));
+        if (!nums.length) return null;
+        var porRotulo = nums.filter(function (i) { var r = rotuloCampo(i); return /NOTA|MEDIA|CONCEITO/.test(r) && !/FALTA|COMPENS|AULA/.test(r); })[0];
+        return porRotulo || nums[0];
+    }
+    function passoMedia(j, s) {
+        var url = location.pathname.toLowerCase();
+        var rot = 'Média ' + j.turma;
+        var abrir = j.tipo === 'abrir';
+        if (url.indexOf('fechamento___lancamentodetalhes') >= 0) {
+            var alerta = todos('.modal.show, .modal.in, .swal2-popup, [role=dialog]').filter(function (m) { return /ALERTA|ATENCAO|AVISO/.test(texto(m)); })[0];
+            if (alerta) {
+                var okA = Array.prototype.slice.call(alerta.querySelectorAll('button')).filter(visivel).filter(function (b) { return /^(OK|FECHAR|ENTENDI)$/.test(texto(b)); })[0];
+                if (!s.logAlerta) { s.logAlerta = true; log(rot + ': a Sala do Futuro mostrou: "' + (alerta.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 200) + '"'); }
+                if (okA) { clicar(okA); return 'andando'; }
+            }
+            var sel = todos('select.form-select').filter(function (x) { return /CONSELHO|BIMESTRE/.test(norm(x.innerText || x.textContent)); })[0];
+            if (!sel) return esperar('O campo "Tipo" (Conselho do bimestre) não apareceu');
+            var ord = ORDINAIS_BIM[parseInt(j.bimestre, 10)] || '';
+            var opAtual = norm((sel.options[sel.selectedIndex] || {}).text || '');
+            if (opAtual.indexOf(ord) < 0 || opAtual.indexOf('BIMESTRE') < 0) {
+                if ((s.trocouTipo || 0) > 3) throw 'Não consegui escolher "Conselho ' + ord.toLowerCase() + ' bimestre" no Fechamento.';
+                if (!escolherOpcao(sel, function (x) { return x.indexOf(ord) >= 0 && x.indexOf('BIMESTRE') >= 0; })) throw 'O Fechamento não tem a opção do ' + j.bimestre + 'º bimestre (opções: ' + Array.prototype.map.call(sel.options, function (o) { return o.text; }).join('; ').slice(0, 150) + ').';
+                s.trocouTipo = (s.trocouTipo || 0) + 1; pausa = 1;
+                log(rot + ': tipo = "' + (sel.options[sel.selectedIndex] || {}).text + '"');
+                return 'andando';
+            }
+            var cards = todos('.card_aluno');
+            if (!cards.length) cards = Array.prototype.slice.call(document.querySelectorAll('.card_aluno'));
+            if (!cards.length) return esperar('Os alunos do Fechamento não apareceram');
+            if (abrir) return 'feito';
+            var alunos = cards.map(function (c) {
+                var inp = campoMediaCartao(c);
+                var v = inp ? String(inp.value || '').trim() : '';
+                var n = v === '' ? null : parseFloat(v.replace(',', '.'));
+                var ativo = !c.querySelector('.tag_aluno') || /ATIVO/.test(texto(c.querySelector('.tag_aluno'))) && !/INATIVO/.test(texto(c.querySelector('.tag_aluno')));
+                return { nome: nomeCartao(c), media: isNaN(n) ? null : n, ativo: ativo };
+            });
+            // Amostra (sem nomes) para calibrar qual campo é a média.
+            var c0 = cards[0];
+            var amostra = Array.prototype.map.call(c0.querySelectorAll('input, textarea'), function (i) { return (i.tagName === 'TEXTAREA' ? 'texto' : i.type) + '[' + rotuloCampo(i).slice(0, 30) + ']=' + (i.tagName === 'TEXTAREA' ? (i.value ? '…' : '') : i.value); }).join(' | ');
+            log(rot + ': ' + alunos.filter(function (a) { return a.media !== null; }).length + ' de ' + alunos.length + ' aluno(s) com média no Fechamento (campos do 1º cartão: ' + amostra.slice(0, 200) + ')');
+            if (!s.diagMedia) { s.diagMedia = true; diagnostico(rot + ': Fechamento, campos do 1º cartão: ' + amostra); }
+            s.resultado = { alunos: alunos, tipo: (sel.options[sel.selectedIndex] || {}).text || '' };
+            return 'feito';
+        }
+        if (url.indexOf('fechamento___lancamento') >= 0) {
+            var achou = acharTurma(j);
+            if (achou.ambiguo) throw 'Não sei qual turma do Fechamento é ' + j.turma + ' ' + j.disciplina + ' (opções: ' + achou.opcoes.join('; ') + '). Ajuste o nome da disciplina no EdiProf.';
+            if (!achou.el) return esperar('Turma ' + j.turma + ' ' + j.disciplina + ' não encontrada no Fechamento');
+            if (s.clicouTurma && (s.esperaTurma || 0) < 4) { s.esperaTurma = (s.esperaTurma || 0) + 1; return 'andando'; }
+            s.clicouTurma = true; s.esperaTurma = 0; s.trocouTipo = 0;
+            clicar(achou.el); log(rot + ': abriu a turma no Fechamento');
+            return 'andando';
+        }
+        location.href = location.origin + URL_FECHAMENTO;
+        return 'andando';
+    }
+
     // Roda um passo do pedido de notas e cuida do fim (concluir) e das falhas.
     function passoPedidoNotas(j, s) {
         if (s.atual !== 'notas:' + j.id) { esperas = 0; s = { atual: 'notas:' + j.id, tentativas: 0, falhas: s.falhas || {} }; log(j.tipo === 'pente' ? 'Início: pente fino (' + (j.datas || []).length + ' semana(s))' : 'Início: notas (' + j.tipo + ') ' + j.turma + ' ' + j.disciplina + ' ' + j.bimestre + 'º bim.'); }
@@ -1058,18 +1134,19 @@
         try {
             if (s.tentativas % 20 === 0) diagnostico('notas: ' + s.tentativas + ' passos sem concluir (fase ' + s.fase + ')');
             if (s.tentativas > LIMITE_TENTATIVAS * 3) throw 'Muitas tentativas sem concluir';
-            var r = j.tipo === 'pente' ? passoPente(j, s) : passoNotas(j, s);
+            var ehMedia = j.tipo === 'media' || (j.tipo === 'abrir' && ((j.atividades || [])[0] || {}).nome === '__media__');
+            var r = j.tipo === 'pente' ? passoPente(j, s) : ehMedia ? passoMedia(j, s) : passoNotas(j, s);
             if (r === 'atividadeFeita') {
                 app('marcarNotas', j.id, s.k, 'lancada');
                 log('✅ Notas lançadas: ' + j.turma + ' "' + j.atividades[s.k].nome + '"');
                 s = { atual: s.atual, tentativas: 0, falhas: s.falhas, fase: 'notas' };
                 irParaHome();
             } else if (r === 'feito') {
-                var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado }
+                var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : j.tipo === 'media' ? { ok: true, media: s.resultado }
                     : j.tipo === 'renomear' ? { ok: true, tabela: s.resultado, renomeadas: s.ren.feitas, naoAchadas: s.ren.naoAchadas, jaCertas: s.ren.jaCertas } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
-                if (j.tipo === 'abrir') { log((j.atividades[0] || {}).nome === '__fechamento__' ? '✅ Notas e Edição aberta para o fechamento: ' + j.turma + '. Calcular Média, arredondar e Salvar Média é com o professor.' : '✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
-                log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : j.tipo === 'renomear' ? 'Nomes conferidos (' + s.ren.feitas.length + ' corrigido(s))' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
+                if (j.tipo === 'abrir') { log((j.atividades[0] || {}).nome === '__media__' ? '✅ Fechamento aberto: ' + j.turma + '. Lançar a média é com o professor.' : (j.atividades[0] || {}).nome === '__fechamento__' ? '✅ Notas e Edição aberta para o fechamento: ' + j.turma + '. Calcular Média, arredondar e Salvar Média é com o professor.' : '✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
+                log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : j.tipo === 'media' ? 'Média do Fechamento lida' : j.tipo === 'renomear' ? 'Nomes conferidos (' + s.ren.feitas.length + ' corrigido(s))' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();
             }

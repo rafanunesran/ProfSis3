@@ -158,7 +158,11 @@ function situacaoNotasTurma(turmaId, bim) {
         const fm = ((_agendaChecagemNotas().fechamentoManual) || {})[chave];
         const lidoF = lidas && lidas.fechamento ? lidas.fechamento : null;
         const fechamento = { lido: lidoF, manual: !!fm, feito: !!fm || !!(lidoF && lidoF.feito) };
-        return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null, fechamento };
+        const ag = _agendaChecagemNotas();
+        const mm = (ag.mediaManual || {})[chave];
+        const lidoM = (ag.mediaLida || {})[chave] || null;
+        const media = { lido: lidoM, manual: !!mm, feito: !!mm || !!(lidoM && lidoM.feito) };
+        return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null, fechamento, media };
     });
 }
 
@@ -203,10 +207,18 @@ async function iniciarChecagemNotas(origem, turmaIds) {
     }
     const id = 'ctl_' + Date.now();
     const rodada = { id, aparelho: _aparelhoControle(), origem, bim, inicio: Date.now(), fim: null, turmas: {} };
-    turmas.forEach(t => { rodada.turmas[String(t.id)] = { leitura: 'pendente' }; });
+    turmas.forEach(t => { rodada.turmas[String(t.id)] = { leitura: 'pendente', media: 'pendente' }; });
     data.controleRodada = rodada;
     let falhou = 0;
     turmas.forEach(t => { if (!_enviarControle(_pedidoLerControle(t, bim, id))) { rodada.turmas[String(t.id)] = { leitura: 'erro', erro: 'O app não aceitou o pedido (atualize o app).' }; falhou++; } });
+    // Depois das leituras de notas, a da média lançada no Fechamento (Diário › Fechamento).
+    turmas.forEach(t => {
+        const tr = rodada.turmas[String(t.id)];
+        if (tr.leitura === 'erro') { delete tr.media; return; }
+        const p = _pedidoLerControle(t, bim, id);
+        p.id = p.id.replace('notas_ler_', 'notas_media_'); p.tipo = 'media';
+        if (!_enviarControle(p)) { tr.media = 'erro'; tr.erroMedia = 'O app não aceitou o pedido.'; }
+    });
     if (falhou === turmas.length) rodada.fim = Date.now();
     await persistirDados();
     if (typeof acompanharPedidosNotasSF === 'function') acompanharPedidosNotasSF();
@@ -243,9 +255,10 @@ function controleResultadoNotas(pedido, res) {
     const r = rodadaControle();
     if (!r || r.id !== pedido.controle) return;
     const t = r.turmas[String(pedido.turmaId)] || (r.turmas[String(pedido.turmaId)] = {});
-    const campo = pedido.tipo === 'ler' ? 'leitura' : pedido.tipo === 'renomear' ? 'renomear' : 'cadastro';
+    const campo = pedido.tipo === 'ler' ? 'leitura' : pedido.tipo === 'renomear' ? 'renomear' : pedido.tipo === 'media' ? 'media' : 'cadastro';
     t[campo] = res.ok ? 'ok' : 'erro';
-    if (!res.ok) t[{ leitura: 'erro', renomear: 'erroRenomear', cadastro: 'erroCadastro' }[campo]] = res.erro || 'falhou';
+    if (!res.ok) t[{ leitura: 'erro', renomear: 'erroRenomear', cadastro: 'erroCadastro', media: 'erroMedia' }[campo]] = res.erro || 'falhou';
+    if (res.ok && campo === 'media') guardarMediaLidaControle(pedido, res.media);
     if (res.ok && campo === 'renomear') t.renomeadas = (res.renomeadas || []).map(x => `"${x.de}" → "${x.para}"`);
 }
 
@@ -328,6 +341,7 @@ async function avancarChecagemNotas() {
             const t = r.turmas[id];
             if (t.leitura === 'pendente' && !naFila.has('ler:' + id)) { t.leitura = 'erro'; t.erro = 'O pedido saiu da fila do robô sem resposta (cancelado?). Use 🔄 conferir.'; mudou = true; }
             if (t.cadastro === 'pendente' && !naFila.has('lancar:' + id)) { t.cadastro = 'erro'; t.erroCadastro = 'O pedido saiu da fila do robô sem resposta.'; mudou = true; }
+            if (t.media === 'pendente' && !naFila.has('media:' + id)) { t.media = 'erro'; t.erroMedia = 'O pedido saiu da fila do robô sem resposta.'; mudou = true; }
             if (t.renomear === 'pendente' && !naFila.has('renomear:' + id)) { t.renomear = 'erro'; t.erroRenomear = 'O pedido saiu da fila do robô sem resposta.'; mudou = true; }
         });
     }
@@ -354,7 +368,7 @@ async function avancarChecagemNotas() {
             if (tr.cadastro === 'erro') tr.erroCadastro = 'O app não aceitou o pedido.';
         });
     }
-    if (!turmasR.some(t => t.cadastro === 'pendente' || t.renomear === 'pendente')) {
+    if (!turmasR.some(t => t.cadastro === 'pendente' || t.renomear === 'pendente' || t.media === 'pendente')) {
         r.fim = Date.now();
         mudou = true;
         if (mudou) await persistirDados();
@@ -367,7 +381,7 @@ async function avancarChecagemNotas() {
 }
 
 function resumoChecagemNotas(bim) {
-    const out = { turmas: 0, aLancar: 0, naoCadastradas: 0, erros: 0, semFechamento: 0 };
+    const out = { turmas: 0, aLancar: 0, naoCadastradas: 0, erros: 0, semFechamento: 0, semMedia: 0 };
     const r = rodadaControle();
     turmasChecadas().forEach(t => {
         const s = situacaoNotasTurma(t.id, bim);
@@ -376,8 +390,9 @@ function resumoChecagemNotas(bim) {
         if (s.colunas.some(c => !c.cadastrada)) out.naoCadastradas++;
         else if (s.colunas.some(c => !c.lancada)) out.aLancar++;
         else if (s.fechamento.lido && !s.fechamento.feito) out.semFechamento++;
+        else if (s.media.lido && !s.media.feito) out.semMedia++;
         const tr = r && r.bim === bim ? r.turmas[String(t.id)] : null;
-        if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro' || tr.renomear === 'erro')) out.erros++;
+        if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro' || tr.renomear === 'erro' || tr.media === 'erro')) out.erros++;
     });
     return out;
 }
@@ -389,6 +404,7 @@ function avisarFimChecagemNotas(r) {
     if (s.aLancar) partes.push(`${s.aLancar} turma(s) com notas para você lançar`);
     if (s.naoCadastradas) partes.push(`${s.naoCadastradas} turma(s) com atividade ainda não cadastrada`);
     if (s.semFechamento) partes.push(`${s.semFechamento} turma(s) com notas lançadas e o fechamento (média) por calcular`);
+    if (s.semMedia) partes.push(`${s.semMedia} turma(s) com a média por lançar no Fechamento`);
     if (s.erros) partes.push(`${s.erros} turma(s) com erro do robô`);
     const msg = `Checagem de notas (${r.bim}º bimestre) terminou.\n\n` + (partes.length ? partes.join('\n') : 'Tudo cadastrado e lançado. 🎉');
     const naTela = document.getElementById('controle') && document.getElementById('controle').classList.contains('active');
@@ -508,6 +524,63 @@ async function marcarFechamentoControle(turmaId, bim, marcado) {
     rerenderControle();
 }
 
+// "Média lançada" (só controle): o robô abre Diário › Fechamento › Lançamento da turma, escolhe
+// "Conselho Nº Bimestre" e vê se cada aluno já tem média. Não preenche nem salva nada.
+function guardarMediaLidaControle(pedido, m) {
+    if (!m || !Array.isArray(m.alunos)) return;
+    const turmaId = String(pedido.turmaId), bim = parseInt(pedido.bimestre) || 1;
+    const meus = new Set((data.estudantes || []).filter(e => String(e.id_turma) === turmaId && estudanteAtivo(e)).map(e => _normRobo(e.nome_completo)));
+    const ativos = m.alunos.filter(a => a.ativo !== false);
+    const daTurma = ativos.filter(a => meus.has(_normRobo(a.nome)));
+    const conferidos = daTurma.length ? daTurma : ativos;
+    const faltando = conferidos.filter(a => a.media === null || a.media === undefined).length;
+    const c = _agendaChecagemNotas();
+    if (!c.mediaLida) c.mediaLida = {};
+    c.mediaLida[`${turmaId}_${bim}`] = { em: Date.now(), faltando, total: conferidos.length, feito: conferidos.length > 0 && faltando === 0 };
+}
+
+function abrirMediaControle(turmaId, bim) {
+    comTurmaControle(turmaId, bim, () => {
+        const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
+        if (!turma) return;
+        const r = itensDigitarNotasSF('media', turma.id, bim);
+        const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
+        if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
+            try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: '__media__', turma: nomeTurma, turmaNome: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim, itens: r.itens })); return; } catch (e) { }
+        }
+        abrirJanelaDigitarNotasSF('Média do bimestre (Fechamento)', nomeTurma, r.itens);
+    });
+}
+
+async function marcarMediaControle(turmaId, bim, marcado) {
+    const c = _agendaChecagemNotas();
+    if (!c.mediaManual) c.mediaManual = {};
+    const chave = `${turmaId}_${bim}`;
+    if (marcado) c.mediaManual[chave] = Date.now(); else delete c.mediaManual[chave];
+    await persistirDados();
+    rerenderControle();
+}
+
+function _linhaMediaControle(turma, bim, s, rt) {
+    const id = JSON.stringify(String(turma.id)).replace(/"/g, '&quot;');
+    const m = s.media;
+    let chip;
+    if (m.feito) {
+        chip = `<span style="${_ESTILO_CHIP_CTL} background:#f0fff4; color:#276749;">✓ lançada</span>`
+            + (m.manual ? ` <label style="font-size:11px; color:#5f6b7f; cursor:pointer;"><input type="checkbox" checked style="margin:0 2px 0 4px; vertical-align:middle;" onchange="marcarMediaControle(${id}, ${bim}, this.checked)">já lancei</label>` : '');
+    } else {
+        const lendo = rt && rt.media === 'pendente' && rodadaControleAtiva();
+        const erro = rt && rt.media === 'erro' ? rt.erroMedia || 'falhou' : '';
+        const txt = lendo ? '⏳ conferindo…' : erro ? '❌ não consegui ler' : !m.lido ? '? ainda não conferida (🔄 conferir)'
+            : (s.fechamento.feito ? `✍️ faltam ${m.lido.faltando} média(s)` : `faltam ${m.lido.faltando} média(s) (calcule o fechamento antes)`);
+        const cor = lendo || !m.lido || erro ? 'background:#edf2f7; color:#4a5568;' : 'background:#fffaf0; color:#b7791f;';
+        chip = `<span style="${_ESTILO_CHIP_CTL} ${cor}" ${erro ? `title="${escapeHtmlColar(erro)}"` : ''}>${txt}</span>
+            <button type="button" class="btn btn-xs btn-primary" style="padding:1px 6px; font-size:11px;" onclick="abrirMediaControle(${id}, ${bim})" title="Abrir Diário › Fechamento › Lançamento desta turma no bimestre (a Média SF do EdiProf aparece ao lado de cada aluno)" aria-label="Lançar a média no Fechamento">${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}</button>
+            <label style="font-size:11px; color:#5f6b7f; white-space:nowrap; cursor:pointer;" title="Marque se já lançou a média no Fechamento"><input type="checkbox" style="margin:0 2px 0 4px; vertical-align:middle;" onchange="marcarMediaControle(${id}, ${bim}, this.checked)">já lancei</label>`;
+    }
+    return `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px; color:#4a5568;">Média lançada</span>${chip}</div>`;
+}
+
 function _linhaFechamentoControle(turma, bim, s) {
     const id = JSON.stringify(String(turma.id)).replace(/"/g, '&quot;');
     const f = s.fechamento;
@@ -600,8 +673,8 @@ function htmlMacroChecagemNotas() {
     if (ativa) {
         const ts = Object.values(ativa.turmas);
         const lidas = ts.filter(t => t.leitura !== 'pendente').length;
-        const cad = ts.filter(t => t.cadastro === 'pendente' || t.renomear === 'pendente').length;
-        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está corrigindo nomes / cadastrando atividades em ${cad} turma(s).`} Cada passo aparece no registro do robô (Perfil › 🤖 Robô). ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
+        const cad = ts.filter(t => t.cadastro === 'pendente' || t.renomear === 'pendente' || t.media === 'pendente').length;
+        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está conferindo a média no Fechamento / cadastrando atividades em ${cad} turma(s).`} Cada passo aparece no registro do robô (Perfil › 🤖 Robô). ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
     } else if (r && r.fim) {
         estado = `<p style="font-size:12px; color:#5f6b7f; margin:8px 0;">Última checagem: ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${r.bim}º bimestre${r.cancelada ? ', parada' : ''}).</p>`;
     }
@@ -624,21 +697,21 @@ function htmlMacroChecagemNotas() {
             : s.colunas.map(col => `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px;">${escapeHtmlColar(col.nome)}${col.nomeNaSF ? `<br><span style="font-weight:normal; font-size:11px; color:#c05621;" title="O robô troca o nome lá na próxima checagem (ou em 🔄 conferir)">✏️ na SF está "${escapeHtmlColar(col.nomeNaSF)}"${rt && rt.renomear === 'pendente' && ativa ? ' (corrigindo…)' : ''}</span>` : ''}</span>${_chipColunaControle(t, bim, col, rt)}</div>`).join('');
         const erroRen = rt && rt.renomear === 'erro' ? `<div style="font-size:11px; color:#c53030;">❌ Não corrigiu os nomes: ${escapeHtmlColar(rt.erroRenomear || '')}</div>` : '';
         const okRen = rt && rt.renomear === 'ok' && (rt.renomeadas || []).length ? `<div style="font-size:11px; color:#276749;">✏️ Nome corrigido na SF: ${escapeHtmlColar(rt.renomeadas.join(', '))}</div>` : '';
-        const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada) && s.fechamento.feito;
+        const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada) && s.fechamento.feito && s.media.feito;
         return `<tr style="border-top:1px solid #e3e8ef;">
             <td style="padding:8px 6px; vertical-align:top; min-width:110px;">
                 ${caixa}<a href="#" onclick="abrirTurmaTrabalhosControle(${idJs}, ${bim}); return false;" style="font-weight:bold;" title="Abrir a aba Trabalhos desta turma">${tudoOk ? '✅ ' : ''}${escapeHtmlColar(_nomeTurmaControle(t))}</a>${lendo}
                 ${lida}
                 ${noApp && !ativa ? `<a href="#" onclick="conferirTurmaControle(${idJs}); return false;" style="font-size:11px;" title="O robô lê de novo só esta turma">🔄 conferir</a>` : ''}
             </td>
-            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${erroRen}${okRen}${conteudo}${s.semAtividades ? '' : _linhaFechamentoControle(t, bim, s)}</td>
+            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${erroRen}${okRen}${conteudo}${s.semAtividades ? '' : _linhaFechamentoControle(t, bim, s) + _linhaMediaControle(t, bim, s, rt)}</td>
         </tr>`;
     }).join('');
 
     const resumo = resumoChecagemNotas(bim);
     const frase = resumo.turmas
-        ? (resumo.aLancar || resumo.naoCadastradas || resumo.semFechamento
-            ? `<strong>${resumo.aLancar}</strong> turma(s) com notas para lançar · <strong>${resumo.naoCadastradas}</strong> com atividade não cadastrada` + (resumo.semFechamento ? ` · <strong>${resumo.semFechamento}</strong> com o fechamento por calcular` : '')
+        ? (resumo.aLancar || resumo.naoCadastradas || resumo.semFechamento || resumo.semMedia
+            ? `<strong>${resumo.aLancar}</strong> turma(s) com notas para lançar · <strong>${resumo.naoCadastradas}</strong> com atividade não cadastrada` + (resumo.semFechamento ? ` · <strong>${resumo.semFechamento}</strong> com o fechamento por calcular` : '') + (resumo.semMedia ? ` · <strong>${resumo.semMedia}</strong> com a média por lançar` : '')
             : '✅ Todas as turmas com atividades estão cadastradas e lançadas (conforme a última leitura).')
         : 'Nenhuma turma tem atividades com peso neste bimestre.';
 

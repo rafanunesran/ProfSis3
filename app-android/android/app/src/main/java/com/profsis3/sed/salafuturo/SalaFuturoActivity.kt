@@ -160,7 +160,9 @@ class SalaFuturoActivity : AppCompatActivity() {
     private fun montarPainelCola(json: String) {
         val dados = try { JSONObject(json) } catch (e: Exception) { return }
         colaJson = dados
-        status.text = if (dados.optString("atividade") == FECHAMENTO)
+        status.text = if (dados.optString("atividade") == MEDIA)
+            "✍️ Abrindo o Fechamento de " + dados.optString("turma") + "… Se pedir, entre com o gov.br."
+        else if (dados.optString("atividade") == FECHAMENTO)
             "✍️ Abrindo Notas e Edição de " + dados.optString("turma") + " para o fechamento… Se pedir, entre com o gov.br."
         else "✍️ Abrindo a tela de notas de \"" + dados.optString("atividade") + "\"… Se pedir, entre com o gov.br. A nota de cada estudante vai aparecer ao lado do campo dele."
     }
@@ -207,7 +209,9 @@ class SalaFuturoActivity : AppCompatActivity() {
             runOnUiThread {
                 if (ok) mostrarEtiquetas(webView)
                 val fech = colaJson?.optString("atividade") == FECHAMENTO
-                status.text = if (ok && fech) "✍️ Pronto: toque em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e toque em Salvar Média."
+                val med = colaJson?.optString("atividade") == MEDIA
+                status.text = if (ok && med) "✍️ Pronto: a Média SF do EdiProf está ao lado do campo de cada aluno. Confira, lance e toque em Salvar."
+                else if (ok && fech) "✍️ Pronto: toque em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e toque em Salvar Média."
                 else if (ok) "✍️ Pronto: a nota de cada estudante está ao lado do campo dele. A tecla → do teclado pula para o próximo. No fim, toque em Salvar Notas."
                 else "Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota."
             }
@@ -298,6 +302,7 @@ class SalaFuturoActivity : AppCompatActivity() {
 
     companion object {
         const val FECHAMENTO = "__fechamento__"
+        const val MEDIA = "__media__"
         // Só estrutura: tag, id, name, classes, tipo e um texto curto. Cartões e linhas de
         // estudante viram "(estudante)"; sequências de 6+ dígitos viram "#".
         private const val JS_MAPEAR = """

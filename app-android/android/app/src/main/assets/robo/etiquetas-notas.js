@@ -65,6 +65,19 @@
     var campos = [];
     for (var c = 0; c < cards.length; c++) campos.push({ inp: cards[c].querySelector('input.nota, input[name="n.NotaAtribuida"]'), nomeEl: cards[c].querySelector('.nome_aluno') });
     campos = campos.concat(camposFechamento());
+    // Fechamento › Lançamento: um .card_aluno por estudante; o campo da média é o rotulado
+    // Nota/Média/Conceito (senão o 1º campo de número).
+    var cardsF = document.querySelectorAll('.card_aluno');
+    for (var f = 0; f < cardsF.length; f++) {
+      var nums = Array.prototype.slice.call(cardsF[f].querySelectorAll('input[type=number], input.nota'));
+      var alvo = nums.filter(function (x) {
+        var l = x.id ? document.querySelector('label[for="' + x.id + '"]') : null;
+        if (!l) { var p = x.previousElementSibling; while (p && p.tagName !== 'LABEL') p = p.previousElementSibling; l = p; }
+        var r = norm(l ? l.textContent : '');
+        return /NOTA|MEDIA|CONCEITO/.test(r) && !/FALTA|COMPENS|AULA/.test(r);
+      })[0] || nums[0];
+      campos.push({ inp: alvo, nomeEl: cardsF[f].querySelector('.nome_aluno') });
+    }
     var usadas = 0;
     for (var i = 0; i < campos.length; i++) {
       var inp = campos[i].inp;

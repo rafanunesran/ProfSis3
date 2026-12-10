@@ -86,7 +86,9 @@ function abrir(opcoes = {}) {
     if (s.colaJson) {
       pontes.registrar(pagina.webContents, ponteCola(s));
       // "__fechamento__" (Controle › Fechamento calculado): só abre Notas e Edição da turma.
-      textoInicial = s.colaJson.atividade === '__fechamento__'
+      textoInicial = s.colaJson.atividade === '__media__'
+        ? '✍️ Abrindo o Fechamento de ' + (s.colaJson.turma || '') + '… Se pedir, entre com o gov.br.'
+        : s.colaJson.atividade === '__fechamento__'
         ? '✍️ Abrindo Notas e Edição de ' + (s.colaJson.turma || '') + ' para o fechamento… Se pedir, entre com o gov.br.'
         : '✍️ Abrindo a tela de notas de "' + (s.colaJson.atividade || '') + '"… Se pedir, entre com o gov.br. A nota de cada estudante vai aparecer ao lado do campo dele.';
     }
@@ -131,7 +133,9 @@ function ponteCola(s) {
       let ok = true; try { const r = JSON.parse(resultado); ok = r.ok !== false; } catch (e) { }
       if (ok) mostrarEtiquetas(s);
       const fech = s.colaJson && s.colaJson.atividade === '__fechamento__';
-      status(ok && fech ? '✍️ Pronto: clique em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e clique em Salvar Média.'
+      const med = s.colaJson && s.colaJson.atividade === '__media__';
+      status(ok && med ? '✍️ Pronto: a Média SF do EdiProf está ao lado do campo de cada aluno. Confira, lance e clique em Salvar.'
+        : ok && fech ? '✍️ Pronto: clique em Calcular Média. A Média SF do EdiProf aparece ao lado de cada aluno; arredonde e clique em Salvar Média.'
         : ok ? '✍️ Pronto: a nota de cada estudante está ao lado do campo dele. Tab pula para o próximo. No fim, clique em Salvar Notas.'
         : 'Não consegui abrir a tela sozinho. Abra Avaliação › Notas e Edição › atividade › Lançar Nota.');
     },
