@@ -600,6 +600,10 @@ function htmlMacroChecagemNotas() {
         <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <input type="date" id="controleNovaData" min="${hoje}" style="max-width:160px;">
             <button type="button" class="btn btn-sm btn-secondary" onclick="adicionarDataChecagemNotas()">+ Marcar data</button>
+            ${typeof mudarModoNotasSF === 'function' ? (() => { const cfgSF = configNotasSalaFuturo(); return `<select onchange="mudarModoNotasSF(this.value)" style="max-width:260px;" title="O que vai para a Sala do Futuro. É a mesma opção da aba Trabalhos (vale para todas as turmas e para os outros aparelhos)">
+                <option value="sugestao" ${cfgSF.divisao !== 'cada' ? 'selected' : ''}>Lançar: sugestão (${cfgSF.colunas} ${cfgSF.colunas === 1 ? 'nota' : 'notas'})</option>
+                <option value="cada" ${cfgSF.divisao === 'cada' ? 'selected' : ''}>Lançar: atividades como foram criadas</option>
+            </select>`; })() : ''}
             <select onchange="mudarBimestreChecagemNotas(this.value)" style="max-width:220px;" title="Bimestre conferido">${opBim}</select>
             ${noApp ? `<button type="button" class="btn btn-sm btn-primary" onclick="checarNotasAgora()" ${ativa ? 'disabled' : ''}>▶ Checar agora</button>` : ''}
         </div>

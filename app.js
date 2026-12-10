@@ -6222,7 +6222,7 @@ async function mudarModoNotasSF(modo) {
     const nova = configNotasSalaFuturo(Object.assign({}, atual, { divisao: modo === 'cada' ? 'cada' : (usaEscolha ? 'escolher' : 'ordem') }));
     if (configNotasSalaFuturoEhPadrao(nova)) delete data.configNotasSalaFuturo;
     else data.configNotasSalaFuturo = nova;
-    renderTrabalhos();
+    if (document.getElementById('tabTrabalhos') && turmaAtual) { try { renderTrabalhos(); } catch (e) { } }
     if (typeof rerenderControle === 'function') rerenderControle();
     await persistirDados();
 }

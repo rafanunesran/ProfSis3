@@ -131,7 +131,11 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     // Modo "atividades como foram criadas" (sem sugestão): uma coluna por atividade, com o nome,
     // a nota daqui (vazia fica vazia) e o peso proporcional ao daqui.
     data.trabalhos.find(t => t.id === 12).peso = 30;
-    await mudarModoNotasSF('cada');
+    showScreen('controle');
+    const selModo = [...document.querySelectorAll('#controle select')].find(x => /mudarModoNotasSF/.test(x.getAttribute('onchange') || ''));
+    selModo.value = 'cada'; selModo.dispatchEvent(new Event('change'));
+    await new Promise(r => setTimeout(r, 300));
+    out.seletorControle = [...document.querySelectorAll('#controle select')].find(x => /mudarModoNotasSF/.test(x.getAttribute('onchange') || '')).value;
     out.modoCfg = data.configNotasSalaFuturo && data.configNotasSalaFuturo.divisao;
     const s5 = situacaoNotasTurma(500, 4).colunas.map(c => c.nome + ':' + c.cadastrada);
     out.cada = s5.join(',');
@@ -170,6 +174,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.nomeErrado === 'Seminario|Pesquisa|true|true', 'nome errado na SF: mostra o nome certo e o de lá: ' + r.nomeErrado);
   ok(JSON.stringify(r.pedRen) === '["renomear:[{\\"k\\":0,\\"de\\":\\"Pesquisa\\",\\"para\\":\\"Seminario\\"}]"]', 'pede ao robô só para renomear (sem cadastrar outra): ' + r.pedRen);
   ok(r.renomeado === 'Seminario|null|true|Seminario|Seminario|true|true|1', 'depois de renomear: coluna pelo nome novo, lançada, rodada fechada, sem atividade 🏫 duplicada: ' + r.renomeado);
+  ok(r.seletorControle === 'cada', 'seletor "Lançar:" também no Controle (mesma opção da aba Trabalhos)');
   ok(r.modoCfg === 'cada' && r.cada === 'Prova:true,Caderno:true' && r.notasBruno === '[5,null]' && r.copia === '6\n', 'modo "como foram criadas": uma coluna por atividade, nota daqui (vazia fica vazia): ' + r.cada + ' ' + r.notasBruno + ' ' + JSON.stringify(r.copia));
   ok(r.renomeiaNoModo === 0, 'no modo "como foram criadas" não renomeia por posição');
   ok(r.cadCada === 'Prova=20,Caderno=60|true|["6"]|["Prova","Caderno"]' && r.volta, 'cadastro no modo "como foram criadas": peso proporcional ao daqui no que sobra (80 → 20/60), só notas dadas: ' + r.cadCada);
