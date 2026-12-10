@@ -502,11 +502,11 @@ async function abrirTurmaTrabalhosControle(turmaId, bim) {
 // calculada e salva na Sala do Futuro (coluna med.Nota em Notas e Edição). O ícone abre Notas
 // e Edição da turma no app, com a Média SF do EdiProf ao lado de cada campo de média: o
 // professor clica "Calcular Média", arredonda e "Salvar Média". O robô não fecha nada.
-function abrirFechamentoControle(turmaId, bim) {
+async function abrirFechamentoControle(turmaId, bim) {
+    const r = await _itensMediaComMetaControle(turmaId, bim);
     comTurmaControle(turmaId, bim, () => {
         const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
         if (!turma) return;
-        const r = itensDigitarNotasSF('media', turma.id, bim);
         const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
         if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
             try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: '__fechamento__', turma: nomeTurma, turmaNome: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim, itens: r.itens })); return; } catch (e) { }
@@ -524,6 +524,21 @@ async function marcarFechamentoControle(turmaId, bim, marcado) {
     rerenderControle();
 }
 
+// Itens da etiqueta do fechamento/média: a Média SF do EdiProf e, embaixo, a projeção do
+// fechamento (nota mínima neste bimestre para a média do ano chegar a 5, pelos mapões da SED;
+// a mesma meta que aparece embaixo da média na aba Trabalhos).
+async function _itensMediaComMetaControle(turmaId, bim) {
+    let metas = {};
+    try { if (typeof metasBimestreTurma === 'function') metas = await metasBimestreTurma(turmaId, bim) || {}; } catch (e) { }
+    return comTurmaControle(turmaId, bim, () => {
+        const r = itensDigitarNotasSF('media', turmaId, bim);
+        const porNome = {};
+        (data.estudantes || []).filter(e => String(e.id_turma) === String(turmaId)).forEach(e => { porNome[_normRobo(e.nome_completo)] = metas[String(e.id)]; });
+        r.itens.forEach(i => { const m = porNome[_normRobo(i.nome)]; if (m && typeof textoMetaCurto === 'function') i.minimo = textoMetaCurto(m); });
+        return r;
+    });
+}
+
 // "Média lançada" (só controle): o robô abre Diário › Fechamento › Lançamento da turma, escolhe
 // "Conselho Nº Bimestre" e vê se cada aluno já tem média. Não preenche nem salva nada.
 function guardarMediaLidaControle(pedido, m) {
@@ -539,11 +554,11 @@ function guardarMediaLidaControle(pedido, m) {
     c.mediaLida[`${turmaId}_${bim}`] = { em: Date.now(), faltando, total: conferidos.length, feito: conferidos.length > 0 && faltando === 0 };
 }
 
-function abrirMediaControle(turmaId, bim) {
+async function abrirMediaControle(turmaId, bim) {
+    const r = await _itensMediaComMetaControle(turmaId, bim);
     comTurmaControle(turmaId, bim, () => {
         const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
         if (!turma) return;
-        const r = itensDigitarNotasSF('media', turma.id, bim);
         const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
         if (window.EdiProfApp && typeof window.EdiProfApp.abrirColaNotasSalaFuturo === 'function') {
             try { window.EdiProfApp.abrirColaNotasSalaFuturo(JSON.stringify({ atividade: '__media__', turma: nomeTurma, turmaNome: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim, itens: r.itens })); return; } catch (e) { }

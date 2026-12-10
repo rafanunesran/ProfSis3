@@ -918,12 +918,21 @@ let _metasTrabalhos = { chave: '', porEst: {} };
 async function carregarMetasTrabalhos() {
     const turmaId = turmaAtual, bim = currentBimestreTrabalhos;
     const chave = turmaId + '_' + bim;
+    const porEst = await metasBimestreTurma(turmaId, bim);
+    if (turmaAtual !== turmaId || currentBimestreTrabalhos !== bim) return;
+    _metasTrabalhos = { chave, porEst };
+    pintarMetasTrabalhos();
+}
+
+// Projeção do fechamento: nota mínima de cada estudante neste bimestre para a média do ano
+// chegar a 5, pelos mapões da SED dos bimestres anteriores (estimativaBoletim, gestor.js).
+// { [idEstudante]: { tipo: 'estimada'|'garantida'|'impossivel', valor?, oficial } }
+async function metasBimestreTurma(turmaId, bim) {
     const turma = (data.turmas || []).find(t => t.id == turmaId) || {};
     let fonte = null;
     try {
         fonte = (typeof currentViewMode !== 'undefined' && currentViewMode === 'gestor') ? data : await obterDadosGestor();
     } catch (e) { /* sem lista da escola: fica a meta padrão (5) */ }
-    if (turmaAtual !== turmaId || currentBimestreTrabalhos !== bim) return;
 
     const estudantes = (data.estudantes || []).filter(e => e.id_turma == turmaId);
     const nomes = new Set(estudantes.map(e => normNomeNotasOficiais(e.nome_completo)));
@@ -949,8 +958,15 @@ async function carregarMetasTrabalhos() {
         meta.oficial = oficial ? oficial.valor : '';
         porEst[String(e.id)] = meta;
     });
-    _metasTrabalhos = { chave, porEst };
-    pintarMetasTrabalhos();
+    return porEst;
+}
+
+// Texto curto da meta para a etiqueta ao lado do campo na Sala do Futuro: "mín 6", "✓" ou "✕".
+function textoMetaCurto(meta) {
+    if (!meta) return '';
+    if (meta.tipo === 'garantida') return '✓ ok';
+    if (meta.tipo === 'impossivel') return '✕';
+    return 'mín ' + meta.valor;
 }
 
 function pintarMetasTrabalhos(soEstudanteId) {

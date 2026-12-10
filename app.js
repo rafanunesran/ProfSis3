@@ -6065,7 +6065,7 @@ function abrirDigitarNotasSF(coluna) {
 function abrirJanelaDigitarNotasSF(atividade, turma, itens) {
     const w = window.open('', 'notasSF', 'width=380,height=760');
     if (!w) return alert('O navegador bloqueou a janela. Permita janelas (pop-ups) para o EdiProf e tente de novo.');
-    const linhas = itens.map((i, k) => `<tr onclick="this.classList.toggle('ok')"><td class="n">${i.numero != null ? String(i.numero).padStart(2, '0') : ''}</td><td class="nome">${escapeHtmlColar(i.nome)}</td><td class="nota">${i.nota === '' ? '—' : escapeHtmlColar(i.nota)}</td></tr>`).join('');
+    const linhas = itens.map((i, k) => `<tr onclick="this.classList.toggle('ok')"><td class="n">${i.numero != null ? String(i.numero).padStart(2, '0') : ''}</td><td class="nome">${escapeHtmlColar(i.nome)}</td><td class="nota">${i.nota === '' ? '—' : escapeHtmlColar(i.nota)}${i.minimo ? `<div style="font-size:11px; font-weight:normal; color:#b7791f;">${escapeHtmlColar(i.minimo)}</div>` : ''}</td></tr>`).join('');
     w.document.open();
     w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Notas: ${escapeHtmlColar(atividade)}</title><style>
         body{font-family:system-ui,sans-serif;margin:0;padding:10px;background:#fff}

@@ -153,11 +153,11 @@ const roboApp = `window.RoboApp={
   const al = me.r.M1 && me.r.M1.media && me.r.M1.media.alunos;
   ok(al && al.length === 3 && al[0].media === 8 && al[1].media === null && al[2].media === 9 && /Quarto/.test(me.r.M1.media.tipo), 'média lançada: lê o campo Nota de cada aluno no Conselho do bimestre (não o de faltas)');
   ok(me.r.M2 && me.r.M2.ok && me.url === '/diario-classe__fechamento___lancamentoDetalhes?t=1' && me.sel === '4', 'média: ⧉ para no Fechamento da turma certa, já no Conselho do bimestre');
-  await pg.evaluate((js) => { window.__ediprofEtiquetas = false; window.RoboApp.itensCola = () => JSON.stringify([{ numero: 1, nome: 'Ana Souza', nota: '8' }, { numero: 2, nome: 'Bruno Lima', nota: '7' }]); eval(js); }, ETQ);
+  await pg.evaluate((js) => { window.__ediprofEtiquetas = false; window.RoboApp.itensCola = () => JSON.stringify([{ numero: 1, nome: 'Ana Souza', nota: '8', minimo: 'mín 6' }, { numero: 2, nome: 'Bruno Lima', nota: '7' }]); eval(js); }, ETQ);
   await pg.waitForTimeout(700);
   const etqM = await pg.evaluate(() => [...document.querySelectorAll('.card_aluno')].map(c => { const inp = c.querySelectorAll('input')[1]; const r = inp.getBoundingClientRect(); const e = [...document.querySelectorAll('#ediprof-etiquetas > div')].find(d => Math.abs(d.getBoundingClientRect().top + d.offsetHeight / 2 - (r.top + r.height / 2)) < 2); return e ? e.textContent : null; }));
   console.log('ETQ MEDIA', JSON.stringify(etqM));
-  ok(etqM[0] === '✓ 8' && etqM[1] === '7' && etqM[2] === '?', 'média: Média SF do EdiProf ao lado do campo Nota de cada aluno');
+  ok(etqM[0] === '✓ 8mín 6' && etqM[1] === '7' && etqM[2] === '?', 'média: Média SF do EdiProf ao lado do campo Nota de cada aluno, com a nota mínima da projeção embaixo');
   // Modo "atividades como foram criadas": peso proporcional ao do EdiProf no que sobra.
   await pg.evaluate(() => { localStorage.setItem('pedidos', JSON.stringify([{ id: 'P1', tipo: 'lancar', data: '2026-12-08', turmaId: '8', turma: '8º C', disciplina: 'Arte', bimestre: 4, pesoProporcional: true,
     atividades: [{ nome: 'Caderno', tipo: 'Atividade', peso: 10, notas: [] }, { nome: 'Prova bimestral', tipo: 'Atividade', peso: 30, notas: [] }] }])); });

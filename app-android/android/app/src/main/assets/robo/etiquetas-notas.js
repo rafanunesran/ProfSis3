@@ -90,13 +90,21 @@
       usadas++;
       var nota = it ? String(it.nota == null ? '' : it.nota) : '';
       var digitada = it && nota !== '' && num(inp.value) !== null && num(inp.value) === num(nota);
-      et.textContent = !it ? '?' : (nota === '' ? '—' : (digitada ? '✓ ' + nota : nota));
+      var principal = !it ? '?' : (nota === '' ? '—' : (digitada ? '✓ ' + nota : nota));
+      // Projeção do fechamento (Controle): nota mínima no bimestre para a média do ano chegar a 5.
+      var minimo = it && it.minimo ? String(it.minimo) : '';
+      if (minimo) {
+        et.textContent = '';
+        var a = document.createElement('div'); a.textContent = principal; a.style.cssText = 'font:bold 18px sans-serif;line-height:1';
+        var b = document.createElement('div'); b.textContent = minimo; b.style.cssText = 'font:bold 11px sans-serif;line-height:1.1;opacity:.95';
+        et.appendChild(a); et.appendChild(b);
+      } else et.textContent = principal;
       var cor = !it || nota === '' ? '#A0AEC0' : (digitada ? '#2F855A' : '#2B6CB0');
-      var larg = 64, alt = Math.max(30, Math.min(r.height, 44));
+      var larg = minimo ? 70 : 64, alt = minimo ? 42 : Math.max(30, Math.min(r.height, 44));
       // Ao lado do campo: à direita se couber; senão à esquerda.
       var x = r.right + 6 + larg <= innerWidth ? r.right + 6 : Math.max(0, r.left - larg - 6);
       et.style.cssText = 'position:fixed;left:' + x + 'px;top:' + (r.top + (r.height - alt) / 2) + 'px;width:' + larg + 'px;height:' + alt + 'px;' +
-        'display:flex;align-items:center;justify-content:center;border-radius:8px;font:bold 20px sans-serif;' +
+        'display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;font:bold 20px sans-serif;' +
         'color:#fff;background:' + cor + ';box-shadow:0 1px 4px rgba(0,0,0,.3);opacity:.92;pointer-events:none';
     }
     while (camada.children.length > usadas) camada.removeChild(camada.lastChild);

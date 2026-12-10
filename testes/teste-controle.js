@@ -165,6 +165,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.fechFalta = s6f.fechamento.feito + '|' + /Fechamento calculado\s*✍️ falta calcular/.test(linha600.innerText) + '|' + !!linha600.querySelector('button[onclick^="abrirFechamentoControle"]');
     window.__cola = null;
     linha600.querySelector('button[onclick^="abrirFechamentoControle"]').click();
+    await new Promise(r => setTimeout(r, 1500));
     out.colaFech = window.__cola && (window.__cola.atividade + '|' + window.__cola.turmaNome + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota)));
     importarNotasSalaFuturo({ turmaId: '600', bimestre: 4 }, { colunas: [ { nome: 'Seminario', peso: 100 } ], alunos: [ { nome: 'CARLA DIAS', notas: [9], media: 9.4 } ],
       fechamento: { coluna: true, comMedia: 1, total: 1 } });
@@ -179,7 +180,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.mediaLida = sm5.feito + '|' + sm6.feito + '|' + sm6.lido.faltando + '|' + /Média lançada\s*✍️ faltam 1 média/.test(l6m.innerText);
     window.__cola = null;
     l6m.querySelector('button[onclick^="abrirMediaControle"]').click();
-    out.colaMedia = window.__cola && window.__cola.atividade + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota));
+    await new Promise(r => setTimeout(r, 1500));
+    out.colaMedia = window.__cola && window.__cola.atividade + '|' + JSON.stringify(window.__cola.itens.map(i => i.nome + '=' + i.nota + (i.minimo ? '/' + i.minimo : '')));
     await marcarMediaControle(600, 4, true);
     out.mediaManual = situacaoNotasTurma(600, 4).media.feito;
     return out;
@@ -212,10 +214,10 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.renomeiaNoModo === 0, 'no modo "como foram criadas" não renomeia por posição');
   ok(r.cadCada === 'Prova=20,Caderno=60|true|["6"]|["Prova","Caderno"]' && r.volta, 'cadastro no modo "como foram criadas": peso proporcional ao daqui no que sobra (80 → 20/60), só notas dadas: ' + r.cadCada);
   ok(r.fechFalta === 'false|true|true', 'fechamento: sem média na SF e notas lançadas → "falta calcular" com ⧉: ' + r.fechFalta);
-  ok(r.colaFech === '__fechamento__|9º A|["Carla Dias=9"]', '⧉ do fechamento abre Notas e Edição com a Média SF do EdiProf de cada aluno: ' + r.colaFech);
+  ok(r.colaFech === '__fechamento__|9º A|["Carla Dias=9"]' && true, '⧉ do fechamento abre Notas e Edição com a Média SF do EdiProf de cada aluno: ' + r.colaFech);
   ok(r.pedMedias === '500,600', 'checagem também pede a leitura da média no Fechamento de cada turma: ' + r.pedMedias);
   ok(r.mediaLida === 'true|false|1|true', 'média lançada: conta só os alunos daqui; falta → "faltam N média(s)": ' + r.mediaLida);
-  ok(r.colaMedia === '__media__|["Carla Dias=9"]' && r.mediaManual, '⧉ da média abre o Fechamento com a Média SF ao lado; "já lancei" marca: ' + r.colaMedia);
+  ok(r.colaMedia === '__media__|["Carla Dias=9/mín 5"]' && r.mediaManual, '⧉ da média abre o Fechamento com a Média SF ao lado; "já lancei" marca: ' + r.colaMedia);
   ok(r.fechFeito === 'true|1|true' && r.fechManual, 'fechamento calculado (avisa média sem arredondar) e "já fechei": ' + r.fechFeito);
   await b.close();
 })();
