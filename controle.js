@@ -143,7 +143,12 @@ function situacaoNotasTurma(turmaId, bim) {
                 ? lidas.colunas.find(c => c && meus.some(m => _mesmoNomeSF(m, _limparNomeSF(c.nome)))) : null;
             const faltando = naLeitura && typeof naLeitura.faltando === 'number' ? naLeitura.faltando : null;
             const manual = colunaSalaFuturoLancada(g);
-            colunas.push({ k, nome, cadastrada, faltando, manual, lancada: manual || (cadastrada && faltando === 0) });
+            // "Lançar de novo": a leitura da Sala do Futuro de antes do clique não vale mais
+            // como "lançada"; só uma leitura nova (ou o "já lancei") volta a marcar.
+            const reaberta = Math.max(0, ...g.map(t => t.relancarSalaFuturoEm || 0));
+            const leituraValida = !reaberta || (lidas && lidas.em > reaberta);
+            colunas.push({ k, nome, cadastrada, faltando, manual, reaberta: !!reaberta && !leituraValida,
+                lancada: manual || (cadastrada && faltando === 0 && leituraValida) });
         });
         return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null };
     });
@@ -411,6 +416,19 @@ async function marcarColunaLancadaControle(turmaId, bim, k, marcado) {
     rerenderControle();
 }
 
+// Tira o "lançada" de uma coluna para lançar de novo (houve erro): volta a mostrar 📋 Copiar
+// e o ícone de digitar. Fica gravado nas atividades (vai para os outros aparelhos).
+async function relancarColunaControle(turmaId, bim, k) {
+    if (!confirm('Tirar o "lançada" desta coluna para lançar de novo?\n\nEla volta a aparecer com 📋 Copiar e o ícone de digitar. A próxima checagem confere de novo na Sala do Futuro.')) return;
+    comTurmaControle(turmaId, bim, () => {
+        const g = gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos())[k] || [];
+        const agora = Date.now();
+        g.forEach(t => { t.lancadoSalaFuturo = false; t.relancarSalaFuturoEm = agora; });
+    });
+    await persistirDados();
+    rerenderControle();
+}
+
 async function abrirTurmaTrabalhosControle(turmaId, bim) {
     const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
     if (!turma || typeof abrirTurma !== 'function') return;
@@ -467,8 +485,9 @@ function _chipColunaControle(turma, bim, c, tr) {
         const txt = tr && tr.cadastro === 'pendente' ? '⏳ cadastrando…' : (tr && tr.cadastro === 'erro' ? '❌ não cadastrou' : '✗ não cadastrada');
         return `<span style="${_ESTILO_CHIP_CTL} background:#fff5f5; color:#c53030;" title="${tr && tr.erroCadastro ? escapeHtmlColar(tr.erroCadastro) : 'A atividade ainda não existe na Sala do Futuro'}">${txt}</span>`;
     }
-    if (c.lancada) return `<span style="${_ESTILO_CHIP_CTL} background:#f0fff4; color:#276749;">✓ lançada</span>`;
-    const falta = c.faltando != null ? `faltam ${c.faltando} nota(s)` : 'a lançar';
+    if (c.lancada) return `<span style="${_ESTILO_CHIP_CTL} background:#f0fff4; color:#276749;">✓ lançada</span>
+        <button type="button" class="btn btn-xs btn-secondary" style="padding:1px 6px; font-size:11px;" onclick="relancarColunaControle(${id}, ${bim}, ${c.k})" title="Tirar o lançada para lançar de novo (deu erro)">↺ lançar de novo</button>`;
+    const falta = c.reaberta ? 'lançar de novo' : c.faltando != null ? `faltam ${c.faltando} nota(s)` : 'a lançar';
     return `<span style="${_ESTILO_CHIP_CTL} background:#fffaf0; color:#b7791f;">✍️ ${falta}</span>
         <button type="button" class="btn btn-xs btn-secondary" style="padding:1px 6px; font-size:11px;" onclick="copiarColunaControle(${id}, ${bim}, ${c.k}, this)" title="Copiar as notas desta coluna, uma por linha">📋 Copiar</button>
         <button type="button" class="btn btn-xs btn-primary" style="padding:1px 6px; font-size:11px;" onclick="digitarColunaControle(${id}, ${bim}, ${c.k})" title="Abrir o Lançar Nota da Sala do Futuro com as notas ao lado de cada estudante" aria-label="Lançar na Sala do Futuro">${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}</button>

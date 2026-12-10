@@ -88,6 +88,14 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     // "já lancei" marca a coluna
     await marcarColunaLancadaControle(500, 4, 0, true);
     out.manual = situacaoNotasTurma(500, 4).colunas[0].lancada;
+    // "lançar de novo": tira o lançada (manual e o da leitura antiga) e volta Copiar/⧉
+    window.confirm = () => true;
+    await relancarColunaControle(600, 4, 0);
+    const s6 = situacaoNotasTurma(600, 4).colunas[0];
+    out.relancar = !s6.lancada && s6.reaberta && /lançar de novo/.test(document.getElementById('controle').innerText)
+      && document.querySelectorAll('button[onclick^="digitarColunaControle(&quot;600"], button[onclick^=\'digitarColunaControle("600"\']').length === 1;
+    data.mediasSalaFuturo['600_4'].em = Date.now() + 1000;
+    out.leituraNovaVolta = situacaoNotasTurma(600, 4).colunas[0].lancada;
     // a data não dispara de novo
     window.__pedidos = [];
     await verificarAgendaControle();
@@ -115,6 +123,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.desmarcada && r.remarcada, 'turma desmarcada fica fora (não é lida) e volta ao marcar');
   ok(r.cola === '8º C|Prova|4' && r.contextoVoltou, 'ícone abre o Lançar Nota da turma certa e não mexe na turma aberta: ' + r.cola);
   ok(r.manual, '"já lancei" marca a coluna');
+  ok(r.relancar && r.leituraNovaVolta, '"↺ lançar de novo" tira o lançada (volta Copiar e ⧉); leitura nova da SF marca de novo');
   ok(r.naoRepete, 'data já feita não dispara de novo');
   ok(r.naNuvem && r.medias === '{"500_4":{"em":20},"600_4":{"em":50},"700_4":{"em":1}}', 'sincronia: Controle na nuvem; leitura da SF junta por turma, a mais nova vale ' + r.medias);
   ok(!dialogos.some(d => /Notas da Sala do Futuro \(/.test(d)) && dialogos.some(d => /Checagem de notas \(4º bimestre\) terminou/.test(d) && /1 turma\(s\) com notas para você lançar/.test(d)),
