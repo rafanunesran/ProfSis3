@@ -8348,17 +8348,39 @@ function renderTutoria() {
         }
 
         const htmlTop = `
-            <div style="display:flex; gap:10px; margin-bottom:15px; flex-wrap:wrap;">
-                <button class="btn btn-primary" onclick="abrirModalNovoTutorado()">+ Novo Tutorado</button>
-                <button class="btn btn-secondary" onclick="imprimirListaTutorados()">🖨️ Lista por Turma</button>
-                <button class="btn btn-secondary" onclick="imprimirAgendamentosTutorados()">🖨️ Cartões Agendamento</button>
-                <button class="btn btn-secondary" id="btnFichasTutoriaPdf" onclick="abrirFichasTutoriaLote()" title="Um PDF com a ficha de todos os tutorados, cada um em página nova">📄 Fichas em PDF</button>
-                <button class="btn btn-success" onclick="showModal('modalNovoEncontro')">Registrar Encontro</button>
-                <button class="btn btn-warning" onclick="abrirModalTutoriaColetiva()">👥 Tutoria Coletiva</button>
-                <button class="btn btn-primary" id="btnTutoriaLote" onclick="abrirTutoriaLote()" title="Cria de uma vez os registros que faltam (coletivos, individuais e faltas)">⚡ Preencher em lote</button>
-                ${(typeof tlEncontrosComMarca === 'function' && tlEncontrosComMarca().length) ? '<button class="btn btn-info" id="btnRevisarGeneroTutoria" onclick="revisarGeneroTutoria()" title="Troca o(a) estudante, do(a), ele(a)... pela forma certa pelo nome do tutorado; sem certeza, a IA reescreve sem gênero">✍ Revisar textos (' + tlEncontrosComMarca().length + ')</button>' : ''}
-                ${(data.encontros || []).some(e => e && e.lote) ? '<button class="btn btn-danger" id="btnDesfazerLoteTutoria" onclick="abrirDesfazerLotesTutoria()" title="Apaga registros criados pelo Preencher em lote">↩ Desfazer lote</button>' : ''}
-                <button class="btn btn-info" onclick="abrirModalFichaRapida()">📝 Ficha de Tutoria</button>
+            <style>
+                .tut-menu { display:grid; gap:10px; margin-bottom:15px; }
+                .tut-menu-grupo { border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; background:#fbfcfe; }
+                .tut-menu-grupo h4 { margin:0 0 8px; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:#5f6b7f; }
+                .tut-menu-grupo .tut-menu-botoes { display:flex; gap:8px; flex-wrap:wrap; }
+                .tut-menu-grupo .btn { margin:0; }
+            </style>
+            <div class="tut-menu">
+                <div class="tut-menu-grupo">
+                    <h4>Registrar</h4>
+                    <div class="tut-menu-botoes">
+                        <button class="btn btn-success" onclick="showModal('modalNovoEncontro')">Registrar Encontro</button>
+                        <button class="btn btn-warning" onclick="abrirModalTutoriaColetiva()">👥 Tutoria Coletiva</button>
+                        <button class="btn btn-info" onclick="abrirModalFichaRapida()">📝 Ficha de Tutoria</button>
+                        <button class="btn btn-primary" onclick="abrirModalNovoTutorado()">+ Novo Tutorado</button>
+                    </div>
+                </div>
+                <div class="tut-menu-grupo">
+                    <h4>Em lote</h4>
+                    <div class="tut-menu-botoes">
+                        <button class="btn btn-primary" id="btnTutoriaLote" onclick="abrirTutoriaLote()" title="Cria de uma vez os registros que faltam (coletivos, individuais e faltas)">⚡ Preencher em lote</button>
+                        ${typeof revisarGeneroTutoria === 'function' ? (() => { const n = tlEncontrosParaRevisar().length; return '<button class="btn btn-info" id="btnRevisarGeneroTutoria" onclick="revisarGeneroTutoria()" title="Revisa todos os registros de uma vez: tira o(a) estudante, do(a), ele(a)... e concorda o texto com o gênero do tutorado (pelo nome; sem certeza, sem marca de gênero)">✍ Revisar todos os textos' + (n ? ' (' + n + ')' : ' ✓') + '</button>'; })() : ''}
+                        ${(data.encontros || []).some(e => e && e.lote) ? '<button class="btn btn-danger" id="btnDesfazerLoteTutoria" onclick="abrirDesfazerLotesTutoria()" title="Apaga registros criados pelo Preencher em lote">↩ Desfazer lote</button>' : ''}
+                    </div>
+                </div>
+                <div class="tut-menu-grupo">
+                    <h4>Imprimir</h4>
+                    <div class="tut-menu-botoes">
+                        <button class="btn btn-secondary" onclick="imprimirListaTutorados()">🖨️ Lista por Turma</button>
+                        <button class="btn btn-secondary" onclick="imprimirAgendamentosTutorados()">🖨️ Cartões Agendamento</button>
+                        <button class="btn btn-secondary" id="btnFichasTutoriaPdf" onclick="abrirFichasTutoriaLote()" title="Um PDF com a ficha de todos os tutorados, cada um em página nova">📄 Fichas em PDF</button>
+                    </div>
+                </div>
             </div>
         `;
         

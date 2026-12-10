@@ -346,24 +346,25 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
     const pedidos = [];
     const guardaIA = chamarIAEstruturada;
     chamarIAEstruturada = async (prompt) => { pedidos.push(prompt);
-      const ns = Array.from(prompt.matchAll(/^#(\d+) \|/gm)).map(m => +m[1]);
-      return { itens: ns.map(n => ({ n, tema: 'Emoções', resumo: '[ESTUDANTE] falou de [N0] e se mostrou com mais motivação.' })) }; };
+      const linhas = Array.from(prompt.matchAll(/^#(\d+) \| gênero: (\S+)[^|]*\| TEMA: (.*) \| RESUMO: (.*)$/gm));
+      return { itens: linhas.map(m => m[2] === 'INCERTO' ? { n: +m[1], tema: 'Emoções', resumo: '[ESTUDANTE] falou de [N0] e se mostrou com mais motivação.' }
+                                                        : { n: +m[1], tema: m[3], resumo: m[4] }) }; };
     await revisarGeneroTutoria();
     chamarIAEstruturada = guardaIA;
     const e = (id) => data.encontros.find(x => x.id === id);
     renderTutoria();
-    return { botao, pedidos, e1: e(6001), e2: e(6002), e3: e(6003), e4: e(6004),
+    return { botao, botaoDepoisTxt: (document.getElementById('btnRevisarGeneroTutoria') || {}).textContent, pedidos, e1: e(6001), e2: e(6002), e3: e(6003), e4: e(6004),
              botaoDepois: !!document.getElementById('btnRevisarGeneroTutoria'),
              shared: window.__store['app_data/app_data_school_77_tutoria'].historico.filter(h => h.encontroId === 6003).map(h => h.resumo) };
   });
-  ok('botão "✍ Revisar textos" aparece com a contagem (3 com marca; ausência fica de fora)', /Revisar textos \(3\)/.test(r8.botao), r8.botao);
+  ok('botão "✍ Revisar todos os textos" no grupo "Em lote" com a contagem (4; ausência fica de fora)', /Revisar todos os textos \(4\)/.test(r8.botao), r8.botao);
   ok('Manuela (feminino pelo nome) ajustada sem IA', r8.e1.tema === 'Rotina da estudante' && r8.e1.resumo === 'Conversamos com a estudante, que se mostrou dedicada. Ela combinou metas.', JSON.stringify(r8.e1));
   ok('Bruno (masculino pelo nome) ajustado sem IA', r8.e2.resumo === 'Conversamos sobre a frequência do estudante e combinamos melhorar.', r8.e2.resumo);
-  ok('Ariel (nome dos dois gêneros): só ele vai para a IA, sem nomes', r8.pedidos.length === 1 && (r8.pedidos[0].match(/^#\d+ \|/gm) || []).length === 1
+  ok('todos vão à IA de uma vez (Ariel como gênero incerto), sem nomes', r8.pedidos.length === 1 && (r8.pedidos[0].match(/^#\d+ \|/gm) || []).length === 4
      && /gênero: INCERTO/.test(r8.pedidos[0]) && !/Ariel|Manuela|Souza/.test(r8.pedidos[0]) && /\[N0\]/.test(r8.pedidos[0]), r8.pedidos.join('\n'));
   ok('texto reescrito sem gênero volta com o primeiro nome e os nomes de volta', r8.e3.resumo === 'Ariel falou de Manuela e se mostrou com mais motivação.', r8.e3.resumo);
-  ok('texto anterior guardado; registro certo não mexido', r8.e1.textoAntesRevisao && /o\(a\)/.test(r8.e1.textoAntesRevisao.resumo) && !r8.e4.textoAntesRevisao);
-  ok('histórico da escola atualizado e o botão some', r8.shared.length === 1 && r8.shared[0] === r8.e3.resumo && !r8.botaoDepois, JSON.stringify(r8));
+  ok('texto anterior guardado; registro certo não mexido, mas marcado como revisado', r8.e1.textoAntesRevisao && /o\(a\)/.test(r8.e1.textoAntesRevisao.resumo) && !r8.e4.textoAntesRevisao && r8.e4.revisaoGenero && r8.e4.resumo === 'Conversamos sobre a rotina. A estudante está bem.');
+  ok('histórico da escola atualizado e o botão fica com ✓', r8.shared.length === 1 && r8.shared[0] === r8.e3.resumo && /todos os textos ✓/.test(r8.botaoDepoisTxt), JSON.stringify(r8));
 
   if (process.env.PROFSIS_PRINTS) {
     await p.evaluate(async () => { closeModal('modalTutoriaLote'); await abrirTutoriaLote(); await tlMontar(); });

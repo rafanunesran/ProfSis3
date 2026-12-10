@@ -1242,10 +1242,16 @@ function tlEncontrosComMarca() {
     if (typeof temMarcaGenero !== 'function') return [];
     return (data.encontros || []).filter(e => e && !e.faltou && (temMarcaGenero(e.tema) || temMarcaGenero(e.resumo)));
 }
+// "Revisar todos": todos os meus registros ainda não revisados (revisaoGenero) e os que têm marca.
+function tlEncontrosParaRevisar() {
+    if (typeof temMarcaGenero !== 'function') return [];
+    return (data.encontros || []).filter(e => e && !e.faltou && String(e.resumo || '').trim()
+        && (!e.revisaoGenero || temMarcaGenero(e.tema) || temMarcaGenero(e.resumo)));
+}
 
 async function revisarGeneroTutoria() {
-    const lista = tlEncontrosComMarca();
-    if (!lista.length) { alert('Nenhum registro de tutoria com "o(a) estudante" ou parecido.'); return; }
+    const lista = tlEncontrosParaRevisar();
+    if (!lista.length) { alert('Todos os registros de tutoria já foram revisados.'); return; }
     const btn = document.getElementById('btnRevisarGeneroTutoria');
     const txtBtn = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = '✍ Revisando... ⏳'; }
@@ -1259,26 +1265,33 @@ async function revisarGeneroTutoria() {
         r.local = !temMarcaGenero(r.tema) && !temMarcaGenero(r.resumo);
         return r;
     });
-    const paraIA = trabalho.filter(r => !r.local);
+    // Todos vão para a IA (confere também "o estudante" escrito para uma menina); sem IA, fica o ajuste local.
+    const paraIA = trabalho;
     let erro = '';
     try {
         await tlRevisarGeneroIA(paraIA, (feito, total) => { if (btn) btn.textContent = `✍ Revisando ${feito}/${total}... ⏳`; });
     } catch (e) { erro = (e && e.message) || String(e); console.warn('[Tutoria] revisão de gênero:', e); }
     if (btn) { btn.disabled = false; btn.textContent = txtBtn; }
 
+    const conferidos = trabalho.filter(r => r.revisado || (r.local && (r.genero || r.coletivo)));
     const prontos = trabalho.filter(r => (r.local || r.revisado) && (r.tema !== r.e.tema || r.resumo !== r.e.resumo));
     const faltam = trabalho.length - trabalho.filter(r => r.local || r.revisado).length;
+    const hoje = typeof getTodayString === 'function' ? getTodayString() : new Date().toISOString().slice(0, 10);
     if (!prontos.length) {
-        alert(erro ? `A IA não respondeu (${erro}). Tente de novo mais tarde.` : 'Nada a ajustar.');
+        conferidos.forEach(r => { r.e.revisaoGenero = hoje; });
+        if (conferidos.length) { await persistirDados(); if (typeof renderTutoria === 'function') renderTutoria(); }
+        alert(erro && !conferidos.length ? `A IA não respondeu (${erro}). Tente de novo mais tarde.` : `${conferidos.length} registro(s) conferidos: nenhum precisava de ajuste.`);
         return;
     }
     const ex = prontos.find(r => !r.local) || prontos[0];
     const corte = (t) => String(t).length > 160 ? String(t).slice(0, 157) + '...' : String(t);
-    if (!confirm(`Ajustar ${prontos.length} registro(s) de tutoria?\n\n` +
+    if (!confirm(`Revisei ${trabalho.length} registro(s). Ajustar ${prontos.length}?\n\n` +
         `Exemplo:\nANTES: ${corte(ex.e.resumo)}\nDEPOIS: ${corte(ex.resumo)}` +
         (faltam ? `\n\n${faltam} registro(s) com gênero incerto ficaram como estão (${erro ? 'a IA não respondeu' : 'a IA não devolveu'}); dá para tentar de novo.` : ''))) return;
 
+    conferidos.forEach(r => { r.e.revisaoGenero = hoje; });
     prontos.forEach(r => {
+        r.e.revisaoGenero = hoje;
         if (!r.e.textoAntesRevisao) r.e.textoAntesRevisao = { tema: r.e.tema, resumo: r.e.resumo };
         r.e.tema = r.tema;
         r.e.resumo = r.resumo;
