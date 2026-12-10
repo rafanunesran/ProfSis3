@@ -8,9 +8,31 @@
 // então sincroniza com os outros aparelhos como qualquer nota.
 
 let _impNotas = null; // { blocos, escolhas: [{ turmaId, incluir }], bimestre }
+let _impAlunosGestao = null; // estudantes da lista da escola (gestão), lidos ao escolher o arquivo
 
+// Alunos da turma. Turma ligada à lista da escola (masterId) só recebe os alunos na base do
+// professor quando ele abre a turma (abrirTurma); turma nunca aberta neste aparelho fica sem
+// ninguém. Por isso, além da base local, vale a lista da gestão (mesmo id, como em abrirTurma).
 function _impEstudantesDe(turmaId) {
-    return (data.estudantes || []).filter(e => String(e.id_turma) === String(turmaId) && estudanteAtivo(e));
+    const locais = (data.estudantes || []).filter(e => String(e.id_turma) === String(turmaId) && estudanteAtivo(e));
+    const turma = (data.turmas || []).find(t => String(t.id) === String(turmaId));
+    if (!turma || !turma.masterId || !Array.isArray(_impAlunosGestao)) return locais;
+    const ids = new Set(locais.map(e => String(e.id)));
+    const daGestao = _impAlunosGestao
+        .filter(e => String(e.id_turma) === String(turma.masterId) && !ids.has(String(e.id)))
+        .map(e => Object.assign({}, e, { id_turma: turma.id, _daGestao: true }))
+        .filter(e => estudanteAtivo(e));
+    return locais.concat(daGestao);
+}
+
+async function _impCarregarAlunosGestao() {
+    _impAlunosGestao = null;
+    if (currentViewMode === 'gestor' || !currentUser || !currentUser.schoolId) return;
+    if (!(data.turmas || []).some(t => t.masterId)) return;
+    try {
+        const g = await obterDadosGestor();
+        if (g && Array.isArray(g.estudantes)) _impAlunosGestao = g.estudantes;
+    } catch (e) { console.warn('[importar notas] lista da escola não veio:', e); }
 }
 
 function abrirModalImportarPlanilhaNotas() {
@@ -39,6 +61,7 @@ async function lerArquivoImportarPlanilhaNotas() {
         const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
         const abas = wb.SheetNames.map(n => ({ nome: n, linhas: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, blankrows: true, defval: null }) }));
         const blocos = IMPNOTAS.lerPlanilhaNotas(abas, file.name);
+        await _impCarregarAlunosGestao();
         if (!blocos.length) {
             caixa.innerHTML = '<p style="color:#c53030;">Não achei nenhuma tabela de notas. A planilha precisa de uma linha com <strong>Aluno</strong> (ou Nome) seguida das atividades, e um aluno por linha.</p>';
             return;
@@ -82,7 +105,7 @@ function _impPlanoBloco(bloco, turmaId, bim) {
         return { ...a, existente };
     });
     const semNota = ests.filter(e => !pares.some(p => String(p.estudante.id) === String(e.id)));
-    return { pares, naoAchados, atividades, novas, trocadas, iguais, semNota };
+    return { pares, naoAchados, atividades, novas, trocadas, iguais, semNota, totalTurma: ests.length };
 }
 
 function renderPreviaImportarPlanilhaNotas() {
@@ -101,7 +124,8 @@ function renderPreviaImportarPlanilhaNotas() {
             if (esc.incluir) { totalNotas += p.novas + p.trocadas; totalAbas++; }
             detalhe = `
                 <div>${p.atividades.map(a => `<span style="display:inline-block; margin:2px 4px 2px 0; padding:1px 6px; border-radius:4px; font-size:11px; background:${a.existente ? '#e6f0ff' : '#e6fffa'};">${escapeHtmlColar(a.titulo)} · peso ${a.peso}${a.existente ? ' (já existe)' : ' (nova)'}</span>`).join('')}</div>
-                <div style="font-size:12px; margin-top:4px;">✅ ${p.pares.length} de ${b.alunos.length} alunos achados ·
+                ${p.totalTurma === 0 ? '<div style="font-size:12px; color:#c53030;">Esta turma não tem nenhum aluno no EdiProf. Abra a turma uma vez (ou importe a lista de alunos) e tente de novo.</div>' : ''}
+                <div style="font-size:12px; margin-top:4px;">${p.pares.length ? '✅' : '⚠️'} ${p.pares.length} de ${b.alunos.length} alunos achados ·
                     <strong>${p.novas}</strong> nota(s) nova(s)${p.trocadas ? ` · <strong style="color:#c05621;">${p.trocadas} trocada(s)</strong>` : ''}${p.iguais ? ` · ${p.iguais} igual(is)` : ''}</div>
                 ${p.naoAchados.length ? `<details style="font-size:12px; color:#c53030;"><summary>${p.naoAchados.length} nome(s) da planilha não estão nesta turma (ficam de fora)</summary>${p.naoAchados.map(escapeHtmlColar).join('<br>')}</details>` : ''}
                 ${p.semNota.length ? `<details style="font-size:12px; color:#5f6b7f;"><summary>${p.semNota.length} estudante(s) da turma não estão na planilha</summary>${p.semNota.map(e => escapeHtmlColar(e.nome_completo)).join('<br>')}</details>` : ''}`;
@@ -145,6 +169,12 @@ async function aplicarImportarPlanilhaNotas() {
         if (!turma) return;
         const plano = _impPlanoBloco(b, turma.id, bimestre);
         r.turmas++;
+        // alunos que vieram da lista da escola entram na base do professor (como ao abrir a turma)
+        plano.pares.forEach(p => {
+            if (!p.estudante._daGestao) return;
+            const e = Object.assign({}, p.estudante); delete e._daGestao;
+            if (!(data.estudantes || (data.estudantes = [])).some(x => String(x.id) === String(e.id) && String(x.id_turma) === String(turma.id))) data.estudantes.push(e);
+        });
         plano.atividades.forEach((a, k) => {
             let t = a.existente;
             if (!t) {
@@ -177,6 +207,7 @@ async function aplicarImportarPlanilhaNotas() {
     closeModal('modalNovoTrabalho');
     _impNotas = null;
     if (typeof currentBimestreTrabalhos !== 'undefined') currentBimestreTrabalhos = bimestre;
+    if (typeof tirarEstudantesRepetidos === 'function') { try { tirarEstudantesRepetidos(data); } catch (e) { /* segue */ } }
     if (typeof turmaAtual !== 'undefined' && turmaAtual && document.getElementById('tabTrabalhos') && typeof renderTrabalhos === 'function') {
         try { renderTrabalhos(); } catch (e) { /* tela fechada */ }
     }
