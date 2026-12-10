@@ -8356,6 +8356,7 @@ function renderTutoria() {
                 <button class="btn btn-success" onclick="showModal('modalNovoEncontro')">Registrar Encontro</button>
                 <button class="btn btn-warning" onclick="abrirModalTutoriaColetiva()">👥 Tutoria Coletiva</button>
                 <button class="btn btn-primary" id="btnTutoriaLote" onclick="abrirTutoriaLote()" title="Cria de uma vez os registros que faltam (coletivos, individuais e faltas)">⚡ Preencher em lote</button>
+                ${(typeof tlEncontrosComMarca === 'function' && tlEncontrosComMarca().length) ? '<button class="btn btn-info" id="btnRevisarGeneroTutoria" onclick="revisarGeneroTutoria()" title="Troca o(a) estudante, do(a), ele(a)... pela forma certa pelo nome do tutorado; sem certeza, a IA reescreve sem gênero">✍ Revisar textos (' + tlEncontrosComMarca().length + ')</button>' : ''}
                 ${(data.encontros || []).some(e => e && e.lote) ? '<button class="btn btn-danger" id="btnDesfazerLoteTutoria" onclick="abrirDesfazerLotesTutoria()" title="Apaga registros criados pelo Preencher em lote">↩ Desfazer lote</button>' : ''}
                 <button class="btn btn-info" onclick="abrirModalFichaRapida()">📝 Ficha de Tutoria</button>
             </div>

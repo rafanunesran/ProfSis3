@@ -324,7 +324,7 @@ function tlTextosPadrao(itens, contexto) {
             const ref = item.referencia && item.referencia.registros && item.referencia.registros[0];
             if (ref && ref.tema) {
                 item.tema = ref.tema;
-                item.resumo = contexto && contexto.anon ? contexto.anon(ref.resumo || '') : (ref.resumo || '');
+                item.resumo = (contexto && contexto.anon ? contexto.anon(ref.resumo || '') : (ref.resumo || '')).replace(/\[COLEGA\]/g, 'um dos estudantes');
                 if (!item.resumo) item.resumo = `Encontro coletivo com os tutorados sobre ${ref.tema.toLowerCase()}.`;
             } else {
                 const p = TL_TEMAS_PADRAO[k++ % TL_TEMAS_PADRAO.length];
@@ -344,6 +344,7 @@ function tlTextosPadrao(itens, contexto) {
         const p = TL_TEMAS_PADRAO[(String(tid).length + n * 3 + k) % TL_TEMAS_PADRAO.length];
         item.tema = p.tema; item.resumo = p.ind;
     });
+    tlConcordarItens(itens, contexto);
     return itens;
 }
 
@@ -376,7 +377,8 @@ function tlRegistrosDoPlano(itens, loteId, idsExistentes) {
     return regs;
 }
 
-// Anonimizador: nomes de estudantes viram [ESTUDANTE] (o alvo) ou "um colega".
+// Anonimizador: nomes de estudantes viram [COLEGA] (a IA não escreve nomes; no texto pronto vira
+// "um dos estudantes", sem marca de gênero).
 function tlCriarAnonimizador(nomes) {
     const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const lista = [];
@@ -390,7 +392,7 @@ function tlCriarAnonimizador(nomes) {
     });
     const unicos = Array.from(new Set(lista)).sort((a, b) => b.length - a.length);
     const regras = unicos.map(n => new RegExp('(^|[^\\p{L}])' + esc(n) + '(?![\\p{L}])', 'giu'));
-    return (texto) => regras.reduce((t, re) => t.replace(re, (m, antes) => antes + 'um(a) estudante'), String(texto || ''));
+    return (texto) => regras.reduce((t, re) => t.replace(re, (m, antes) => antes + '[COLEGA]'), String(texto || ''));
 }
 
 function tlMontarPrompt(itens, ctx) {
@@ -402,7 +404,9 @@ function tlMontarPrompt(itens, ctx) {
         }
         const tid = item.tutoradoIds[0];
         const info = ctx.perfil(tid, item.data);
-        return `#${n} | ${tlDataBr(item.data)} | INDIVIDUAL com ${info.rotulo} | ${info.texto}`;
+        const g = ctx.generoDe ? ctx.generoDe(tid) : '';
+        const gen = g === 'f' ? 'FEMININO' : (g === 'm' ? 'MASCULINO' : 'INCERTO');
+        return `#${n} | ${tlDataBr(item.data)} | INDIVIDUAL com ${info.rotulo} (gênero ${gen}) | ${info.texto}`;
     });
     return `Você é professor(a) tutor(a) de uma escola estadual de São Paulo (Programa de Ensino Integral / tutoria) e precisa registrar os encontros de tutoria já realizados.
 
@@ -412,7 +416,10 @@ Regras:
 - COLETIVO: use como base o que os outros tutores registraram naquele dia (o tema da escola foi o mesmo). Reescreva com suas palavras, para o grupo de tutorados, sem citar estudantes.
 - INDIVIDUAL: personalize com as informações do estudante (ocorrências, faltas, projeto de vida). Se houver ocorrência recente, trate dela com cuidado (reflexão, combinados, apoio), sem expor colegas. Se não houver nada, escolha um tema comum de tutoria (projeto de vida, rotina de estudos, desempenho, frequência, emoções) e varie entre os encontros do mesmo estudante.
 - Não invente fatos concretos que não estejam nos dados (notas, diagnósticos, conversas com família). Pode descrever o que foi conversado e combinado de forma plausível.
-- Nunca escreva nomes: use "o(a) estudante". Os rótulos E1, E2... são só para você.
+- Nunca escreva nomes. Os rótulos E1, E2... e [COLEGA] (outro estudante) são só para você.
+- Gênero (INDIVIDUAL): FEMININO → "a estudante", "ela", tudo concordando no feminino; MASCULINO → "o estudante", "ele", no masculino. INCERTO → escreva sem marcar gênero: use [ESTUDANTE] onde iria o nome (vira o primeiro nome) ou frases sem artigo/adjetivo de gênero ("conversamos sobre a rotina de estudos", "combinamos metas", "demonstrou interesse"). Evite "a pessoa estudante" e linguagem que soe artificial.
+- NUNCA use formas como "o(a)", "do(a)", "ele(a)", "aluno/a", "dedicado(a)", "@", "x" ou "e" neutro (todes). Elas deixam o texto genérico.
+- COLETIVO fala do grupo ("o grupo", "a turma", "os tutorados").
 - Tema curto (até 6 palavras). Resumo com 2 ou 3 frases, linguagem simples e profissional, no passado.
 
 Encontros:
@@ -421,7 +428,7 @@ ${linhas.join('\n')}
 Retorne APENAS um JSON válido, sem markdown: {"itens":[{"n":0,"tema":"...","resumo":"..."}]}`;
 }
 
-function tlAplicarRespostaIA(itens, resposta) {
+function tlAplicarRespostaIA(itens, resposta, ctx) {
     const lista = (resposta && Array.isArray(resposta.itens)) ? resposta.itens : (Array.isArray(resposta) ? resposta : []);
     let aplicados = 0;
     lista.forEach((r, i) => {
@@ -431,12 +438,136 @@ function tlAplicarRespostaIA(itens, resposta) {
         const tema = String(r.tema || '').replace(/\s+/g, ' ').trim();
         const resumo = String(r.resumo || '').replace(/\s+/g, ' ').trim();
         if (!tema || !resumo) return;
-        item.tema = tema.replace(/\[\s*ESTUDANTE\s*\]/gi, 'o(a) estudante');
-        item.resumo = resumo.replace(/\[\s*ESTUDANTE\s*\]/gi, 'o(a) estudante');
+        const quem = tlQuemEscrever(item, ctx);
+        const troca = (t) => t.replace(/\[\s*ESTUDANTE\s*\]/gi, quem).replace(/\[\s*COLEGA\s*\]/gi, 'um dos estudantes')
+            .replace(/(^|[.!?]\s+)(a|o) estudante/g, (m, a, b) => a + b.toUpperCase() + ' estudante');
+        item.tema = troca(tema);
+        item.resumo = troca(resumo);
         item.porIA = true;
         aplicados++;
     });
+    tlConcordarItens(itens, ctx);
     return aplicados;
+}
+
+// ---------------------------------------------------------------------------------------
+// Gênero: "o(a) estudante" deixa o texto genérico. Pelo nome (ou pelo sexo do Anexo, ou pelo que
+// o professor escolheu no cartão) o texto concorda; sem certeza, fica sem marca de gênero.
+// Funções de genero_texto.js.
+// ---------------------------------------------------------------------------------------
+function tlGeneroDoTutorado(t) {
+    if (!t) return '';
+    if (t.genero === 'f' || t.genero === 'm') return t.genero;
+    if (t.genero === 'n') return '';
+    const anexo = (Array.isArray(t.anexosIV) ? t.anexosIV : []).find(a => a && a.dadosBasicos && /^[FM]$/.test(a.dadosBasicos.sexo || ''));
+    if (anexo) return anexo.dadosBasicos.sexo === 'F' ? 'f' : 'm';
+    return typeof generoPeloNome === 'function' ? generoPeloNome(t.nome_estudante) : '';
+}
+function tlTutoradoPorId(tid) {
+    return (data.tutorados || []).find(x => x.id == tid) || null;
+}
+function tlGeneroDe(ctx, tid) {
+    if (ctx && typeof ctx.generoDe === 'function') return ctx.generoDe(tid);
+    return tlGeneroDoTutorado(tlTutoradoPorId(tid));
+}
+function tlPrimeiroNomeDe(ctx, tid) {
+    if (ctx && typeof ctx.primeiroNomeDe === 'function') return ctx.primeiroNomeDe(tid);
+    const t = tlTutoradoPorId(tid);
+    return t && typeof primeiroNomeBonito === 'function' ? primeiroNomeBonito(t.nome_estudante) : '';
+}
+function tlQuemEscrever(item, ctx) {
+    if (!item || item.tipo === 'coletivo') return 'cada estudante';
+    const tid = item.tutoradoIds[0];
+    const g = tlGeneroDe(ctx, tid);
+    return g === 'f' ? 'a estudante' : (g === 'm' ? 'o estudante' : (tlPrimeiroNomeDe(ctx, tid) || 'estudante'));
+}
+// Troca as marcas o(a), do(a), ele(a)... pela forma certa. Devolve os itens que ainda têm marca
+// (gênero incerto): esses vão para a revisão da IA.
+function tlConcordarItens(itens, ctx) {
+    if (typeof concordarGenero !== 'function') return [];
+    const pendentes = [];
+    (itens || []).forEach(item => {
+        const col = item.tipo === 'coletivo';
+        const tid = item.tutoradoIds && item.tutoradoIds[0];
+        const g = col ? '' : tlGeneroDe(ctx, tid);
+        const nome = col ? '' : tlPrimeiroNomeDe(ctx, tid);
+        item.tema = concordarGenero(item.tema, g, nome);
+        item.resumo = concordarGenero(item.resumo, g, nome);
+        if (temMarcaGenero(item.tema) || temMarcaGenero(item.resumo)) pendentes.push(item);
+    });
+    return pendentes;
+}
+
+// Pedido de revisão: reescrever só a concordância de gênero (sem mudar o conteúdo).
+// lista: [{ tema, resumo, genero:'f'|'m'|'', coletivo, nomes:[...] }]. Os nomes viram [N0], [N1]...
+function tlMontarPromptRevisao(lista) {
+    const linhas = lista.map((r, n) => {
+        const gen = r.coletivo ? 'GRUPO (coletivo)' : (r.genero === 'f' ? 'FEMININO' : (r.genero === 'm' ? 'MASCULINO' : 'INCERTO'));
+        return `#${n} | gênero: ${gen} | TEMA: ${r.temaMasc} | RESUMO: ${r.resumoMasc}`;
+    });
+    return `Revise registros de tutoria de uma escola. Ajuste APENAS a concordância de gênero; não mude o conteúdo, os fatos nem o tamanho.
+
+Regras:
+- Tire todas as formas como "o(a)", "do(a)", "ele(a)", "um(a)", "aluno/a", "dedicado(a)", "@". Elas deixam o texto genérico.
+- FEMININO: "a estudante", "ela", "dedicada"... MASCULINO: "o estudante", "ele", "dedicado"...
+- INCERTO: reescreva sem marcar gênero, de forma natural: use [ESTUDANTE] onde caberia o nome, ou frases sem artigo/adjetivo de gênero ("conversamos sobre...", "demonstrou interesse", "combinamos metas"). Nada de "e" neutro, "x", "@" ou "a pessoa estudante".
+- GRUPO: fale do grupo ("o grupo", "a turma", "os tutorados").
+- Marcas [N0], [N1]... são nomes: mantenha exatamente como estão.
+- Se o texto já estiver certo, devolva igual.
+
+Registros:
+${linhas.join('\n')}
+
+Retorne APENAS um JSON válido, sem markdown: {"itens":[{"n":0,"tema":"...","resumo":"..."}]}`;
+}
+
+// Revisa pela IA (em partes de 25). Muda tema/resumo de cada registro da lista. Devolve quantos voltaram.
+async function tlRevisarGeneroIA(lista, aoAvancar) {
+    if (!lista.length || typeof chamarIAEstruturada !== 'function') return 0;
+    let feitos = 0;
+    for (let i = 0; i < lista.length; i += 25) {
+        const parte = lista.slice(i, i + 25);
+        parte.forEach(r => {
+            const nomes = [];
+            r.temaMasc = mascararNomes(r.tema, r.nomes, nomes).texto;
+            r.resumoMasc = mascararNomes(r.resumo, r.nomes, nomes).texto;
+            r.nomesAchados = nomes;
+        });
+        if (aoAvancar) aoAvancar(Math.min(i + 25, lista.length), lista.length);
+        const resp = await chamarIAEstruturada(tlMontarPromptRevisao(parte), null);
+        const volta = (resp && Array.isArray(resp.itens)) ? resp.itens : (Array.isArray(resp) ? resp : []);
+        volta.forEach((v, k) => {
+            const n = (v && v.n != null) ? parseInt(v.n, 10) : k;
+            const r = parte[n];
+            if (!r || !v) return;
+            const tema = String(v.tema || '').replace(/\s+/g, ' ').trim();
+            const resumo = String(v.resumo || '').replace(/\s+/g, ' ').trim();
+            if (!tema || !resumo) return;
+            const quem = r.coletivo ? 'cada estudante' : (r.genero === 'f' ? 'a estudante' : (r.genero === 'm' ? 'o estudante' : (r.primeiroNome || 'estudante')));
+            const fim = (t) => concordarGenero(voltarNomes(t, r.nomesAchados).replace(/\[\s*ESTUDANTE\s*\]/gi, quem)
+                .replace(/(^|[.!?]\s+)(a|o) estudante/g, (m, a, b) => a + b.toUpperCase() + ' estudante'), r.genero, r.primeiroNome);
+            r.tema = fim(tema);
+            r.resumo = fim(resumo);
+            r.revisado = true;
+            feitos++;
+        });
+    }
+    return feitos;
+}
+
+// Etapa de revisão do lote: concorda pelo gênero e manda à IA só o que ficou com marca.
+async function tlRevisarGeneroLote(itens, ctx) {
+    const pendentes = tlConcordarItens(itens, ctx);
+    if (!pendentes.length) return 0;
+    const lista = pendentes.map(item => {
+        const col = item.tipo === 'coletivo';
+        const tid = item.tutoradoIds[0];
+        return { item, tema: item.tema, resumo: item.resumo, coletivo: col, genero: col ? '' : tlGeneroDe(ctx, tid),
+            primeiroNome: col ? '' : tlPrimeiroNomeDe(ctx, tid), nomes: (ctx && ctx.nomesTodos) || [] };
+    });
+    try { await tlRevisarGeneroIA(lista); } catch (e) { console.warn('[Tutoria em lote] revisão de gênero:', e); }
+    lista.forEach(r => { if (r.revisado) { r.item.tema = r.tema; r.item.resumo = r.resumo; } });
+    return lista.filter(r => r.revisado).length;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -467,6 +598,7 @@ function tlGarantirModal() {
                 #modalTutoriaLote .tl-item.coletivo .tl-tag { background:#fef3c7; color:#92400e; }
                 #modalTutoriaLote .tl-chips { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0 6px; }
                 #modalTutoriaLote .tl-chip { font-size:12px; border:1px solid #cdd5e1; background:#f6f8fb; color:#1c2536; border-radius:12px; padding:2px 8px; cursor:pointer; }
+                #modalTutoriaLote .tl-chip.tl-genero { background:#faf5ff; border-color:#d6bcfa; color:#553c9a; }
                 #modalTutoriaLote .tl-chip.faltou { background:#fed7d7; border-color:#fc8181; color:#9b2c2c; text-decoration:line-through; }
                 #modalTutoriaLote .tl-item input[type=text], #modalTutoriaLote .tl-item textarea { margin:3px 0 0; }
                 #modalTutoriaLote .tl-item textarea { min-height:56px; }
@@ -649,7 +781,9 @@ async function tlMontar() {
         };
 
         _tl = {
-            de, ate, tutorados, itens, coletivas, fontes, anon, ocorrenciasDe,
+            de, ate, tutorados, itens, coletivas, fontes, anon, ocorrenciasDe, nomesTodos: nomes.filter(Boolean),
+            generoDe: (tid) => tlGeneroDoTutorado(tutorados.find(x => x.id == tid)),
+            primeiroNomeDe: (tid) => { const t = tutorados.find(x => x.id == tid); return t && typeof primeiroNomeBonito === 'function' ? primeiroNomeBonito(t.nome_estudante) : ''; },
             perfil: (tid, dia) => {
                 const t = tutorados.find(x => x.id == tid) || {};
                 const ocs = ocorrenciasDe(tid, dia);
@@ -666,7 +800,7 @@ async function tlMontar() {
                 return { rotulo: rotulo[tid] || 'E?', texto: partes.join(' | ') };
             }
         };
-        tlTextosPadrao(itens, { anon, ocorrenciasDe });
+        tlTextosPadrao(itens, _tl);
 
         const nCol = itens.filter(i => i.tipo === 'coletivo').length;
         const nInd = itens.length - nCol;
@@ -701,7 +835,7 @@ function tlRenderPrevia() {
             const chips = item.tutoradoIds.map(tid => {
                 const f = item.faltas.some(x => x == tid);
                 return `<button type="button" class="tl-chip${f ? ' faltou' : ''}" title="${f ? 'Faltou — toque para marcar presente' : 'Presente — toque para marcar falta'}" onclick="tlAlternarFalta(${n}, ${argTl(tid)})">${tlEsc(tlNome(tid))}${f ? ' · faltou' : ''}</button>`;
-            }).join('');
+            }).join('') + (col ? '' : tlChipGenero(item.tutoradoIds[0]));
             const ref = col && item.referencia
                 ? `<div class="tl-ref">👥 Coletiva pelos registros do sistema: ${tlEsc((item.referencia.fontes || []).join('; '))}${item.referencia.tutores ? ' (' + item.referencia.tutores + ' tutor(es))' : ''}${item.referencia.registros[0] ? ' — tema: "' + tlEsc(item.referencia.registros[0].tema) + '"' : ''}</div>` : '';
             const ocs = !col && _tl.ocorrenciasDe ? _tl.ocorrenciasDe(item.tutoradoIds[0], item.data) : [];
@@ -721,6 +855,35 @@ function tlRenderPrevia() {
                 <textarea placeholder="Resumo" oninput="tlCampo(${n}, 'resumo', this.value)">${tlEsc(item.resumo)}</textarea>
             </div>`;
         }).join('')}`;
+}
+
+// Gênero usado no texto: toque para trocar (feminino → masculino → sem gênero). Fica guardado no tutorado.
+const TL_GENERO_ROTULO = { f: '♀ texto no feminino', m: '♂ texto no masculino', '': '⚪ texto sem gênero' };
+function tlChipGenero(tid) {
+    const g = _tl && _tl.generoDe ? _tl.generoDe(tid) : '';
+    return `<button type="button" class="tl-chip tl-genero" data-genero="${g}" title="Gênero usado no texto (pelo nome). Toque para trocar." onclick="tlTrocarGenero(${argTl(tid)})">${TL_GENERO_ROTULO[g]}</button>`;
+}
+async function tlTrocarGenero(tid) {
+    const t = tlTutoradoPorId(tid);
+    if (!t || !_tl) return;
+    const atual = _tl.generoDe(tid);
+    const novo = atual === 'f' ? 'm' : (atual === 'm' ? 'n' : 'f');
+    t.genero = novo;
+    const tt = _tl.tutorados.find(x => x.id == tid);
+    if (tt && tt !== t) tt.genero = novo;
+    if (typeof persistirDados === 'function') persistirDados();
+    const itens = _tl.itens.filter(i => i.tipo !== 'coletivo' && i.tutoradoIds[0] == tid);
+    tlRenderPrevia();
+    if (!itens.length || typeof chamarIAEstruturada !== 'function') return;
+    const aviso = document.getElementById('tlAviso');
+    if (aviso) aviso.textContent = `✍ Reescrevendo os textos de ${tlNome(tid)}... ⏳`;
+    const g = novo === 'n' ? '' : novo;
+    const lista = itens.map(item => ({ item, tema: item.tema, resumo: item.resumo, coletivo: false, genero: g,
+        primeiroNome: _tl.primeiroNomeDe(tid), nomes: _tl.nomesTodos || [] }));
+    try { await tlRevisarGeneroIA(lista); } catch (e) { console.warn('[Tutoria em lote] troca de gênero:', e); }
+    lista.forEach(r => { if (r.revisado) { r.item.tema = r.tema; r.item.resumo = r.resumo; } });
+    tlRenderPrevia();
+    if (aviso) aviso.textContent = `✍ Textos de ${tlNome(tid)} reescritos (${TL_GENERO_ROTULO[g].slice(2)}).`;
 }
 
 function argTl(v) { return typeof argOnclick === 'function' ? argOnclick(v) : JSON.stringify(v).replace(/"/g, "'"); }
@@ -747,8 +910,11 @@ async function tlEscreverComIA(automatico) {
             const parte = itens.slice(i, i + 20);
             if (btn) btn.textContent = `✨ Escrevendo ${Math.min(i + 20, itens.length)}/${itens.length}... ⏳`;
             const resp = await chamarIAEstruturada(tlMontarPrompt(parte, _tl), null);
-            aplicados += tlAplicarRespostaIA(parte, resp);
+            aplicados += tlAplicarRespostaIA(parte, resp, _tl);
         }
+        // Revisão: o que ficou com "o(a)", "ele(a)"... (gênero incerto) é reescrito sem marca.
+        if (btn) btn.textContent = '✍ Revisando o gênero... ⏳';
+        await tlRevisarGeneroLote(itens, _tl);
     } catch (e) {
         erro = (e && e.message) || String(e);
         console.warn('[Tutoria em lote] IA:', e);
@@ -765,6 +931,15 @@ async function tlEscreverComIA(automatico) {
 
 async function tlSalvar() {
     if (!_tl) return;
+    // Última revisão (o professor pode ter editado): concorda pelo gênero; o que sobrar, a IA reescreve.
+    const incluidos = _tl.itens.filter(i => i.incluir);
+    if (tlConcordarItens(incluidos, _tl).length) {
+        const b = document.getElementById('tlBtnSalvar');
+        if (b) { b.disabled = true; b.textContent = '✍ Revisando o gênero... ⏳'; }
+        await tlRevisarGeneroLote(incluidos, _tl);
+        if (b) b.disabled = false;
+        tlRenderPrevia();
+    }
     const semTexto = _tl.itens.filter(i => i.incluir && (!String(i.tema).trim() || !String(i.resumo).trim()));
     if (semTexto.length) return alert(`Há ${semTexto.length} encontro(s) sem tema ou resumo. Preencha ou desmarque.`);
     const loteId = 'lote_' + Date.now();
@@ -1054,4 +1229,62 @@ async function tlBaixarPdfPorSecoes(html, titulo, progresso) {
     } finally {
         iframe.remove();
     }
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Revisar os registros que JÁ estão salvos (botão "✍ Revisar textos" na tela Tutoria).
+// ---------------------------------------------------------------------------------------
+// Acha os meus registros com "o(a)", "do(a)", "ele(a)", "aluno/a"...; concorda pelo gênero do
+// tutorado (nome, Anexo ou escolha no lote) e, quando o gênero é incerto, a IA reescreve sem
+// marca de gênero. Nomes nunca vão para a IA. O texto anterior fica em textoAntesRevisao.
+function tlEncontrosComMarca() {
+    if (typeof temMarcaGenero !== 'function') return [];
+    return (data.encontros || []).filter(e => e && !e.faltou && (temMarcaGenero(e.tema) || temMarcaGenero(e.resumo)));
+}
+
+async function revisarGeneroTutoria() {
+    const lista = tlEncontrosComMarca();
+    if (!lista.length) { alert('Nenhum registro de tutoria com "o(a) estudante" ou parecido.'); return; }
+    const btn = document.getElementById('btnRevisarGeneroTutoria');
+    const txtBtn = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '✍ Revisando... ⏳'; }
+    const nomesTodos = [].concat((data.tutorados || []).map(t => t.nome_estudante), (data.estudantes || []).map(e => e.nome_completo)).filter(Boolean);
+    const trabalho = lista.map(e => {
+        const t = tlTutoradoPorId(e.tutoradoId);
+        const g = e.coletiva ? '' : tlGeneroDoTutorado(t);
+        const nome = (!e.coletiva && t && typeof primeiroNomeBonito === 'function') ? primeiroNomeBonito(t.nome_estudante) : '';
+        const r = { e, coletivo: !!e.coletiva, genero: g, primeiroNome: nome, nomes: nomesTodos,
+            tema: concordarGenero(e.tema, g, nome), resumo: concordarGenero(e.resumo, g, nome) };
+        r.local = !temMarcaGenero(r.tema) && !temMarcaGenero(r.resumo);
+        return r;
+    });
+    const paraIA = trabalho.filter(r => !r.local);
+    let erro = '';
+    try {
+        await tlRevisarGeneroIA(paraIA, (feito, total) => { if (btn) btn.textContent = `✍ Revisando ${feito}/${total}... ⏳`; });
+    } catch (e) { erro = (e && e.message) || String(e); console.warn('[Tutoria] revisão de gênero:', e); }
+    if (btn) { btn.disabled = false; btn.textContent = txtBtn; }
+
+    const prontos = trabalho.filter(r => (r.local || r.revisado) && (r.tema !== r.e.tema || r.resumo !== r.e.resumo));
+    const faltam = trabalho.length - trabalho.filter(r => r.local || r.revisado).length;
+    if (!prontos.length) {
+        alert(erro ? `A IA não respondeu (${erro}). Tente de novo mais tarde.` : 'Nada a ajustar.');
+        return;
+    }
+    const ex = prontos.find(r => !r.local) || prontos[0];
+    const corte = (t) => String(t).length > 160 ? String(t).slice(0, 157) + '...' : String(t);
+    if (!confirm(`Ajustar ${prontos.length} registro(s) de tutoria?\n\n` +
+        `Exemplo:\nANTES: ${corte(ex.e.resumo)}\nDEPOIS: ${corte(ex.resumo)}` +
+        (faltam ? `\n\n${faltam} registro(s) com gênero incerto ficaram como estão (${erro ? 'a IA não respondeu' : 'a IA não devolveu'}); dá para tentar de novo.` : ''))) return;
+
+    prontos.forEach(r => {
+        if (!r.e.textoAntesRevisao) r.e.textoAntesRevisao = { tema: r.e.tema, resumo: r.e.resumo };
+        r.e.tema = r.tema;
+        r.e.resumo = r.resumo;
+    });
+    await persistirDados();
+    await tlEspelharNaEscola(prontos.map(r => r.e));
+    if (typeof renderTutoria === 'function') renderTutoria();
+    alert(`${prontos.length} registro(s) ajustados.`);
 }

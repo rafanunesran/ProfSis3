@@ -217,10 +217,17 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
   // ===== 3. pedido à IA =====
   const prompt = await p.evaluate(() => window.__prompts.join('\n'));
   ok('pedido sem nomes de estudantes', !/Manuela|Veronez|Bruno|Lima|Carla|Joana|Prado/.test(prompt), prompt.slice(0, 1500));
-  ok('pedido traz o que os colegas registraram na coletiva', prompt.indexOf('"Projeto de vida": Dinâmica sobre metas com um(a) estudante e a turma.') !== -1);
+  ok('pedido traz o que os colegas registraram na coletiva', prompt.indexOf('"Projeto de vida": Dinâmica sobre metas com [COLEGA] e a turma.') !== -1);
   ok('pedido traz a ocorrência (sem repetir a do recorte da escola)', (prompt.match(/05\/11 \(disciplinar\)/g) || []).length >= 1
-     && prompt.indexOf('um(a) estudante discutiu com um(a) estudante no intervalo') !== -1, prompt);
+     && prompt.indexOf('[COLEGA] discutiu com [COLEGA] no intervalo') !== -1, prompt);
   ok('pedido traz projeto de vida', prompt.indexOf('projeto de vida: Quer ser veterinária') !== -1);
+  ok('pedido diz o gênero de cada tutorado (pelo nome) e proíbe o(a)', /INDIVIDUAL com E1 \(gênero FEMININO\)/.test(prompt) && /INDIVIDUAL com E2 \(gênero MASCULINO\)/.test(prompt) && /NUNCA use formas como "o\(a\)"/.test(prompt));
+  const rg = await p.evaluate(() => ({
+    manu: _tl.itens.filter(i => i.tipo === 'individual' && i.tutoradoIds[0] === 1).map(i => i.resumo),
+    bruno: _tl.itens.filter(i => i.tipo === 'individual' && i.tutoradoIds[0] === 2).map(i => i.resumo),
+    chips: Array.from(document.querySelectorAll('#tlPrevia .tl-genero')).map(b => b.textContent) }));
+  ok('texto da IA concorda: Manuela "a estudante", Bruno "o estudante"', rg.manu.length && rg.manu.every(t => /sobre a estudante\.$/.test(t)) && rg.bruno.length && rg.bruno.every(t => /sobre o estudante\.$/.test(t)), JSON.stringify(rg));
+  ok('cartão individual mostra o gênero usado (toque troca)', rg.chips.some(c => /feminino/.test(c)) && rg.chips.some(c => /masculino/.test(c)), JSON.stringify(rg.chips));
 
   // ===== 4. sem IA: textos prontos =====
   const r4 = await p.evaluate(() => {
@@ -237,6 +244,7 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
   });
   ok('sem IA, coletiva lançada uma a uma usa o tema do colega', r4b[1].tema === 'Semana de provas');
   ok('sem IA, coletiva da agenda usa o título/descrição do evento', r4b[0].tema === 'Eleição de líderes' && /eleição de líderes/.test(r4b[0].resumo), JSON.stringify(r4b[0]));
+  ok('sem IA, textos prontos sem "o(a)" nem "do(a)"', r4.every(i => !/\(a\)/.test(i.tema + i.resumo)), JSON.stringify(r4.map(i => i.resumo)));
   ok('sem IA, individual depois de ocorrência fala dela', r4.filter(i => i.tipo === 'individual' && i.data === '2026-11-05').some(i => /ocorrência de 05\/11/.test(i.resumo)), JSON.stringify(r4));
 
   // ===== 5. salvar =====
@@ -322,6 +330,40 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
   ok('opção inclui tutorados sem registro', r7.comVazios === 3);
   ok('impressão: uma seção por tutorado com quebra de página antes', r7.secoes === 2 && r7.quebra && r7.impresso === 2);
   ok('PDF gerado (html2pdf real) com mais páginas que tutorados: Manuela ocupa 2+, Bruno começa em página nova', r7.temPdf && r7.paginas >= 3, JSON.stringify({ paginas: r7.paginas, erro: r7.erro }));
+
+  // ===== 8. revisar registros já salvos (botão "✍ Revisar textos") =====
+  const r8 = await p.evaluate(async () => {
+    data.tutorados.push({ id:4, nome_estudante:'Ariel Souza', turma:'1B', id_estudante_origem:504 });
+    data.encontros = [
+      { id: 6001, tutoradoId: 1, data: '2026-11-03', tema: 'Rotina do(a) estudante', resumo: 'Conversamos com o(a) estudante, que se mostrou dedicado(a). Ele(a) combinou metas.' },
+      { id: 6002, tutoradoId: 2, data: '2026-11-03', tema: 'Frequência', resumo: 'Conversamos sobre a frequência do(a) estudante e combinamos melhorar.' },
+      { id: 6003, tutoradoId: 4, data: '2026-11-03', tema: 'Emoções', resumo: 'O(a) estudante falou de Manuela. Ele(a) se mostrou motivado(a).' },
+      { id: 6004, tutoradoId: 3, data: '2026-11-03', tema: 'Ok', resumo: 'Conversamos sobre a rotina. A estudante está bem.' },
+      { id: 6005, tutoradoId: 2, data: '2026-11-04', tema: 'Ausência', resumo: 'Estudante não compareceu.', faltou: true } ];
+    renderTutoria();
+    const b = document.getElementById('btnRevisarGeneroTutoria');
+    const botao = b ? b.textContent : '';
+    const pedidos = [];
+    const guardaIA = chamarIAEstruturada;
+    chamarIAEstruturada = async (prompt) => { pedidos.push(prompt);
+      const ns = Array.from(prompt.matchAll(/^#(\d+) \|/gm)).map(m => +m[1]);
+      return { itens: ns.map(n => ({ n, tema: 'Emoções', resumo: '[ESTUDANTE] falou de [N0] e se mostrou com mais motivação.' })) }; };
+    await revisarGeneroTutoria();
+    chamarIAEstruturada = guardaIA;
+    const e = (id) => data.encontros.find(x => x.id === id);
+    renderTutoria();
+    return { botao, pedidos, e1: e(6001), e2: e(6002), e3: e(6003), e4: e(6004),
+             botaoDepois: !!document.getElementById('btnRevisarGeneroTutoria'),
+             shared: window.__store['app_data/app_data_school_77_tutoria'].historico.filter(h => h.encontroId === 6003).map(h => h.resumo) };
+  });
+  ok('botão "✍ Revisar textos" aparece com a contagem (3 com marca; ausência fica de fora)', /Revisar textos \(3\)/.test(r8.botao), r8.botao);
+  ok('Manuela (feminino pelo nome) ajustada sem IA', r8.e1.tema === 'Rotina da estudante' && r8.e1.resumo === 'Conversamos com a estudante, que se mostrou dedicada. Ela combinou metas.', JSON.stringify(r8.e1));
+  ok('Bruno (masculino pelo nome) ajustado sem IA', r8.e2.resumo === 'Conversamos sobre a frequência do estudante e combinamos melhorar.', r8.e2.resumo);
+  ok('Ariel (nome dos dois gêneros): só ele vai para a IA, sem nomes', r8.pedidos.length === 1 && (r8.pedidos[0].match(/^#\d+ \|/gm) || []).length === 1
+     && /gênero: INCERTO/.test(r8.pedidos[0]) && !/Ariel|Manuela|Souza/.test(r8.pedidos[0]) && /\[N0\]/.test(r8.pedidos[0]), r8.pedidos.join('\n'));
+  ok('texto reescrito sem gênero volta com o primeiro nome e os nomes de volta', r8.e3.resumo === 'Ariel falou de Manuela e se mostrou com mais motivação.', r8.e3.resumo);
+  ok('texto anterior guardado; registro certo não mexido', r8.e1.textoAntesRevisao && /o\(a\)/.test(r8.e1.textoAntesRevisao.resumo) && !r8.e4.textoAntesRevisao);
+  ok('histórico da escola atualizado e o botão some', r8.shared.length === 1 && r8.shared[0] === r8.e3.resumo && !r8.botaoDepois, JSON.stringify(r8));
 
   if (process.env.PROFSIS_PRINTS) {
     await p.evaluate(async () => { closeModal('modalTutoriaLote'); await abrirTutoriaLote(); await tlMontar(); });
