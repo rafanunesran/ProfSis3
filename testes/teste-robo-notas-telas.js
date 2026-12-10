@@ -28,7 +28,7 @@ const paginas = {
   q('#modal').style.display='none';q('#ok').style.display='block';}</script></body></html>`,
  '/diario-classe__avalicao___consulta-detalhes': `${head}<script>${db}</script><label class="form-label-dropdown">Bimestre</label><select class="form-select form-control"><option>Selecione...</option><option>3º Bimestre</option><option selected>4º Bimestre</option></select>
  <select id="ddlTipoRelatorio" class="form-select"><option>Exportar</option></select><table id="tableDiarioClasse" class="display table-diariodeclasse-avaliacao"><thead></thead><tbody></tbody></table>
- <div id="modal" style="display:none"><input name="avaliacao.DescricaoAtividade" id="InputNome"><button class="btn btn-outline-danger">Excluir</button><button type="submit">Salvar</button><button id="btn_lancar_notas" onclick="location.href='/diario-classe__avalicao___lancamentoDetalhes?t='+T+'&a='+A">Lançar Nota</button></div>
+ <div id="modal" style="display:none"><input name="avaliacao.DescricaoAtividade" id="InputNome"><button class="btn btn-outline-danger">Excluir</button><button type="submit" onclick="var d=db();d.atv[T][A].nome=document.getElementById(\'InputNome\').value;sdb(d);location.reload()">Salvar</button><button id="btn_lancar_notas" onclick="location.href='/diario-classe__avalicao___lancamentoDetalhes?t='+T+'&a='+A">Lançar Nota</button></div>
  <script>var T=new URLSearchParams(location.search).get('t'),A;var d=db();var at=(d.atv[T]||[]);
  document.querySelector('thead').innerHTML='<tr><th>N°</th><th>Situação</th><th>Nome</th>'+at.map((a,i)=>'<th><a class="table-link-avaliacao" href="javascript:void(0)" onclick="A='+i+';document.getElementById(\\'InputNome\\').value=\\''+a.nome+'\\';document.getElementById(\\'modal\\').style.display=\\'block\\'">'+a.nome+' '+a.data+' Peso: '+a.peso+'%</a></th>').join('')+'</tr>';
  document.querySelector('tbody').innerHTML=${JSON.stringify(ALUNOS)}.map((n,k)=>'<tr><td>'+(k+1)+'</td><td>Ativo</td><td>'+n+'</td>'+at.map(a=>'<td>'+(a.notas[n]!=null?String(a.notas[n]).replace('.',','):'')+'</td>').join('')+'</tr>').join('');</script></body></html>`,
@@ -104,5 +104,19 @@ const roboApp = `window.RoboApp={
   await pg.waitForTimeout(700);
   const depois = await pg.evaluate(() => ({ t: document.querySelector('#ediprof-etiquetas > div').textContent, vazios: [...document.querySelectorAll('input.nota')].slice(1).every(i => i.value === ''), pe: getComputedStyle(document.getElementById('ediprof-etiquetas')).pointerEvents }));
   ok(depois.t === '✓ 7' && depois.vazios && depois.pe === 'none', 'etiquetas: ✓ quando o professor digita a nota; não preenche nada e não bloqueia toques');
+  // Pedido "renomear" (Controle): nome errado cadastrado antes ("Seminário" → "P.D"). Troca só o
+  // nome na janela da atividade; o que não existe lá ou já tem o nome certo fica como está.
+  await pg.evaluate(() => { localStorage.removeItem('fim'); localStorage.setItem('pedidos', JSON.stringify([{ id: 'N1', tipo: 'renomear', turmaId: '9', turma: '8º C', disciplina: 'EMA', bimestre: 4,
+    renomear: [{ k: 1, de: 'Seminário', para: 'P.D' }, { k: 2, de: 'Atividade 3', para: 'Aluno Presente' }, { k: 0, de: 'Prova', para: 'Tarefa SP 1' }] }])); });
+  await pg.goto(ORIG + '/diario-classe__home');
+  for (let i = 0; i < 160; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').N1).catch(() => null); if (f) break; }
+  const ren = await pg.evaluate(() => ({ res: JSON.parse(localStorage.getItem('res') || '{}').N1, db: JSON.parse(localStorage.getItem('sfdb')), log: JSON.parse(localStorage.getItem('log') || '[]') }));
+  console.log(ren.log.filter(l => /Nomes|renome/i.test(l)).join('\n'));
+  console.log('REN', JSON.stringify(ren.res && { renomeadas: ren.res.renomeadas, naoAchadas: ren.res.naoAchadas, jaCertas: ren.res.jaCertas }));
+  const nomes = ren.db.atv[1].map(a => a.nome);
+  ok(ren.res && ren.res.ok && nomes.includes('P.D') && !nomes.includes('Seminário'), 'renomear: "Seminário" virou "P.D" na Sala do Futuro');
+  const pd = ren.db.atv[1].find(a => a.nome === 'P.D');
+  ok(pd && pd.peso === '28' && nomes.includes('Prova') && nomes.length === 4, 'renomear: peso e outras atividades intactos; não renomeia quando o nome certo já existe');
+  ok(ren.res && ren.res.renomeadas.length === 1 && ren.res.naoAchadas.length === 1 && ren.res.jaCertas.length === 1 && ren.res.tabela.colunas.some(c => c.nome === 'P.D'), 'renomear: resultado separa corrigidas / não achadas / já certas e traz a tabela nova');
   await b.close();
 })();

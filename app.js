@@ -5734,6 +5734,10 @@ function pedirLancamentoNotasSF() {
     const lista = atividades.map(a => `• "${a.nome}" (Atividade, peso ${a.peso}%)`).join('\n')
         + (ocupado ? `\n\n(${ocupado}% já estão ocupados pelas atividades 🏫 que vieram da Sala do Futuro; as novas dividem os ${sobra}% que sobram. O robô confere lá antes de cadastrar.)` : '');
     if (!confirm(`O robô vai cadastrar na Sala do Futuro, em ${turma.nome || turma.ano_serie} (${turma.disciplina || ''}), ${bim}º bimestre:\n\n${lista}\n\nAtividade que já existir lá com o mesmo nome não é cadastrada de novo.\n\nAs NOTAS você digita na Sala do Futuro (a tabela abaixo mostra as notas sugeridas): ela recusa notas preenchidas por robô.\n\nPode cadastrar?`)) return;
+    // Atividades que o EdiProf já cadastrou lá com outro nome (antes de as atividades daqui
+    // existirem): o robô corrige o nome antes, em vez de cadastrar outra.
+    const renomear = renomeacoesSF(turma.id, bim, grupos);
+    if (renomear.length) _enviarPedidoNotasSF(pedidoRenomearSF(turma, bim, renomear));
     if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
     data.notasSFEnviadas[`${turma.id}_${bim}`] = atividades.map(a => a.nome);
     persistirDados();
@@ -5819,6 +5823,53 @@ function importarNotasSalaFuturo(pedido, tabela) {
 // Busca no app os pedidos que o robô terminou e aplica aqui. Roda ao abrir, ao voltar para o
 // EdiProf e a cada 20 s enquanto houver pedido na fila.
 let _timerNotasSF = null;
+// Colunas da sugestão que o EdiProf cadastrou na Sala do Futuro com um nome que não é mais o
+// certo (ex.: o robô rodou antes de o professor criar as atividades e cadastrou "Atividade 2";
+// hoje a coluna resume "P.D"). Devolve [{ k, de, para, naLeitura }]: naLeitura diz se o nome
+// antigo apareceu na última leitura da Sala do Futuro.
+function renomeacoesSF(turmaId, bim, grupos) {
+    const chave = `${turmaId}_${bim}`;
+    const enviadas = (data.notasSFEnviadas || {})[chave] || [];
+    const limpar = x => _normRobo(String(x || '').replace(/…$/, ''));
+    const igual = (a, b) => a === b || (Math.min(a.length, b.length) >= 10 && (a.startsWith(b) || b.startsWith(a)));
+    const lidas = (((data.mediasSalaFuturo || {})[chave] || {}).colunas || []).map(c => c && c.nome).filter(Boolean).map(limpar);
+    const out = [];
+    grupos.forEach((g, k) => {
+        const de = enviadas[k];
+        if (!g.length || !de) return;
+        const para = nomeAtividadeSF(g, k);
+        if (igual(limpar(de), limpar(para))) return;
+        out.push({ k, de, para, naLeitura: lidas.some(n => igual(n, limpar(de))), paraNaLeitura: lidas.some(n => igual(n, limpar(para))) });
+    });
+    return out;
+}
+
+function pedidoRenomearSF(turma, bim, pares, extra) {
+    return Object.assign({
+        id: `notas_renomear_${turma.id}_${bim}_${Date.now()}`, tipo: 'renomear',
+        turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim,
+        renomear: pares.map(x => ({ k: x.k, de: x.de, para: x.para }))
+    }, extra || {});
+}
+
+// Resultado do pedido "renomear": o EdiProf passa a conhecer as colunas pelo nome novo.
+function aplicarRenomeacaoSF(p, res) {
+    const chave = `${p.turmaId}_${p.bimestre}`;
+    const pares = p.renomear || [];
+    if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
+    if (!data.notasSFCadastradas) data.notasSFCadastradas = {};
+    const env = (data.notasSFEnviadas[chave] || []).slice();
+    const cad = new Set(data.notasSFCadastradas[chave] || []);
+    const par = x => pares[x.i];
+    (res.renomeadas || []).forEach(x => { const q = par(x); if (!q) return; env[q.k] = q.para; cad.delete(q.de); cad.add(q.para); });
+    (res.jaCertas || []).forEach(x => { const q = par(x); if (!q) return; env[q.k] = q.para; cad.add(q.para); });
+    (res.naoAchadas || []).forEach(x => { const q = par(x); if (!q) return; env[q.k] = q.para; cad.delete(q.de); });
+    data.notasSFEnviadas[chave] = env;
+    data.notasSFCadastradas[chave] = Array.from(cad);
+    if (res.tabela) importarNotasSalaFuturo(p, res.tabela);
+    return { renomeadas: (res.renomeadas || []).length };
+}
+
 // A coluna da sugestão já existe na Sala do Futuro? Vale o cadastro confirmado pelo robô ou a
 // coluna achada na última leitura. Nomes comparados sem acento e pelo começo (a Sala do Futuro
 // pode cortar nomes longos).
@@ -5846,13 +5897,17 @@ async function verificarResultadosNotasSF() {
         // no fim da checagem (controle.js).
         const avisos = p.controle ? [] : avisosGerais;
         if (!res.ok) {
-            avisos.push(`❌ ${p.tipo === 'lancar' ? 'Lançar' : 'Trazer'} notas de ${nomeTurma}: ${res.erro || 'falhou'}`);
+            avisos.push(`❌ ${p.tipo === 'lancar' ? 'Lançar' : p.tipo === 'renomear' ? 'Corrigir nomes das' : 'Trazer'} notas de ${nomeTurma}: ${res.erro || 'falhou'}`);
         } else if (p.tipo === 'ler') {
             const x = importarNotasSalaFuturo(p, res.tabela);
             mudou = true;
             avisos.push(`✅ Notas da Sala do Futuro (${nomeTurma}, ${p.bimestre}º bim.): ${x.criadas} atividade(s) criada(s), ${x.preenchidas} nota(s) trazida(s)` +
                 (x.mantidas ? `, ${x.mantidas} mantida(s) como estavam no EdiProf` : '') +
                 (x.semEstudante ? `, ${x.semEstudante} estudante(s) da Sala do Futuro sem par no EdiProf` : '') + '.');
+        } else if (p.tipo === 'renomear') {
+            const x = aplicarRenomeacaoSF(p, res);
+            mudou = true;
+            if (x.renomeadas) avisos.push(`✅ Nomes corrigidos na Sala do Futuro (${nomeTurma}, ${p.bimestre}º bim.): ` + (res.renomeadas || []).map(y => `"${y.de}" → "${y.para}"`).join(', ') + '.');
         } else if (p.tipo === 'lancar' && res.soCadastro) {
             const chaveCad = `${p.turmaId}_${p.bimestre}`;
             if (!data.notasSFCadastradas) data.notasSFCadastradas = {};

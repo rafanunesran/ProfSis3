@@ -134,9 +134,13 @@ function situacaoNotasTurma(turmaId, bim) {
         const lidas = ((data.mediasSalaFuturo || {})[chave]) || null;
         const enviadas = (data.notasSFEnviadas || {})[chave] || [];
         const colunas = [];
+        // Coluna cadastrada lá com um nome que não é mais o certo ("Atividade 2" em vez de
+        // "P.D"): mostra o nome certo e o nome que está na Sala do Futuro; a checagem corrige.
+        const errados = {};
+        renomeacoesSF(turmaId, bim, grupos).forEach(x => { errados[x.k] = x; });
         grupos.forEach((g, k) => {
             if (!g.length) return;
-            const nome = enviadas[k] || nomeAtividadeSF(g, k);
+            const nome = errados[k] ? nomeAtividadeSF(g, k) : (enviadas[k] || nomeAtividadeSF(g, k));
             const cadastrada = colunaCadastradaSF(turmaId, bim, g, k);
             const meus = [enviadas[k], nomeAtividadeSF(g, k)].filter(Boolean).map(_limparNomeSF);
             const naLeitura = lidas && Array.isArray(lidas.colunas)
@@ -148,6 +152,7 @@ function situacaoNotasTurma(turmaId, bim) {
             const reaberta = Math.max(0, ...g.map(t => t.relancarSalaFuturoEm || 0));
             const leituraValida = !reaberta || (lidas && lidas.em > reaberta);
             colunas.push({ k, nome, cadastrada, faltando, manual, reaberta: !!reaberta && !leituraValida,
+                nomeNaSF: errados[k] && errados[k].naLeitura ? errados[k].de : null,
                 lancada: manual || (cadastrada && faltando === 0 && leituraValida) });
         });
         return { semAtividades: colunas.length === 0, colunas, lidaEm: lidas ? lidas.em : null };
@@ -235,9 +240,10 @@ function controleResultadoNotas(pedido, res) {
     const r = rodadaControle();
     if (!r || r.id !== pedido.controle) return;
     const t = r.turmas[String(pedido.turmaId)] || (r.turmas[String(pedido.turmaId)] = {});
-    const campo = pedido.tipo === 'ler' ? 'leitura' : 'cadastro';
+    const campo = pedido.tipo === 'ler' ? 'leitura' : pedido.tipo === 'renomear' ? 'renomear' : 'cadastro';
     t[campo] = res.ok ? 'ok' : 'erro';
-    if (!res.ok) t[campo === 'leitura' ? 'erro' : 'erroCadastro'] = res.erro || 'falhou';
+    if (!res.ok) t[{ leitura: 'erro', renomear: 'erroRenomear', cadastro: 'erroCadastro' }[campo]] = res.erro || 'falhou';
+    if (res.ok && campo === 'renomear') t.renomeadas = (res.renomeadas || []).map(x => `"${x.de}" → "${x.para}"`);
 }
 
 // Atividades da sugestão que não estão cadastradas na Sala do Futuro: monta o pedido de
@@ -278,6 +284,26 @@ function _pedidoCadastroControle(turma, bim, rodadaId) {
     });
 }
 
+// Nomes errados na Sala do Futuro (cadastrados pelo EdiProf antes de as atividades daqui
+// existirem): pedido "renomear" para os que a leitura achou lá. Os que não estão lá só trocam
+// de nome aqui (aí o cadastro cria com o nome certo).
+function _renomearControle(turma, bim, rodadaId) {
+    return comTurmaControle(turma.id, bim, () => {
+        const grupos = gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos());
+        const pares = renomeacoesSF(turma.id, bim, grupos);
+        if (!pares.length) return null;
+        const chave = `${turma.id}_${bim}`;
+        const enviadas = (data.notasSFEnviadas[chave] || []).slice();
+        const noRobo = [];
+        pares.forEach(x => {
+            if (x.naLeitura && !x.paraNaLeitura) noRobo.push(x);
+            else enviadas[x.k] = x.para; // não está lá, ou o nome certo já existe lá
+        });
+        data.notasSFEnviadas[chave] = enviadas;
+        return noRobo.length ? pedidoRenomearSF(turma, bim, noRobo, { controle: rodadaId }) : null;
+    });
+}
+
 // Faz a rodada andar: terminadas as leituras, pede o cadastro do que falta; terminados os
 // cadastros, encerra e avisa. Só o aparelho que começou a rodada mexe nela.
 async function avancarChecagemNotas() {
@@ -296,6 +322,7 @@ async function avancarChecagemNotas() {
             const t = r.turmas[id];
             if (t.leitura === 'pendente' && !naFila.has('ler:' + id)) { t.leitura = 'erro'; t.erro = 'O pedido saiu da fila do robô sem resposta (cancelado?). Use 🔄 conferir.'; mudou = true; }
             if (t.cadastro === 'pendente' && !naFila.has('lancar:' + id)) { t.cadastro = 'erro'; t.erroCadastro = 'O pedido saiu da fila do robô sem resposta.'; mudou = true; }
+            if (t.renomear === 'pendente' && !naFila.has('renomear:' + id)) { t.renomear = 'erro'; t.erroRenomear = 'O pedido saiu da fila do robô sem resposta.'; mudou = true; }
         });
     }
     if (turmasR.some(t => t.leitura === 'pendente')) { if (mudou) { await persistirDados(); rerenderControle(); } return; }
@@ -307,6 +334,13 @@ async function avancarChecagemNotas() {
             if (tr.leitura !== 'ok') return;
             const turma = (data.turmas || []).find(t => String(t.id) === id);
             if (!turma) return;
+            // Primeiro corrige os nomes errados (o robô faz os pedidos na ordem): assim o
+            // cadastro acha as colunas com o nome certo e não cria outras.
+            const ren = _renomearControle(turma, r.bim, r.id);
+            if (ren) {
+                tr.renomear = _enviarControle(ren) ? 'pendente' : 'erro';
+                if (tr.renomear === 'erro') tr.erroRenomear = 'O app não aceitou o pedido.';
+            }
             const x = _pedidoCadastroControle(turma, r.bim, r.id);
             if (!x) return;
             if (x.erro) { tr.cadastro = 'erro'; tr.erroCadastro = x.erro; return; }
@@ -314,7 +348,7 @@ async function avancarChecagemNotas() {
             if (tr.cadastro === 'erro') tr.erroCadastro = 'O app não aceitou o pedido.';
         });
     }
-    if (!turmasR.some(t => t.cadastro === 'pendente')) {
+    if (!turmasR.some(t => t.cadastro === 'pendente' || t.renomear === 'pendente')) {
         r.fim = Date.now();
         mudou = true;
         if (mudou) await persistirDados();
@@ -336,7 +370,7 @@ function resumoChecagemNotas(bim) {
         if (s.colunas.some(c => !c.cadastrada)) out.naoCadastradas++;
         else if (s.colunas.some(c => !c.lancada)) out.aLancar++;
         const tr = r && r.bim === bim ? r.turmas[String(t.id)] : null;
-        if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro')) out.erros++;
+        if (tr && (tr.leitura === 'erro' || tr.cadastro === 'erro' || tr.renomear === 'erro')) out.erros++;
     });
     return out;
 }
@@ -512,8 +546,8 @@ function htmlMacroChecagemNotas() {
     if (ativa) {
         const ts = Object.values(ativa.turmas);
         const lidas = ts.filter(t => t.leitura !== 'pendente').length;
-        const cad = ts.filter(t => t.cadastro === 'pendente').length;
-        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está cadastrando atividades em ${cad} turma(s).`} Cada passo aparece no registro do robô (Perfil › 🤖 Robô). ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
+        const cad = ts.filter(t => t.cadastro === 'pendente' || t.renomear === 'pendente').length;
+        estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ ${lidas < ts.length ? `O robô está lendo as notas: ${lidas} de ${ts.length} turma(s).` : `O robô está corrigindo nomes / cadastrando atividades em ${cad} turma(s).`} Cada passo aparece no registro do robô (Perfil › 🤖 Robô). ${ativa.aparelho === _aparelhoControle() ? '<a href="#" onclick="cancelarChecagemNotas(); return false;">parar</a>' : '(em outro aparelho)'}</div>`;
     } else if (r && r.fim) {
         estado = `<p style="font-size:12px; color:#5f6b7f; margin:8px 0;">Última checagem: ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${r.bim}º bimestre${r.cancelada ? ', parada' : ''}).</p>`;
     }
@@ -533,7 +567,9 @@ function htmlMacroChecagemNotas() {
         const lida = s.lidaEm ? `<div style="font-size:10px; color:#7a869a;">lida em ${new Date(s.lidaEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<div style="font-size:10px; color:#7a869a;">ainda não lida</div>';
         const conteudo = s.semAtividades
             ? '<span style="font-size:12px; color:#7a869a;">Sem atividades com peso neste bimestre.</span>'
-            : s.colunas.map(col => `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px;">${escapeHtmlColar(col.nome)}</span>${_chipColunaControle(t, bim, col, rt)}</div>`).join('');
+            : s.colunas.map(col => `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0;"><span style="font-size:12px; font-weight:bold; min-width:120px;">${escapeHtmlColar(col.nome)}${col.nomeNaSF ? `<br><span style="font-weight:normal; font-size:11px; color:#c05621;" title="O robô troca o nome lá na próxima checagem (ou em 🔄 conferir)">✏️ na SF está "${escapeHtmlColar(col.nomeNaSF)}"${rt && rt.renomear === 'pendente' && ativa ? ' (corrigindo…)' : ''}</span>` : ''}</span>${_chipColunaControle(t, bim, col, rt)}</div>`).join('');
+        const erroRen = rt && rt.renomear === 'erro' ? `<div style="font-size:11px; color:#c53030;">❌ Não corrigiu os nomes: ${escapeHtmlColar(rt.erroRenomear || '')}</div>` : '';
+        const okRen = rt && rt.renomear === 'ok' && (rt.renomeadas || []).length ? `<div style="font-size:11px; color:#276749;">✏️ Nome corrigido na SF: ${escapeHtmlColar(rt.renomeadas.join(', '))}</div>` : '';
         const tudoOk = !s.semAtividades && s.colunas.every(col => col.lancada);
         return `<tr style="border-top:1px solid #e3e8ef;">
             <td style="padding:8px 6px; vertical-align:top; min-width:110px;">
@@ -541,7 +577,7 @@ function htmlMacroChecagemNotas() {
                 ${lida}
                 ${noApp && !ativa ? `<a href="#" onclick="conferirTurmaControle(${idJs}); return false;" style="font-size:11px;" title="O robô lê de novo só esta turma">🔄 conferir</a>` : ''}
             </td>
-            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${conteudo}</td>
+            <td style="padding:8px 6px; vertical-align:top;">${erroLeitura}${erroRen}${okRen}${conteudo}</td>
         </tr>`;
     }).join('');
 
@@ -553,7 +589,7 @@ function htmlMacroChecagemNotas() {
         : 'Nenhuma turma tem atividades com peso neste bimestre.';
 
     return `
-        <p style="font-size:12px; color:#5f6b7f; margin:0 0 10px;">Nas datas marcadas, o robô lê as notas de todas as turmas na Sala do Futuro, <strong>cadastra sozinho</strong> as atividades da sugestão que faltarem e mostra aqui o que falta lançar. As notas você digita (📋 Copiar ou ${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}, que abre o Lançar Nota com a nota ao lado de cada estudante): a Sala do Futuro recusa notas preenchidas por robô. A checagem dispara quando o EdiProf estiver aberto no app, no dia marcado.</p>
+        <p style="font-size:12px; color:#5f6b7f; margin:0 0 10px;">Nas datas marcadas, o robô lê as notas de todas as turmas na Sala do Futuro, <strong>cadastra sozinho</strong> as atividades da sugestão que faltarem e mostra aqui o que falta lançar. Se uma atividade foi cadastrada lá com um nome que não é mais o daqui (ex.: "Atividade 2" em vez de "P.D"), o robô <strong>corrige o nome</strong> na Sala do Futuro. As notas você digita (📋 Copiar ou ${typeof ICONE_QUADRADOS_SF !== 'undefined' ? ICONE_QUADRADOS_SF : '⧉'}, que abre o Lançar Nota com a nota ao lado de cada estudante): a Sala do Futuro recusa notas preenchidas por robô. A checagem dispara quando o EdiProf estiver aberto no app, no dia marcado.</p>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
             <strong style="font-size:13px;">Datas:</strong> ${datas}
         </div>

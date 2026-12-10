@@ -106,6 +106,27 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     const alvo = { mediasSalaFuturo: { '500_4': { em: 10 }, '600_4': { em: 50 } } };
     unirCamadaPessoal(alvo, { mediasSalaFuturo: { '500_4': { em: 20 }, '600_4': { em: 40 }, '700_4': { em: 1 } } });
     out.medias = JSON.stringify(alvo.mediasSalaFuturo);
+
+    // Nome errado na Sala do Futuro: o robô cadastrou "Pesquisa" antes de a atividade daqui
+    // virar "Seminario". A conferência mostra os dois nomes e pede ao robô para corrigir lá.
+    data.notasSFEnviadas['600_4'] = ['Pesquisa'];
+    data.notasSFCadastradas['600_4'] = ['Pesquisa'];
+    window.__pedidos = [];
+    await iniciarChecagemNotas('turma', ['600']);
+    const l6 = window.__pedidos[0]; window.__pedidos = [];
+    window.__resultados[l6.id] = { ok:true, pedido:l6, tabela: { colunas:[ { nome:'Pesquisa', peso:100 } ], alunos:[ { nome:'CARLA DIAS', notas:[9] } ] } };
+    await verificarResultadosNotasSF();
+    const sErr = situacaoNotasTurma(600, 4).colunas[0];
+    out.nomeErrado = sErr.nome + '|' + sErr.nomeNaSF + '|' + sErr.cadastrada + '|' + /na SF está "Pesquisa"/.test(document.getElementById('controle').innerText);
+    out.pedRen = window.__pedidos.map(x => x.tipo + ':' + JSON.stringify(x.renomear || x.atividades.map(a => a.nome)));
+    const pr = window.__pedidos[0]; window.__pedidos = [];
+    if (pr) window.__resultados[pr.id] = { ok:true, pedido:pr, renomeadas:[{ i:0, de:'Pesquisa', para:'Seminario' }], naoAchadas:[], jaCertas:[],
+      tabela: { colunas:[ { nome:'Seminario', peso:100 } ], alunos:[ { nome:'CARLA DIAS', notas:[9] } ] } };
+    await verificarResultadosNotasSF();
+    const sOk = situacaoNotasTurma(600, 4).colunas[0];
+    out.renomeado = sOk.nome + '|' + sOk.nomeNaSF + '|' + sOk.lancada + '|' + data.notasSFEnviadas['600_4'][0] + '|' + data.notasSFCadastradas['600_4'].join(',')
+      + '|' + !!data.controleRodada.fim + '|' + /Nome corrigido na SF: "Pesquisa" → "Seminario"/.test(document.getElementById('controle').innerText)
+      + '|' + data.trabalhos.filter(t => t.id_turma === 600).length;
     return out;
   });
 
@@ -128,5 +149,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.naNuvem && r.medias === '{"500_4":{"em":20},"600_4":{"em":50},"700_4":{"em":1}}', 'sincronia: Controle na nuvem; leitura da SF junta por turma, a mais nova vale ' + r.medias);
   ok(!dialogos.some(d => /Notas da Sala do Futuro \(/.test(d)) && dialogos.some(d => /Checagem de notas \(4º bimestre\) terminou/.test(d) && /1 turma\(s\) com notas para você lançar/.test(d)),
     'sem aviso por turma; um resumo no fim: ' + JSON.stringify(dialogos));
+  ok(r.nomeErrado === 'Seminario|Pesquisa|true|true', 'nome errado na SF: mostra o nome certo e o de lá: ' + r.nomeErrado);
+  ok(JSON.stringify(r.pedRen) === '["renomear:[{\\"k\\":0,\\"de\\":\\"Pesquisa\\",\\"para\\":\\"Seminario\\"}]"]', 'pede ao robô só para renomear (sem cadastrar outra): ' + r.pedRen);
+  ok(r.renomeado === 'Seminario|null|true|Seminario|Seminario|true|true|1', 'depois de renomear: coluna pelo nome novo, lançada, rodada fechada, sem atividade 🏫 duplicada: ' + r.renomeado);
   await b.close();
 })();

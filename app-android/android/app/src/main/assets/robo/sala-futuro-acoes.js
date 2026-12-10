@@ -481,6 +481,72 @@
     }
     function mesmoNome(a, b) { return norm(a) === norm(b); }
 
+    // Pedido "renomear" (página Controle do EdiProf): corrige o NOME de atividades que o
+    // próprio EdiProf cadastrou antes (ex.: "Atividade 2" → "P.D", quando o robô rodou antes
+    // de o professor criar as atividades). Em Notas e Edição: clica no nome da atividade
+    // (a.table-link-avaliacao abre a janela de edição com input#InputNome), troca só o nome e
+    // clica "Salvar" da janela. Peso, data e notas ficam como estão. Depois volta à tabela e
+    // confere. j.renomear = [{ de, para }].
+    function nomeParecido(a, b) {
+        var x = norm(String(a || '').replace(/…$/, '')), y = norm(String(b || '').replace(/…$/, ''));
+        return x === y || (Math.min(x.length, y.length) >= 10 && (x.indexOf(y) === 0 || y.indexOf(x) === 0));
+    }
+    function passoRenomear(j, s, tab, rot) {
+        var tem = function (n) { return tab.colunas.some(function (c) { return nomeParecido(c.nome, n); }); };
+        var pares = j.renomear || [];
+        if (!s.ren) s.ren = { feitas: [], naoAchadas: [], jaCertas: [], tent: {} };
+        var pend = null;
+        pares.forEach(function (p, i) {
+            if (pend) return;
+            var marcado = s.ren.feitas.concat(s.ren.naoAchadas, s.ren.jaCertas).some(function (x) { return x.i === i; });
+            if (marcado) return;
+            var temDe = tem(p.de), temPara = tem(p.para);
+            if (temPara && !temDe) { (s.ren.tent[i] ? s.ren.feitas : s.ren.jaCertas).push({ i: i, de: p.de, para: p.para }); if (s.ren.tent[i]) log(rot + ': nome corrigido: "' + p.de + '" → "' + p.para + '"'); return; }
+            if (!temDe) { s.ren.naoAchadas.push({ i: i, de: p.de, para: p.para }); log(rot + ': "' + p.de + '" não está na Sala do Futuro; nada a renomear'); return; }
+            if (temPara) { s.ren.jaCertas.push({ i: i, de: p.de, para: p.para, duplicada: true }); log(rot + ': "' + p.de + '" e "' + p.para + '" já existem as duas; não renomeio'); return; }
+            pend = { i: i, de: p.de, para: p.para };
+        });
+        if (!pend) { s.resultado = tab; return 'feito'; }
+        var rr = rot + ' "' + pend.de + '" → "' + pend.para + '"';
+        if (s.salvouRen) {
+            var erros = todos('.field-validation-error, .text-danger, .invalid-feedback, .alert-danger').filter(visivel)
+                .map(function (e) { return (e.innerText || '').trim(); }).filter(function (x) { return x && !/sucesso/i.test(x); });
+            if (erros.length) { diagnostico(rr + ': erro ao salvar o nome'); throw 'A Sala do Futuro não aceitou o nome novo "' + pend.para + '": ' + erros.join(' | ').slice(0, 200); }
+            s.posRen = (s.posRen || 0) + 1;
+            if (s.posRen < 3) return 'andando';
+            // Volta à tabela (recarrega) para conferir o nome novo.
+            s.salvouRen = false; s.posRen = 0;
+            irParaHome();
+            return 'andando';
+        }
+        if ((s.ren.tent[pend.i] || 0) >= 2) throw 'Tentei 2 vezes e "' + pend.de + '" continua com o nome antigo na Sala do Futuro.';
+        var campo = todos('input#InputNome, input[name="avaliacao.DescricaoAtividade"]').filter(visivel)[0];
+        if (campo && nomeParecido(campo.value, pend.de)) {
+            var caixa = campo.closest('form, .modal, [role=dialog]') || document;
+            var salvar = Array.prototype.slice.call(caixa.querySelectorAll('button, input[type=submit]')).filter(visivel).filter(function (b) {
+                return texto(b) === 'SALVAR' || (b.type === 'submit' && norm(b.value) === 'SALVAR');
+            })[0];
+            if (!salvar) return esperar('Botão Salvar da janela da atividade não encontrado');
+            preencher(campo, pend.para);
+            if (window.jQuery) try { window.jQuery(campo).trigger('keyup').trigger('change').trigger('blur'); } catch (e) { }
+            log(rr + ': nome = "' + campo.value + '"');
+            diagnostico(rr + ': janela da atividade antes de Salvar');
+            clicar(salvar);
+            s.ren.tent[pend.i] = (s.ren.tent[pend.i] || 0) + 1;
+            s.salvouRen = true; s.posRen = 0; s.abriuLink = null;
+            log(rr + ': Salvar');
+            return 'andando';
+        }
+        // A janela pode levar um instante para trazer o nome da atividade clicada.
+        if (s.abriuLink === pend.i && (s.espLink || 0) < 3) { s.espLink = (s.espLink || 0) + 1; return 'andando'; }
+        var link = todos('a.table-link-avaliacao').filter(function (l) { return nomeParecido(lerCabecalho(l.innerText || l.textContent).nome, pend.de); })[0];
+        if (!link) return esperar('Link da atividade "' + pend.de + '" não encontrado');
+        s.abriuLink = pend.i; s.espLink = 0;
+        clicar(link);
+        log(rr + ': abriu a atividade');
+        return 'andando';
+    }
+
     // Bimestre num select qualquer ("3º Bimestre"). Devolve true quando já está certo.
     function garantirBimestre(sel, bim, rot) {
         if (!sel || !bim) return true;
@@ -537,7 +603,7 @@
     var NOTAS_PELO_ROBO = false;
     function passoNotas(j, s) {
         var url = location.pathname.toLowerCase();
-        var rot = (j.tipo === 'ler' ? 'Notas (ler) ' : 'Notas ') + j.turma;
+        var rot = (j.tipo === 'ler' ? 'Notas (ler) ' : j.tipo === 'renomear' ? 'Nomes ' : 'Notas ') + j.turma;
         var ativs = j.atividades || [];
         var k = -1, a = null;
         // Pedido "abrir" (painel ✍️ do app, com o professor olhando): só NAVEGA até a tela
@@ -635,6 +701,7 @@
                 s.resultado = tab;
                 return 'feito';
             }
+            if (j.tipo === 'renomear') return passoRenomear(j, s, tab, rot);
             var existe = function (x) { return tab.colunas.some(function (c) { return mesmoNome(c.nome, x.nome); }); };
             if (s.fase === 'conferir' || s.fase === 'cadastrar') {
                 var faltam = [];
@@ -965,10 +1032,11 @@
                 s = { atual: s.atual, tentativas: 0, falhas: s.falhas, fase: 'notas' };
                 irParaHome();
             } else if (r === 'feito') {
-                var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
+                var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado }
+                    : j.tipo === 'renomear' ? { ok: true, tabela: s.resultado, renomeadas: s.ren.feitas, naoAchadas: s.ren.naoAchadas, jaCertas: s.ren.jaCertas } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
                 if (j.tipo === 'abrir') { log('✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
-                log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
+                log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : j.tipo === 'renomear' ? 'Nomes conferidos (' + s.ren.feitas.length + ' corrigido(s))' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();
             }
