@@ -366,6 +366,26 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
   ok('texto anterior guardado; registro certo não mexido, mas marcado como revisado', r8.e1.textoAntesRevisao && /o\(a\)/.test(r8.e1.textoAntesRevisao.resumo) && !r8.e4.textoAntesRevisao && r8.e4.revisaoGenero && r8.e4.resumo === 'Conversamos sobre a rotina. A estudante está bem.');
   ok('histórico da escola atualizado e o botão fica com ✓', r8.shared.length === 1 && r8.shared[0] === r8.e3.resumo && /todos os textos ✓/.test(r8.botaoDepoisTxt), JSON.stringify(r8));
 
+  // ===== 9. IA não responde: não marca como revisado e não diz que "estava certo" =====
+  const r9 = await p.evaluate(async () => {
+    data.encontros = [ { id: 7001, tutoradoId: 4, data: '2026-11-03', tema: 'Frequência', resumo: 'Conversamos sobre a frequência do(a) estudante e ele(a) combinou ajustes.' } ];
+    renderTutoria();
+    const guardaIA = chamarIAEstruturada;
+    chamarIAEstruturada = async () => ({ itens: [] });
+    const antes = window.__avisosTeste ? window.__avisosTeste.length : 0;
+    window.__avisosTeste = [];
+    const oldAlert = window.alert;
+    window.alert = (m) => { window.__avisosTeste.push(String(m)); };
+    await revisarGeneroTutoria();
+    window.alert = oldAlert;
+    chamarIAEstruturada = guardaIA;
+    const e = data.encontros.find(x => x.id === 7001);
+    renderTutoria();
+    return { msg: window.__avisosTeste.join(' | '), revisado: !!e.revisaoGenero, resumo: e.resumo, botao: !!document.getElementById('btnRevisarGeneroTutoria') };
+  });
+  ok('IA sem resposta: não marca como revisado e o pop-up não diz que "já estava certo"', !r9.revisado && !/já estavam certos|nenhum precisava/.test(r9.msg) && r9.botao, JSON.stringify(r9));
+  ok('IA sem resposta: fica a marca "ele(a)" (gênero incerto) e o pop-up diz o motivo', /ele\(a\)/.test(r9.resumo) && /ficaram com gênero incerto/.test(r9.msg), r9.resumo + ' / ' + r9.msg);
+
   if (process.env.PROFSIS_PRINTS) {
     await p.evaluate(async () => { closeModal('modalTutoriaLote'); await abrirTutoriaLote(); await tlMontar(); });
     await p.waitForTimeout(400);

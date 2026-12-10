@@ -1265,39 +1265,48 @@ async function revisarGeneroTutoria() {
         r.local = !temMarcaGenero(r.tema) && !temMarcaGenero(r.resumo);
         return r;
     });
-    // Todos vão para a IA (confere também "o estudante" escrito para uma menina); sem IA, fica o ajuste local.
-    const paraIA = trabalho;
+    // Todos vão para a IA (confere também "o estudante" escrito para uma menina).
     let erro = '';
-    try {
-        await tlRevisarGeneroIA(paraIA, (feito, total) => { if (btn) btn.textContent = `✍ Revisando ${feito}/${total}... ⏳`; });
-    } catch (e) { erro = (e && e.message) || String(e); console.warn('[Tutoria] revisão de gênero:', e); }
+    if (typeof chamarIAEstruturada !== 'function') erro = 'a IA não está disponível neste aparelho';
+    else {
+        try {
+            await tlRevisarGeneroIA(trabalho, (feito, total) => { if (btn) btn.textContent = `✍ Revisando ${feito}/${total}... ⏳`; });
+        } catch (e) { erro = (e && e.message) || String(e); console.warn('[Tutoria] revisão de gênero:', e); }
+    }
     if (btn) { btn.disabled = false; btn.textContent = txtBtn; }
 
-    const conferidos = trabalho.filter(r => r.revisado || (r.local && (r.genero || r.coletivo)));
-    const prontos = trabalho.filter(r => (r.local || r.revisado) && (r.tema !== r.e.tema || r.resumo !== r.e.resumo));
-    const faltam = trabalho.length - trabalho.filter(r => r.local || r.revisado).length;
+    // Texto final de cada registro: o que a IA devolveu, ou o ajuste local quando a IA não mexeu.
+    const mudados = trabalho.filter(r => r.tema !== r.e.tema || r.resumo !== r.e.resumo);
+    const pendentes = trabalho.filter(r => temMarcaGenero(r.tema) || temMarcaGenero(r.resumo));
+    const prontos = trabalho.filter(r => !pendentes.includes(r));
     const hoje = typeof getTodayString === 'function' ? getTodayString() : new Date().toISOString().slice(0, 10);
-    if (!prontos.length) {
-        conferidos.forEach(r => { r.e.revisaoGenero = hoje; });
-        if (conferidos.length) { await persistirDados(); if (typeof renderTutoria === 'function') renderTutoria(); }
-        alert(erro && !conferidos.length ? `A IA não respondeu (${erro}). Tente de novo mais tarde.` : `${conferidos.length} registro(s) conferidos: nenhum precisava de ajuste.`);
+    const motivo = erro ? `a IA não respondeu (${erro})` : 'a IA não reescreveu esses textos';
+
+    if (!mudados.length && !pendentes.length) {
+        prontos.forEach(r => { r.e.revisaoGenero = hoje; });
+        await persistirDados(); if (typeof renderTutoria === 'function') renderTutoria();
+        alert(`Os ${prontos.length} registro(s) já estavam certos. Nada a mudar.`);
         return;
     }
-    const ex = prontos.find(r => !r.local) || prontos[0];
+    if (!mudados.length) {
+        alert(`Nada mudou: ${pendentes.length} registro(s) ainda têm "o(a)" ou parecido, porque ${motivo}. Tente de novo; eles continuam no botão.`);
+        return;
+    }
+    const ex = mudados.find(r => !r.local) || mudados[0];
     const corte = (t) => String(t).length > 160 ? String(t).slice(0, 157) + '...' : String(t);
-    if (!confirm(`Revisei ${trabalho.length} registro(s). Ajustar ${prontos.length}?\n\n` +
+    if (!confirm(`Ajustar ${mudados.length} registro(s)?\n\n` +
         `Exemplo:\nANTES: ${corte(ex.e.resumo)}\nDEPOIS: ${corte(ex.resumo)}` +
-        (faltam ? `\n\n${faltam} registro(s) com gênero incerto ficaram como estão (${erro ? 'a IA não respondeu' : 'a IA não devolveu'}); dá para tentar de novo.` : ''))) return;
+        (pendentes.length ? `\n\n${pendentes.length} registro(s) ficam como estão, porque ${motivo}.` : ''))) return;
 
-    conferidos.forEach(r => { r.e.revisaoGenero = hoje; });
-    prontos.forEach(r => {
-        r.e.revisaoGenero = hoje;
+    prontos.forEach(r => { r.e.revisaoGenero = hoje; });
+    mudados.forEach(r => {
         if (!r.e.textoAntesRevisao) r.e.textoAntesRevisao = { tema: r.e.tema, resumo: r.e.resumo };
         r.e.tema = r.tema;
         r.e.resumo = r.resumo;
+        if (!pendentes.includes(r)) r.e.revisaoGenero = hoje;
     });
     await persistirDados();
-    await tlEspelharNaEscola(prontos.map(r => r.e));
+    await tlEspelharNaEscola(mudados.map(r => r.e));
     if (typeof renderTutoria === 'function') renderTutoria();
-    alert(`${prontos.length} registro(s) ajustados.`);
+    alert(`${mudados.length} registro(s) ajustados.` + (pendentes.length ? ` ${pendentes.length} ficaram com gênero incerto (${motivo}); toque de novo para tentar.` : ''));
 }
