@@ -6113,6 +6113,7 @@ function renderTrabalhos() {
                 ${totalAulasBim > 0 ? `<div style="font-size:12px; color:#5f6b7f; margin-top:2px;">📅 Total de aulas previstas no período: <strong>${totalAulasBim}</strong></div>` : ''}
             </div>
             <div style="display:flex; gap:8px;" class="no-print">
+                <button class="btn btn-secondary btn-sm" onclick="abrirModalImportarPlanilhaNotas()" title="Lançar as notas de uma planilha (uma aba por turma): cria as atividades e atribui as notas">📊 Importar planilha</button>
                 <button class="btn btn-secondary btn-sm" onclick="abrirModalImportarAtividades()" title="Copiar atividades (nome, tipo, peso e critérios) de outra turma, sem as notas">📥 Importar de outra turma</button>
                 <button class="btn btn-primary btn-sm" onclick="abrirModalNovoTrabalho()">+ Criar Nova Atividade</button>
             </div>

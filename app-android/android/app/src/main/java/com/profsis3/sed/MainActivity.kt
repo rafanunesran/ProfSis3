@@ -1,6 +1,10 @@
 package com.profsis3.sed
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.net.Uri
+import android.webkit.ValueCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -42,6 +46,16 @@ class MainActivity : AppCompatActivity() {
     // ou numa área rolada para baixo: aí puxar para baixo deve rolar a área, não recarregar.
     @Volatile var puxarPermitido = true
     private lateinit var webContainer: FrameLayout
+
+    // <input type="file"> do site (importar planilha de notas, lista de alunos, biblioteca...).
+    // Sem onShowFileChooser a WebView ignora o toque no campo de arquivo.
+    private var arquivoCallback: ValueCallback<Array<Uri>>? = null
+    private val escolherArquivo = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = arquivoCallback
+        arquivoCallback = null
+        val uris = if (res.resultCode == Activity.RESULT_OK) WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data) else null
+        cb?.onReceiveValue(uris)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,7 +113,32 @@ class MainActivity : AppCompatActivity() {
         // fechar sozinho ao logar/abrir a "engrenagem" do ProfSis. Sem suporte a multiplas
         // janelas, window.open() volta a ser um no-op inofensivo (como era antes) em vez de
         // acionar esse caminho de codigo.
-        webView.webChromeClient = WebChromeClient()
+        // So' o seletor de arquivos e' tratado aqui (nada de janelas novas, ver acima).
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: WebChromeClient.FileChooserParams?,
+            ): Boolean {
+                arquivoCallback?.onReceiveValue(null)
+                arquivoCallback = filePathCallback
+                return try {
+                    val intent = fileChooserParams?.createIntent()
+                        ?: android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE); type = "*/*"
+                        }
+                    // Planilha (.xlsx) costuma vir com tipo vazio no filtro: abre tudo.
+                    if (intent.type.isNullOrBlank() || intent.type?.contains("sheet") == true || intent.type?.startsWith(".") == true) intent.type = "*/*"
+                    escolherArquivo.launch(intent)
+                    true
+                } catch (e: Exception) {
+                    arquivoCallback = null
+                    filePathCallback?.onReceiveValue(null)
+                    Toast.makeText(this@MainActivity, "Não consegui abrir o seletor de arquivos.", Toast.LENGTH_SHORT).show()
+                    true
+                }
+            }
+        }
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
