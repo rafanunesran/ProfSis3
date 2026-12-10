@@ -75,15 +75,14 @@ class RoboServico : Service() {
         Thread {
             try { RoboScript.atualizar(app) } catch (e: Exception) { }
             try { RoboSync.sincronizarFeitos(app) } catch (e: Exception) { }
+            // Aulas (chamada/registro): um aparelho por vez, pela trava. Pedidos de notas: são
+            // de quem pediu, rodam neste aparelho mesmo com o outro lançando aulas (pedido de 10/12).
+            val temNotas = RoboSalaFuturo.notasPendentes(app).length() > 0
             val outro = RoboSync.outroLanca(app)
-            if (outro != null) {
-                RoboSalaFuturo.log(app, "Os lançamentos estão com o aparelho $outro (escolhido no painel do robô). Este só acompanha.")
-                handler.post { preparando = false; encerrar(null) }
-                return@Thread
-            }
-            val tem = RoboSalaFuturo.temTrabalho(app)
-            val vez = if (tem) (try { RoboSync.pegarTrava(app) } catch (e: Exception) { RoboSync.Vez.SemSync(e.javaClass.simpleName) }) else null
-            handler.post { preparando = false; comecar(vez) }
+            val temAulas = RoboSalaFuturo.pendentes(app).length() > 0
+            if (outro != null && temAulas) RoboSalaFuturo.log(app, "As aulas estão com o aparelho $outro (escolhido no painel do robô). Este só acompanha.")
+            val vez = if (temAulas && outro == null) (try { RoboSync.pegarTrava(app) } catch (e: Exception) { RoboSync.Vez.SemSync(e.javaClass.simpleName) }) else null
+            handler.post { preparando = false; comecar(vez, temNotas) }
         }.start()
         return START_NOT_STICKY
     }
@@ -91,16 +90,23 @@ class RoboServico : Service() {
     private var preparando = false
     private var preparandoDesde = 0L
     private var temTrava = false
+    /** Rodada só de pedidos de notas (as aulas estão com outro aparelho): o script não vê aulas. */
+    @Volatile private var soNotas = false
 
-    private fun comecar(vez: RoboSync.Vez?) {
+    private fun comecar(vez: RoboSync.Vez?, temNotas: Boolean) {
         if (!rodando) return
+        soNotas = false
         when (vez) {
-            null -> { encerrar(null); return }
+            null -> { if (!temNotas) { encerrar(null); return }; soNotas = true }
             is RoboSync.Vez.Ocupada -> {
                 val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(vez.ate + 30_000))
                 RoboSalaFuturo.esperarOutro(this, vez.nome, vez.ate + 30_000)
-                encerrar("⏳ O aparelho ${vez.nome} está lançando agora. Este espera e confere de novo às $hora; se o outro parar, este assume.")
-                return
+                if (!temNotas) {
+                    encerrar("⏳ O aparelho ${vez.nome} está lançando as aulas agora. Este espera e confere de novo às $hora; se o outro parar, este assume.")
+                    return
+                }
+                RoboSalaFuturo.log(this, "O aparelho ${vez.nome} está lançando as aulas; este faz agora só os pedidos de notas.")
+                soNotas = true
             }
             is RoboSync.Vez.SemSync -> RoboSalaFuturo.log(this, "Lançando sem conferir os outros aparelhos (${vez.motivo}). Abra o EdiProf neste aparelho para ligar a sincronização.")
             is RoboSync.Vez.Minha -> {
@@ -112,9 +118,9 @@ class RoboServico : Service() {
                 }
             }
         }
-        RoboSalaFuturo.limparEspera(this)
+        if (!soNotas) RoboSalaFuturo.limparEspera(this)
         val app = applicationContext
-        Thread { try { RoboSync.situacao(app, "🔄 Lançando agora", true) } catch (e: Exception) { } }.start()
+        Thread { try { RoboSync.situacao(app, if (soNotas) "🔄 Fazendo pedidos de notas" else "🔄 Lançando agora", true) } catch (e: Exception) { } }.start()
         if (temTrava) handler.postDelayed(renovar, RoboSync.RENOVA_MS)
         atualizar("Abrindo a Sala do Futuro…")
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -283,6 +289,9 @@ class RoboServico : Service() {
     }
 
     private fun encerrar(aviso: String?) {
+        // Rodada só de notas: se há aula vencida esperando, confere de novo em 1 minuto.
+        if (soNotas && RoboSalaFuturo.pendentes(this).length() > 0) RoboSalaFuturo.esperarOutro(this, "", System.currentTimeMillis() + 60_000)
+        soNotas = false
         val estavaRodando = rodando
         rodando = false
         handler.removeCallbacksAndMessages(null)
@@ -333,7 +342,7 @@ class RoboServico : Service() {
 
     /** Ponte do script (window.RoboApp). Chamadas chegam fora da thread principal. */
     private inner class Ponte {
-        @JavascriptInterface fun tarefas(): String = RoboSalaFuturo.pendentes(this@RoboServico).toString()
+        @JavascriptInterface fun tarefas(): String = if (soNotas) "[]" else RoboSalaFuturo.pendentes(this@RoboServico).toString()
         @JavascriptInterface fun parado(): Boolean = RoboSalaFuturo.parado(this@RoboServico)
         @JavascriptInterface fun log(texto: String) {
             RoboSalaFuturo.log(this@RoboServico, texto)
