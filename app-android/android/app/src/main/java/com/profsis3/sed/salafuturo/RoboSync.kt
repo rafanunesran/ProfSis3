@@ -243,6 +243,10 @@ object RoboSync {
         RoboSalaFuturo.subirFeitosAntigos(ctx)
         val d = ler(ctx, "robo_sync_" + uid(ctx)) ?: return false
         val remotos = (campo(d, "feitos") as? JSONObject) ?: JSONObject()
+        val principal = (campo(d, "principal") as? String) ?: ""
+        val nomes = (campo(d, "aparelhos") as? JSONObject) ?: JSONObject()
+        prefs(ctx).edit().putString("principal", principal)
+            .putString("principal_nome", nomes.optJSONObject(principal)?.optString("nome") ?: "").apply()
         RoboSalaFuturo.mesclarFeitos(ctx, remotos)
         // Apaga da nuvem as marcas com mais de 30 dias.
         val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 30L * 24 * 3600 * 1000))
@@ -313,6 +317,17 @@ object RoboSync {
                 enviarLog(app)
             } catch (e: Exception) { }
         }.start()
+    }
+
+    /**
+     * Aparelho escolhido no painel para lançar (vazio = automático). Pedido de 10/12: a Sala do
+     * Futuro mantém um login por vez, então trocar de aparelho derrubava o login do outro.
+     * Devolve o nome do outro aparelho quando NÃO é este que lança; null quando este pode lançar.
+     */
+    fun outroLanca(ctx: Context): String? {
+        val p = prefs(ctx).getString("principal", "") ?: ""
+        if (p.isBlank() || p == aparelho(ctx)) return null
+        return prefs(ctx).getString("principal_nome", "")?.ifBlank { null } ?: "outro aparelho"
     }
 
     /** Última falha registrada na rodada mais recente (para os outros aparelhos verem). */

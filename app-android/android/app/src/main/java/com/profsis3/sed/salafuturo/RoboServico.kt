@@ -75,6 +75,12 @@ class RoboServico : Service() {
         Thread {
             try { RoboScript.atualizar(app) } catch (e: Exception) { }
             try { RoboSync.sincronizarFeitos(app) } catch (e: Exception) { }
+            val outro = RoboSync.outroLanca(app)
+            if (outro != null) {
+                RoboSalaFuturo.log(app, "Os lançamentos estão com o aparelho $outro (escolhido no painel do robô). Este só acompanha.")
+                handler.post { preparando = false; encerrar(null) }
+                return@Thread
+            }
             val tem = RoboSalaFuturo.temTrabalho(app)
             val vez = if (tem) (try { RoboSync.pegarTrava(app) } catch (e: Exception) { RoboSync.Vez.SemSync(e.javaClass.simpleName) }) else null
             handler.post { preparando = false; comecar(vez) }

@@ -449,7 +449,7 @@ object RoboSalaFuturo {
     /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
     fun disparar(ctx: Context) {
         // O ⛔ da notificação para só a rodada em curso; quem segura os próximos é a pausa.
-        if (pausado(ctx) || !temTrabalho(ctx)) { agendarProximo(ctx); return }
+        if (pausado(ctx) || !temTrabalho(ctx) || RoboSync.outroLanca(ctx) != null) { agendarProximo(ctx); return }
         try {
             RoboServico.iniciar(ctx)
         } catch (e: Exception) {

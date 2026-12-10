@@ -3224,7 +3224,24 @@ function _roboAparelhosHtml() {
         const erro = a.erro ? `<br><span style="color:#c53030;">❌ Última falha: ${escapeHtmlColar(a.erro)}</span>` : '';
         return `<div style="padding:3px 0; border-top:1px solid #eef1f5;">📱 <b>${escapeHtmlColar(a.nome || 'Aparelho')}</b>${id === eu ? ' (este)' : ''} · <span style="color:#5f6b7f;">${_haQuanto(a.visto || 0)}</span><br>${sit}${erro}</div>`;
     }).join('');
-    return `<b>Seus aparelhos com o robô</b> <span style="color:#5f6b7f;">(só um lança por vez)</span>${linhas}`;
+    const principal = (_roboNuvem.sync || {}).principal || '';
+    const escolha = ids.length > 1 ? `<div style="margin:4px 0;">Quem lança:
+        <select onchange="escolherAparelhoRobo(this.value)">
+            <option value="" ${!principal ? 'selected' : ''}>Automático (quem estiver livre)</option>
+            ${ids.map(id => `<option value="${id}" ${principal === id ? 'selected' : ''}>Só ${escapeHtmlColar((aps[id] || {}).nome || 'aparelho')}${id === eu ? ' (este)' : ''}</option>`).join('')}
+        </select>
+        <div style="font-size:11px; color:#5f6b7f;">A Sala do Futuro aceita um login por vez: com um aparelho fixo, o outro só acompanha e não derruba o login dele.</div></div>` : '';
+    return `<b>Seus aparelhos com o robô</b> <span style="color:#5f6b7f;">(só um lança por vez)</span>${escolha}${linhas}`;
+}
+
+async function escolherAparelhoRobo(id) {
+    if (!(currentUser && currentUser.uid) || typeof db === 'undefined' || !db) return;
+    const uid = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) ? firebase.auth().currentUser.uid : currentUser.uid;
+    try {
+        await db.collection('system').doc('robo_sync_' + uid).set({ principal: id || '' }, { merge: true });
+        if (window.EdiProfApp && typeof window.EdiProfApp.sincronizarRobo === 'function') window.EdiProfApp.sincronizarRobo();
+    } catch (e) { alert('Não consegui gravar a escolha. Confira a internet e tente de novo.'); }
+    atualizarAparelhosRobo(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -3250,6 +3267,7 @@ let _painelRoboTimer = null;
 let _painelRoboFiltro = 'todas';
 let _painelRoboTudo = false;
 let _painelRoboData = '';
+let _painelRoboAparelho = '';
 
 function abrirPainelRobo() {
     let modal = document.getElementById('modalPainelRobo');
@@ -3306,7 +3324,12 @@ function renderPainelRobo() {
     Object.keys(_roboNuvem.logs || {}).forEach(id => (_roboNuvem.logs[id] || []).forEach(l => {
         if (l && l.em >= desde && !/^FALHA /.test(l.t || '')) outros.push({ em: l.em, t: '[' + ((aps[id] || {}).nome || 'outro aparelho') + '] ' + l.t });
     }));
-    const log = logLocal.concat(outros).sort((a, b) => a.em - b.em);
+    let log = logLocal.concat(outros).sort((a, b) => a.em - b.em);
+    if (_painelRoboAparelho === 'este') log = logLocal.slice();
+    else if (_painelRoboAparelho) {
+        const nomeAp = (aps[_painelRoboAparelho] || {}).nome || '';
+        log = outros.filter(l => l.t.indexOf('[' + nomeAp + '] ') === 0).map(l => ({ em: l.em, t: l.t.slice(nomeAp.length + 3) }));
+    }
     const feitos = e.feitos || {};
     const feitosPor = e.feitosPor || {};
     const hora = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -3319,6 +3342,7 @@ function renderPainelRobo() {
     const trava = _roboTravaAtiva();
     const outroLancando = trava && trava.aparelho !== e.aparelho && !e.rodando;
     const situacao = e.rodando ? '<span style="color:#2b6cb0;">🔄 Lançando agora neste aparelho (veja a notificação)</span>'
+        : (((_roboNuvem.sync || {}).principal || '') && (_roboNuvem.sync.principal !== e.aparelho) && e.aparelho) ? `<span style="color:#5f6b7f;">👀 Os lançamentos estão com o aparelho ${escapeHtmlColar((((_roboNuvem.sync.aparelhos || {})[_roboNuvem.sync.principal]) || {}).nome || '')}. Este só acompanha.</span>`
         : outroLancando ? `<span style="color:#2b6cb0;">🔄 Lançando agora no aparelho ${escapeHtmlColar(trava.nome || '')}. Este espera a vez.</span>`
         : e.pausado ? '<span style="color:#c05621;">⏸ Pausado: nada é lançado até você retomar</span>'
         : '<span style="color:#2f855a;">🟢 Ativo: lança na hora em que você salva a chamada no EdiProf; sem chamada salva, lança sozinho 5 minutos antes do fim da aula</span>';
@@ -3397,6 +3421,11 @@ function renderPainelRobo() {
                 <option value="lancamentos" ${_painelRoboFiltro === 'lancamentos' ? 'selected' : ''}>Só lançamentos e comandos</option>
                 <option value="falhas" ${_painelRoboFiltro === 'falhas' ? 'selected' : ''}>Só falhas e avisos</option>
             </select>
+            ${Object.keys(_roboNuvem.logs || {}).length ? `<select onchange="_painelRoboAparelho=this.value; renderPainelRobo();">
+                <option value="" ${!_painelRoboAparelho ? 'selected' : ''}>Todos os aparelhos</option>
+                <option value="este" ${_painelRoboAparelho === 'este' ? 'selected' : ''}>Só este (${escapeHtmlColar(e.aparelhoNome || 'este aparelho')})</option>
+                ${Object.keys(_roboNuvem.logs).map(id => `<option value="${id}" ${_painelRoboAparelho === id ? 'selected' : ''}>Só ${escapeHtmlColar((aps[id] || {}).nome || 'outro aparelho')}</option>`).join('')}
+            </select>` : ''}
             <label style="display:flex; gap:4px; align-items:center;"><input type="checkbox" ${_painelRoboTudo ? 'checked' : ''} onchange="_painelRoboTudo=this.checked; renderPainelRobo();"> Mostrar também o que já foi limpo</label>
         </div>
         <div class="painel-robo-log" style="max-height:40vh; overflow:auto; overscroll-behavior:contain; font-size:12px; border:1px solid #e3e8ef; border-radius:6px; padding:6px 8px;">${htmlLog || '<span style="color:#8a94a6;">Nada por aqui.</span>'}</div>
