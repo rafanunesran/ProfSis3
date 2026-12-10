@@ -1258,6 +1258,10 @@ function tlEncontrosParaRevisar() {
 }
 
 async function revisarGeneroTutoria() {
+    if (typeof temMarcaGenero !== 'function' || typeof concordarGenero !== 'function') {
+        alert('A revisão não carregou (arquivo genero_texto.js). Recarregue a página e tente de novo.');
+        return;
+    }
     const lista = tlEncontrosParaRevisar();
     if (!lista.length) { alert('Todos os registros de tutoria já foram revisados.'); return; }
     const btn = document.getElementById('btnRevisarGeneroTutoria');
