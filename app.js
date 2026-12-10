@@ -8350,8 +8350,8 @@ function renderTutoria() {
         const htmlTop = `
             <style>
                 .tut-menu { display:grid; gap:10px; margin-bottom:15px; }
-                .tut-menu-grupo { border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; background:#fbfcfe; }
-                .tut-menu-grupo h4 { margin:0 0 8px; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:#5f6b7f; }
+                .tut-menu-grupo { border:1px solid var(--border, #e2e8f0); border-radius:12px; padding:10px 12px; background:var(--surface-2, #fbfcfe); }
+                .tut-menu-grupo h4 { margin:0 0 8px; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:var(--text-3, #5f6b7f); }
                 .tut-menu-grupo .tut-menu-botoes { display:flex; gap:8px; flex-wrap:wrap; }
                 .tut-menu-grupo .btn { margin:0; }
             </style>

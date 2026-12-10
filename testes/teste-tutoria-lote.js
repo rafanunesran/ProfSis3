@@ -364,6 +364,7 @@ const ok = (nome, cond, extra) => { console.log((cond ? '  ok   ' : '  FALHA') +
      && /gênero: INCERTO/.test(r8.pedidos[0]) && !/Ariel|Manuela|Souza/.test(r8.pedidos[0]) && /\[N0\]/.test(r8.pedidos[0]), r8.pedidos.join('\n'));
   ok('texto reescrito sem gênero volta com o primeiro nome e os nomes de volta', r8.e3.resumo === 'Ariel falou de Manuela e se mostrou com mais motivação.', r8.e3.resumo);
   ok('texto anterior guardado; registro certo não mexido, mas marcado como revisado', r8.e1.textoAntesRevisao && /o\(a\)/.test(r8.e1.textoAntesRevisao.resumo) && !r8.e4.textoAntesRevisao && r8.e4.revisaoGenero && r8.e4.resumo === 'Conversamos sobre a rotina. A estudante está bem.');
+  ok('registros revisados ganham carimbo (atualizadoEm) para chegar nos outros aparelhos', !!r8.e1.atualizadoEm && !!r8.e3.atualizadoEm && !!r8.e4.atualizadoEm, JSON.stringify([r8.e1.atualizadoEm, r8.e4.atualizadoEm]));
   ok('histórico da escola atualizado e o botão fica com ✓', r8.shared.length === 1 && r8.shared[0] === r8.e3.resumo && /todos os textos ✓/.test(r8.botaoDepoisTxt), JSON.stringify(r8));
 
   // ===== 9. IA não responde: não marca como revisado e não diz que "estava certo" =====

@@ -463,6 +463,13 @@ function tlGeneroDoTutorado(t) {
     if (anexo) return anexo.dadosBasicos.sexo === 'F' ? 'f' : 'm';
     return typeof generoPeloNome === 'function' ? generoPeloNome(t.nome_estudante) : '';
 }
+// Carimbo de alteração: sem ele, na junção entre aparelhos (unirCamadaPessoal) cada aparelho
+// fica com a própria cópia e o texto revisado não chega no outro.
+function tlCarimbar(r) {
+    if (typeof carimbarRegistro === 'function') return carimbarRegistro(r);
+    if (r && typeof r === 'object') r.atualizadoEm = new Date().toISOString();
+    return r;
+}
 function tlTutoradoPorId(tid) {
     return (data.tutorados || []).find(x => x.id == tid) || null;
 }
@@ -869,8 +876,9 @@ async function tlTrocarGenero(tid) {
     const atual = _tl.generoDe(tid);
     const novo = atual === 'f' ? 'm' : (atual === 'm' ? 'n' : 'f');
     t.genero = novo;
+    tlCarimbar(t);
     const tt = _tl.tutorados.find(x => x.id == tid);
-    if (tt && tt !== t) tt.genero = novo;
+    if (tt && tt !== t) { tt.genero = novo; tlCarimbar(tt); }
     if (typeof persistirDados === 'function') persistirDados();
     const itens = _tl.itens.filter(i => i.tipo !== 'coletivo' && i.tutoradoIds[0] == tid);
     tlRenderPrevia();
@@ -1283,7 +1291,7 @@ async function revisarGeneroTutoria() {
     const motivo = erro ? `a IA não respondeu (${erro})` : 'a IA não reescreveu esses textos';
 
     if (!mudados.length && !pendentes.length) {
-        prontos.forEach(r => { r.e.revisaoGenero = hoje; });
+        prontos.forEach(r => { r.e.revisaoGenero = hoje; tlCarimbar(r.e); });
         await persistirDados(); if (typeof renderTutoria === 'function') renderTutoria();
         alert(`Os ${prontos.length} registro(s) já estavam certos. Nada a mudar.`);
         return;
@@ -1298,12 +1306,13 @@ async function revisarGeneroTutoria() {
         `Exemplo:\nANTES: ${corte(ex.e.resumo)}\nDEPOIS: ${corte(ex.resumo)}` +
         (pendentes.length ? `\n\n${pendentes.length} registro(s) ficam como estão, porque ${motivo}.` : ''))) return;
 
-    prontos.forEach(r => { r.e.revisaoGenero = hoje; });
+    prontos.forEach(r => { r.e.revisaoGenero = hoje; tlCarimbar(r.e); });
     mudados.forEach(r => {
         if (!r.e.textoAntesRevisao) r.e.textoAntesRevisao = { tema: r.e.tema, resumo: r.e.resumo };
         r.e.tema = r.tema;
         r.e.resumo = r.resumo;
         if (!pendentes.includes(r)) r.e.revisaoGenero = hoje;
+        tlCarimbar(r.e);
     });
     await persistirDados();
     await tlEspelharNaEscola(mudados.map(r => r.e));

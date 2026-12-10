@@ -35,7 +35,7 @@ raissa raíssa raquel rayane rayssa rebeca rebecca regina renata rita roberta ro
 sabrina samara samira sara sarah silvia sílvia simone sofia sophia sophie stefany stephany
 stella suelen sueli suzana tainá taina tainara taís tais talita tamires tatiana tayná tayna
 telma thais thaís thalita thayná valentina valeria valéria vanessa vera veronica verônica
-victoria vitoria vitória vivian viviane yasmin yasmim yara yasmine yolanda zoe zoé
+victoria vitoria vitória vivian viviane monique erica érica francisca rebeka emanuella yasmin yasmim yara yasmine yolanda zoe zoé
 `.trim().split(/\s+/));
 
 const GT_MASCULINOS = new Set(`
@@ -61,7 +61,7 @@ wagner walter washington wellington wesley william willian yago yan yuri wallace
 // Nomes usados para os dois (ou que mudam de região para região): nunca adivinhar.
 const GT_AMBIGUOS = new Set(`
 alex ariel darci jaci juraci cris kim sasha sacha andrea andréa eli francis jean dominique valdeci
-deni gabi dani rafa fran jesse jessé ivani ivanei luca noa nicola sam rubi sol
+deni gabi dani muriel rafa fran jesse jessé ivani ivanei luca noa nicola sam rubi sol
 `.trim().split(/\s+/));
 
 function gtNormalizar(s) {
