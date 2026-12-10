@@ -127,6 +127,24 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     out.renomeado = sOk.nome + '|' + sOk.nomeNaSF + '|' + sOk.lancada + '|' + data.notasSFEnviadas['600_4'][0] + '|' + data.notasSFCadastradas['600_4'].join(',')
       + '|' + !!data.controleRodada.fim + '|' + /Nome corrigido na SF: "Pesquisa" → "Seminario"/.test(document.getElementById('controle').innerText)
       + '|' + data.trabalhos.filter(t => t.id_turma === 600).length;
+
+    // Modo "atividades como foram criadas" (sem sugestão): uma coluna por atividade, com o nome,
+    // a nota daqui (vazia fica vazia) e o peso proporcional ao daqui.
+    data.trabalhos.find(t => t.id === 12).peso = 30;
+    await mudarModoNotasSF('cada');
+    out.modoCfg = data.configNotasSalaFuturo && data.configNotasSalaFuturo.divisao;
+    const s5 = situacaoNotasTurma(500, 4).colunas.map(c => c.nome + ':' + c.cadastrada);
+    out.cada = s5.join(',');
+    out.notasBruno = comTurmaControle(500, 4, () => JSON.stringify(sugestaoSalaFuturoDoEstudante(data.estudantes[1], trabalhosPlanilhaTrabalhos()).notas));
+    out.copia = comTurmaControle(500, 4, () => textoNotasSugestaoSalaFuturo(1));
+    out.renomeiaNoModo = comTurmaControle(500, 4, () => renomeacoesSF(500, 4, gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos())).length);
+    data.mediasSalaFuturo['500_4'] = { em: Date.now(), colunas: [ { nome:'Tarefa SP', peso:20 } ] };
+    data.notasSFCadastradas['500_4'] = [];
+    const xc = _pedidoCadastroControle(data.turmas[0], 4, 'rx');
+    out.cadCada = xc && xc.pedido.atividades.map(a => a.nome + '=' + a.peso).join(',') + '|' + xc.pedido.pesoProporcional + '|' + JSON.stringify(xc.pedido.atividades[1].notas.map(n => n.nota))
+      + '|' + JSON.stringify(data.notasSFEnviadas['500_4_cada']);
+    await mudarModoNotasSF('sugestao');
+    out.volta = !data.configNotasSalaFuturo || data.configNotasSalaFuturo.divisao !== 'cada';
     return out;
   });
 
@@ -152,5 +170,8 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.nomeErrado === 'Seminario|Pesquisa|true|true', 'nome errado na SF: mostra o nome certo e o de lá: ' + r.nomeErrado);
   ok(JSON.stringify(r.pedRen) === '["renomear:[{\\"k\\":0,\\"de\\":\\"Pesquisa\\",\\"para\\":\\"Seminario\\"}]"]', 'pede ao robô só para renomear (sem cadastrar outra): ' + r.pedRen);
   ok(r.renomeado === 'Seminario|null|true|Seminario|Seminario|true|true|1', 'depois de renomear: coluna pelo nome novo, lançada, rodada fechada, sem atividade 🏫 duplicada: ' + r.renomeado);
+  ok(r.modoCfg === 'cada' && r.cada === 'Prova:true,Caderno:true' && r.notasBruno === '[5,null]' && r.copia === '6\n', 'modo "como foram criadas": uma coluna por atividade, nota daqui (vazia fica vazia): ' + r.cada + ' ' + r.notasBruno + ' ' + JSON.stringify(r.copia));
+  ok(r.renomeiaNoModo === 0, 'no modo "como foram criadas" não renomeia por posição');
+  ok(r.cadCada === 'Prova=20,Caderno=60|true|["6"]|["Prova","Caderno"]' && r.volta, 'cadastro no modo "como foram criadas": peso proporcional ao daqui no que sobra (80 → 20/60), só notas dadas: ' + r.cadCada);
   await b.close();
 })();

@@ -5386,8 +5386,25 @@ function configNotasSalaFuturo(cfgBruta) {
     if (!isNaN(min) && min >= 0 && min <= 10) o.minimo = min;
     if (!isNaN(max) && max >= 0 && max <= 10) o.maximo = max;
     if (o.minimo > o.maximo) { o.minimo = CONFIG_NOTAS_SF_PADRAO.minimo; o.maximo = CONFIG_NOTAS_SF_PADRAO.maximo; }
-    if (c.divisao === 'escolher') o.divisao = 'escolher';
+    if (c.divisao === 'escolher' || c.divisao === 'cada') o.divisao = c.divisao;
     return o;
+}
+
+// Modo "como estão": cada atividade com peso vira uma coluna, com o nome, o peso e as notas
+// dadas no EdiProf (sem a sugestão de N notas). Vale para a sugestão, o robô e o Controle.
+function modoAtividadesSF(cfg) {
+    return (cfg || configNotasSalaFuturo()).divisao === 'cada';
+}
+
+// Nomes que o EdiProf cadastrou na Sala do Futuro, por posição de coluna. Só valem no modo da
+// sugestão (no modo "como estão" a coluna é a própria atividade, achada pelo nome). No modo
+// "como estão" a lista fica em outra chave, só para a leitura não trazer de volta essas colunas.
+function enviadasSFPos(turmaId, bim) {
+    if (modoAtividadesSF()) return [];
+    return ((data.notasSFEnviadas || {})[`${turmaId}_${bim}`]) || [];
+}
+function chaveEnviadasSF(turmaId, bim) {
+    return `${turmaId}_${bim}` + (modoAtividadesSF() ? '_cada' : '');
 }
 
 function configNotasSalaFuturoEhPadrao(cfg) {
@@ -5404,6 +5421,7 @@ function arredondarNotaSF(x, modo) {
 
 // Nota com vírgula e sem zeros sobrando: 7 → "7", 7.5 → "7,5".
 function formatarNotaSF(n) {
+    if (n === null || n === undefined || n === '' || isNaN(n)) return '';
     return String(Math.round(n * 100) / 100).replace('.', ',');
 }
 
@@ -5463,6 +5481,7 @@ function sugestaoSalaFuturoDoEstudante(e, trabalhos) {
     trabalhos = trabalhos.filter(t => !t.origemSalaFuturo);
     const notas = data.notas || [];
     const cfg = configNotasSalaFuturo();
+    if (cfg.divisao === 'cada') return notasComoEstaoSF(e, trabalhos, cfg);
     // A coluna de cada atividade vem da mesma divisão que dá nome às colunas.
     const colunaDe = {};
     gruposTrabalhosSalaFuturo(trabalhos, cfg).forEach((g, k) => g.forEach(t => { colunaDe[t.id] = k; }));
@@ -5472,6 +5491,40 @@ function sugestaoSalaFuturoDoEstudante(e, trabalhos) {
         return { valor: isNaN(parsed) ? 0 : parsed, peso: parseFloat(t.peso) || 0, coluna: colunaDe[t.id] };
     });
     return sugerirNotasSalaFuturo(itens, cfg);
+}
+
+// Modo "como estão": a nota de cada coluna é a nota da atividade no EdiProf (vazia fica vazia).
+// A média e a "Média SF" seguem a conta de sempre (sem nota conta 0).
+function notasComoEstaoSF(e, trabalhos, cfg) {
+    const grupos = gruposTrabalhosSalaFuturo(trabalhos, cfg);
+    if (!grupos.length) return null;
+    const notasDb = data.notas || [];
+    let soma = 0, somaPesos = 0;
+    const notas = grupos.map(([t]) => {
+        const valor = valorNotaTrabalho(t, e.id, notasDb.find(n => n.id_trabalho == t.id && n.id_estudante == e.id));
+        const v = parseFloat(String(valor).replace(',', '.'));
+        const peso = parseFloat(t.peso) || 0;
+        soma += (isNaN(v) ? 0 : v) * peso; somaPesos += peso;
+        return isNaN(v) ? null : Math.round(v * 100) / 100;
+    });
+    const media = somaPesos > 0 ? soma / somaPesos : 0;
+    const p = cfg.passo;
+    const alvoU = Math.min(Math.floor(cfg.maximo / p + 1e-9), Math.max(Math.ceil(cfg.minimo / p - 1e-9), arredondarNotaSF(media / p, cfg.arredondar)));
+    return { notas, media, alvo: Math.round(alvoU * p * 100) / 100, comoEstao: true };
+}
+
+// Pesos das colunas cadastradas na Sala do Futuro (que não deixa passar de 100%): no modo da
+// sugestão, partes iguais do que sobra; no modo "como estão", o que sobra dividido na
+// proporção dos pesos das atividades no EdiProf.
+function pesosColunasSF(grupos, sobra) {
+    if (!modoAtividadesSF()) return pesosIguaisSF(grupos.length, sobra);
+    const base = grupos.map(g => g.reduce((a, t) => a + (parseFloat(t.peso) || 0), 0));
+    const total = base.reduce((a, x) => a + x, 0) || 1;
+    const brutos = base.map(x => x * sobra / total);
+    const out = brutos.map(Math.floor);
+    let resto = Math.round(sobra - out.reduce((a, x) => a + x, 0));
+    brutos.map((x, i) => ({ i, f: x - Math.floor(x) })).sort((a, b) => b.f - a.f).forEach(({ i }) => { if (resto > 0) { out[i]++; resto--; } });
+    return out.map(x => Math.max(1, x));
 }
 
 // --- COPIAR NOTAS DE UMA COLUNA ---
@@ -5542,6 +5595,7 @@ function gruposTrabalhosSalaFuturo(trabalhos, cfgBruta) {
     const cfg = cfgBruta && cfgBruta.colunas ? cfgBruta : configNotasSalaFuturo();
     const n = cfg.colunas;
     const comPeso = trabalhos.filter(t => (parseFloat(t.peso) || 0) > 0 && !t.origemSalaFuturo);
+    if (cfg.divisao === 'cada') return comPeso.map(t => [t]);
     const grupos = Array.from({ length: n }, () => []);
     const escolhidaDe = t => {
         const k = parseInt(t.colunaSalaFuturo);
@@ -5577,6 +5631,10 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
     const cfg = configNotasSalaFuturo();
     const botaoRegras = `<div class="no-print" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 8px;">
             <span style="font-size:12px; color:#3d4759;">${configNotasSalaFuturoEhPadrao(cfg) ? 'Regras: padrão do EdiProf.' : '<strong>Regras suas:</strong> ' + escapeHtmlColar(resumoConfigNotasSalaFuturo(cfg)) + '.'}</span>
+            <select class="no-print" onchange="mudarModoNotasSF(this.value)" title="O que vai para a Sala do Futuro (robô, Copiar e Controle)" style="width:auto; margin:0; font-size:12px; padding:2px 6px;">
+                <option value="sugestao" ${cfg.divisao !== 'cada' ? 'selected' : ''}>Lançar: sugestão (${cfg.colunas} ${cfg.colunas === 1 ? 'nota' : 'notas'})</option>
+                <option value="cada" ${cfg.divisao === 'cada' ? 'selected' : ''}>Lançar: atividades como foram criadas</option>
+            </select>
             <button type="button" id="btnRegrasSalaFuturo" class="btn btn-xs btn-secondary" onclick="abrirConfigNotasSalaFuturo()" title="Escolher quantas notas, o arredondamento, o tipo de nota e como as atividades se dividem">⚙ Ajustar regras</button>
         </div>`;
     const robo = painelRoboNotasSF();
@@ -5593,7 +5651,7 @@ function renderSugestaoSalaFuturo(estudantes, trabalhos) {
             ? sug.notas.map((n, k) => `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold;${lancadas[k] ? ' opacity:0.5;' : ''}">${formatarNotaSF(n)}</td>`).join('')
               + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#5f6b7f;">${sug.media.toFixed(2).replace('.', ',')}</td>`
               + `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; font-weight:bold; color:${sug.alvo < 5 ? '#e53e3e' : '#2563c9'};">${formatarNotaSF(sug.alvo)}</td>`
-            : `<td colspan="${cfg.colunas + 2}" style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#7a869a;">-</td>`;
+            : `<td colspan="${grupos.length + 2}" style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#7a869a;">-</td>`;
         const celulaMediaSF = mediasSF ? `<td style="text-align:center; border:1px solid #e3e8ef; padding:6px; color:#6b46c1;">${mediasSF.porEstudante[String(e.id)] != null ? mediasSF.porEstudante[String(e.id)].toFixed(1).replace('.', ',') : '-'}</td>` : '';
         return `<tr data-nome="${escapeHtmlColar(e.nome_completo)}"><td style="border:1px solid #e3e8ef; padding:6px 10px; font-weight:bold;">${escapeHtmlColar(e.nome_completo)}</td>${celulas}${celulaMediaSF}</tr>`;
     }).join('');
@@ -5721,14 +5779,14 @@ function pedirLancamentoNotasSF() {
     const ocupado = trabalhos.filter(t => t.origemSalaFuturo).reduce((acc, t) => acc + (parseFloat(t.peso) || 0), 0);
     const sobra = 100 - ocupado;
     if (sobra < grupos.length) return alert(`As atividades que já estão na Sala do Futuro (🏫) somam ${ocupado}% de peso. Não sobra peso para mais ${grupos.length} atividade(s): a Sala do Futuro não deixa passar de 100%. Diminua algum peso lá, traga as notas de novo e tente outra vez.`);
-    const pesos = pesosIguaisSF(grupos.length, sobra);
+    const pesos = pesosColunasSF(grupos, sobra);
     const atividades = grupos.map((g, k) => ({ nome: nomeAtividadeSF(g, k), tipo: 'Atividade', peso: pesos[k], notas: [] }));
     let comNota = 0;
     estudantesPlanilhaTrabalhos().forEach(e => {
         const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
         if (!sug) return;
         comNota++;
-        sug.notas.forEach((n, k) => atividades[k].notas.push({ nome: e.nome_completo, nota: String(n) }));
+        sug.notas.forEach((n, k) => { if (n !== null) atividades[k].notas.push({ nome: e.nome_completo, nota: String(n) }); });
     });
     if (!comNota) return alert('Nenhum estudante tem nota para lançar.');
     const lista = atividades.map(a => `• "${a.nome}" (Atividade, peso ${a.peso}%)`).join('\n')
@@ -5739,12 +5797,15 @@ function pedirLancamentoNotasSF() {
     const renomear = renomeacoesSF(turma.id, bim, grupos);
     if (renomear.length) _enviarPedidoNotasSF(pedidoRenomearSF(turma, bim, renomear));
     if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
-    data.notasSFEnviadas[`${turma.id}_${bim}`] = atividades.map(a => a.nome);
+    const chaveEnv = chaveEnviadasSF(turma.id, bim);
+    data.notasSFEnviadas[chaveEnv] = modoAtividadesSF()
+        ? Array.from(new Set([...(data.notasSFEnviadas[chaveEnv] || []), ...atividades.map(a => a.nome)]))
+        : atividades.map(a => a.nome);
     persistirDados();
     if (_enviarPedidoNotasSF({
         id: `notas_lancar_${turma.id}_${bim}_${Date.now()}`, tipo: 'lancar', data: _diaUtilRoboNotas(),
         turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '', bimestre: bim,
-        atividades, idsColunas: grupos.map(g => g.map(t => t.id))
+        atividades, idsColunas: grupos.map(g => g.map(t => t.id)), pesoProporcional: modoAtividadesSF()
     })) alert('Pronto: o robô começou a cadastrar as atividades (veja a notificação). Depois é só digitar as notas sugeridas na Sala do Futuro e marcar a caixa da coluna aqui.');
 }
 
@@ -5764,7 +5825,7 @@ function importarNotasSalaFuturo(pedido, tabela) {
     const turma = (data.turmas || []).find(t => String(t.id) === turmaId);
     const r = { criadas: 0, preenchidas: 0, mantidas: 0, semEstudante: 0, ignoradas: 0 };
     if (!turma || !tabela || !Array.isArray(tabela.colunas)) return r;
-    const enviadas = (((data.notasSFEnviadas || {})[`${turmaId}_${bim}`]) || []).map(_normRobo);
+    const enviadas = [...(((data.notasSFEnviadas || {})[`${turmaId}_${bim}`]) || []), ...(((data.notasSFEnviadas || {})[`${turmaId}_${bim}_cada`]) || [])].map(_normRobo);
     const porNome = {};
     (data.estudantes || []).filter(e => String(e.id_turma) === turmaId && estudanteAtivo(e)).forEach(e => { porNome[_normRobo(e.nome_completo)] = e; });
     if (!data.trabalhos) data.trabalhos = [];
@@ -5829,7 +5890,8 @@ let _timerNotasSF = null;
 // antigo apareceu na última leitura da Sala do Futuro.
 function renomeacoesSF(turmaId, bim, grupos) {
     const chave = `${turmaId}_${bim}`;
-    const enviadas = (data.notasSFEnviadas || {})[chave] || [];
+    // No modo "como estão" a posição das colunas muda quando entra atividade nova: não renomeia.
+    const enviadas = enviadasSFPos(turmaId, bim);
     const limpar = x => _normRobo(String(x || '').replace(/…$/, ''));
     const igual = (a, b) => a === b || (Math.min(a.length, b.length) >= 10 && (a.startsWith(b) || b.startsWith(a)));
     const lidas = (((data.mediasSalaFuturo || {})[chave] || {}).colunas || []).map(c => c && c.nome).filter(Boolean).map(limpar);
@@ -5876,7 +5938,7 @@ function aplicarRenomeacaoSF(p, res) {
 function colunaCadastradaSF(turmaId, bim, grupo, k) {
     const chave = `${turmaId}_${bim}`;
     const limpar = x => _normRobo(String(x || '').replace(/…$/, ''));
-    const meus = [((data.notasSFEnviadas || {})[chave] || [])[k], nomeAtividadeSF(grupo, k)].filter(Boolean).map(limpar);
+    const meus = [enviadasSFPos(turmaId, bim)[k], nomeAtividadeSF(grupo, k)].filter(Boolean).map(limpar);
     const la = [...((data.notasSFCadastradas || {})[chave] || []), ...((((data.mediasSalaFuturo || {})[chave] || {}).colunas || []).map(c => c && c.nome))]
         .filter(Boolean).map(limpar);
     const igual = (a, b) => a === b || (Math.min(a.length, b.length) >= 10 && (a.startsWith(b) || b.startsWith(a)));
@@ -5970,7 +6032,7 @@ function abrirDigitarNotasSF(coluna) {
     if (!turma) return;
     const bim = currentBimestreTrabalhos;
     const grupos = gruposTrabalhosSalaFuturo(trabalhosPlanilhaTrabalhos());
-    const nomeAtiv = (((data.notasSFEnviadas || {})[`${turma.id}_${bim}`]) || [])[coluna] || nomeAtividadeSF(grupos[coluna] || [], coluna);
+    const nomeAtiv = enviadasSFPos(turma.id, bim)[coluna] || nomeAtividadeSF(grupos[coluna] || [], coluna);
     const r = itensDigitarNotasSF(coluna, turma.id, bim);
     if (!r.naOrdemSF && !confirm('O painel vai em ordem alfabética: a ordem da lista da Sala do Futuro ainda não foi lida nesta turma (use "🤖 Trazer notas da Sala do Futuro" uma vez para ela vir com o nº de cada aluno).\n\nAbrir assim mesmo?')) return;
     const nomeTurma = `${turma.nome || turma.ano_serie || ''} ${turma.disciplina || ''}`.trim();
@@ -6003,6 +6065,7 @@ const NUMEROS_EXTENSO_SF = ['', 'Uma', 'Duas', 'Três', 'Quatro', 'Cinco', 'Seis
 
 // "Três notas inteiras cuja média é a média do bimestre arredondada para cima." (o texto de sempre)
 function frasePrincipalNotasSalaFuturo(cfg) {
+    if (cfg.divisao === 'cada') return 'Cada atividade com peso vai como foi criada: o mesmo nome, as notas dadas aqui e o peso proporcional ao daqui (a Sala do Futuro não passa de 100%).';
     const um = cfg.colunas === 1;
     const tipo = cfg.passo === 1 ? (um ? 'inteira' : 'inteiras') : cfg.passo === 0.5 ? 'com meio ponto' : 'com uma casa decimal';
     const faixa = (cfg.minimo !== 0 || cfg.maximo !== 10) ? ` entre ${formatarNotaSF(cfg.minimo)} e ${formatarNotaSF(cfg.maximo)}` : '';
@@ -6017,6 +6080,7 @@ function resumoConfigNotasSalaFuturo(cfg) {
         'média ' + ARREDONDAR_NOTAS_SF[cfg.arredondar].toLowerCase()];
     if (cfg.minimo !== 0 || cfg.maximo !== 10) partes.push(`de ${formatarNotaSF(cfg.minimo)} a ${formatarNotaSF(cfg.maximo)}`);
     if (cfg.divisao === 'escolher') partes.push('colunas escolhidas por você');
+    if (cfg.divisao === 'cada') return 'sem sugestão, cada atividade como foi criada (nome, peso e notas do EdiProf)';
     return partes.join(', ');
 }
 
@@ -6042,6 +6106,9 @@ function htmlColunasAtividadesSalaFuturo(n) {
 function atualizarColunasCfgSalaFuturo() {
     const n = parseInt(document.getElementById('cfgSfColunas').value) || 3;
     const escolher = document.getElementById('cfgSfDivisao').value === 'escolher';
+    const cada = document.getElementById('cfgSfDivisao').value === 'cada';
+    const labelColunas = document.getElementById('cfgSfColunas').closest('label');
+    if (labelColunas) labelColunas.style.display = cada ? 'none' : '';
     const caixa = document.getElementById('cfgSfListaAtividades');
     // guarda o que já foi escolhido na tela antes de redesenhar
     document.querySelectorAll('.cfgSfColunaAtividade').forEach(sel => {
@@ -6089,6 +6156,7 @@ function abrirConfigNotasSalaFuturo() {
             <select id="cfgSfDivisao" onchange="atualizarColunasCfgSalaFuturo()">
                 <option value="ordem" ${cfg.divisao === 'ordem' ? 'selected' : ''}>Automático, na ordem da planilha</option>
                 <option value="escolher" ${cfg.divisao === 'escolher' ? 'selected' : ''}>Eu escolho a coluna de cada atividade</option>
+                <option value="cada" ${cfg.divisao === 'cada' ? 'selected' : ''}>Sem sugestão: cada atividade como foi criada (nome, peso e notas)</option>
             </select>
         </label>
         <div id="cfgSfListaAtividades" style="display:none;"></div>
@@ -6134,6 +6202,18 @@ async function salvarConfigNotasSalaFuturo() {
     else data.configNotasSalaFuturo = nova;
     closeModal('modalNovoTrabalho');
     renderTrabalhos();
+    await persistirDados();
+}
+
+// Troca rápida, no painel da sugestão: sugestão de N notas x atividades como foram criadas.
+async function mudarModoNotasSF(modo) {
+    const atual = configNotasSalaFuturo();
+    const usaEscolha = (data.trabalhos || []).some(t => t.colunaSalaFuturo !== undefined && t.colunaSalaFuturo !== null);
+    const nova = configNotasSalaFuturo(Object.assign({}, atual, { divisao: modo === 'cada' ? 'cada' : (usaEscolha ? 'escolher' : 'ordem') }));
+    if (configNotasSalaFuturoEhPadrao(nova)) delete data.configNotasSalaFuturo;
+    else data.configNotasSalaFuturo = nova;
+    renderTrabalhos();
+    if (typeof rerenderControle === 'function') rerenderControle();
     await persistirDados();
 }
 

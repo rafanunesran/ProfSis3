@@ -132,7 +132,7 @@ function situacaoNotasTurma(turmaId, bim) {
         const grupos = gruposTrabalhosSalaFuturo(trabalhos);
         const chave = `${turmaId}_${bim}`;
         const lidas = ((data.mediasSalaFuturo || {})[chave]) || null;
-        const enviadas = (data.notasSFEnviadas || {})[chave] || [];
+        const enviadas = enviadasSFPos(turmaId, bim);
         const colunas = [];
         // Coluna cadastrada lá com um nome que não é mais o certo ("Atividade 2" em vez de
         // "P.D"): mostra o nome certo e o nome que está na Sala do Futuro; a checagem corrige.
@@ -264,21 +264,24 @@ function _pedidoCadastroControle(turma, bim, rodadaId) {
             : trabalhos.filter(t => t.origemSalaFuturo).reduce((a, t) => a + (parseFloat(t.peso) || 0), 0);
         const sobra = 100 - ocupado;
         if (sobra < faltam.length) return { erro: `as atividades que já estão na Sala do Futuro somam ${ocupado}% de peso e não sobra peso para mais ${faltam.length}.` };
-        const pesos = pesosIguaisSF(faltam.length, sobra);
+        const pesos = pesosColunasSF(faltam.map(k => grupos[k]), sobra);
         const atividades = faltam.map((k, i) => ({ nome: nomeAtividadeSF(grupos[k], k), tipo: 'Atividade', peso: pesos[i], notas: [] }));
         estudantesPlanilhaTrabalhos().forEach(e => {
             const sug = sugestaoSalaFuturoDoEstudante(e, trabalhos);
-            if (sug) faltam.forEach((k, i) => atividades[i].notas.push({ nome: e.nome_completo, nota: String(sug.notas[k]) }));
+            if (sug) faltam.forEach((k, i) => { if (sug.notas[k] !== null) atividades[i].notas.push({ nome: e.nome_completo, nota: String(sug.notas[k]) }); });
         });
         if (!data.notasSFEnviadas) data.notasSFEnviadas = {};
-        const enviadas = (data.notasSFEnviadas[chave] || []).slice();
-        faltam.forEach((k, i) => { enviadas[k] = atividades[i].nome; });
-        data.notasSFEnviadas[chave] = enviadas;
+        const chaveEnv = chaveEnviadasSF(turma.id, bim);
+        const enviadas = (data.notasSFEnviadas[chaveEnv] || []).slice();
+        if (modoAtividadesSF()) atividades.forEach(a => { if (!enviadas.includes(a.nome)) enviadas.push(a.nome); });
+        else faltam.forEach((k, i) => { enviadas[k] = atividades[i].nome; });
+        data.notasSFEnviadas[chaveEnv] = enviadas;
         return {
             pedido: {
                 id: `notas_lancar_${turma.id}_${bim}_${Date.now()}`, tipo: 'lancar', controle: rodadaId,
                 data: _diaUtilRoboNotas(), turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '',
-                disciplina: turma.disciplina || '', bimestre: bim, atividades, idsColunas: faltam.map(k => grupos[k].map(t => t.id))
+                disciplina: turma.disciplina || '', bimestre: bim, atividades, idsColunas: faltam.map(k => grupos[k].map(t => t.id)),
+                pesoProporcional: modoAtividadesSF()
             }
         };
     });

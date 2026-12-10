@@ -722,8 +722,20 @@
                 var base = Math.floor(sobra / faltam.length), resto = Math.round(sobra - base * faltam.length);
                 s.pesos = {};
                 faltam.forEach(function (i, n) { s.pesos[i] = base + (n < resto ? 1 : 0); });
+                // Modo "como estão" (atividades do EdiProf, sem sugestão): o que sobra vai na
+                // proporção dos pesos pedidos, não em partes iguais.
+                var pedidos = faltam.map(function (i) { return parseFloat(ativs[i].peso) || 0; });
+                var somaPed = pedidos.reduce(function (a, x) { return a + x; }, 0);
+                if (j.pesoProporcional && somaPed > 0) {
+                    var brutos = pedidos.map(function (x) { return x * Math.floor(sobra) / somaPed; });
+                    var inteiros = brutos.map(Math.floor);
+                    var falta = Math.floor(sobra) - inteiros.reduce(function (a, x) { return a + x; }, 0);
+                    brutos.map(function (x, n) { return { n: n, f: x - Math.floor(x) }; }).sort(function (a, b) { return b.f - a.f; })
+                        .forEach(function (o) { if (falta > 0) { inteiros[o.n]++; falta--; } });
+                    faltam.forEach(function (i, n) { s.pesos[i] = Math.max(1, inteiros[n]); });
+                }
                 s.fase = 'cadastrar'; s.fila = faltam; s.pos = 0; s.abriuCad = false;
-                log(rot + ': já há ' + ocupado + '% de peso na Sala do Futuro; vou cadastrar ' + faltam.length + ' atividade(s) dividindo ' + sobra + '%: ' + faltam.map(function (i) { return ativs[i].nome + ' (' + s.pesos[i] + '%)'; }).join(', '));
+                log(rot + ': já há ' + ocupado + '% de peso na Sala do Futuro; vou cadastrar ' + faltam.length + ' atividade(s) dividindo ' + sobra + '%' + (j.pesoProporcional ? ' na proporção dos pesos do EdiProf' : '') + ': ' + faltam.map(function (i) { return ativs[i].nome + ' (' + s.pesos[i] + '%)'; }).join(', '));
                 irParaHome();
                 return 'andando';
             }

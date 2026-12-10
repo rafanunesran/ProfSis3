@@ -118,5 +118,13 @@ const roboApp = `window.RoboApp={
   const pd = ren.db.atv[1].find(a => a.nome === 'P.D');
   ok(pd && pd.peso === '28' && nomes.includes('Prova') && nomes.length === 4, 'renomear: peso e outras atividades intactos; não renomeia quando o nome certo já existe');
   ok(ren.res && ren.res.renomeadas.length === 1 && ren.res.naoAchadas.length === 1 && ren.res.jaCertas.length === 1 && ren.res.tabela.colunas.some(c => c.nome === 'P.D'), 'renomear: resultado separa corrigidas / não achadas / já certas e traz a tabela nova');
+  // Modo "atividades como foram criadas": peso proporcional ao do EdiProf no que sobra.
+  await pg.evaluate(() => { localStorage.setItem('pedidos', JSON.stringify([{ id: 'P1', tipo: 'lancar', data: '2026-12-08', turmaId: '8', turma: '8º C', disciplina: 'Arte', bimestre: 4, pesoProporcional: true,
+    atividades: [{ nome: 'Caderno', tipo: 'Atividade', peso: 10, notas: [] }, { nome: 'Prova bimestral', tipo: 'Atividade', peso: 30, notas: [] }] }])); });
+  await pg.goto(ORIG + '/diario-classe__home');
+  for (let i = 0; i < 160; i++) { await pg.waitForTimeout(500); const f = await pg.evaluate(() => JSON.parse(localStorage.getItem('res') || '{}').P1).catch(() => null); if (f) break; }
+  const prop = await pg.evaluate(() => JSON.parse(localStorage.getItem('sfdb')).atv[0]);
+  console.log('PROP', JSON.stringify(prop));
+  ok(prop && prop.length === 2 && prop[0].nome === 'Caderno' && prop[0].peso === '25' && prop[1].peso === '75', 'cadastro "como foram criadas": 100% na proporção 10/30 → 25/75');
   await b.close();
 })();
