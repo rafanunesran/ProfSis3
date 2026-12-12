@@ -19,6 +19,37 @@ class AppBridge(private val activity: Activity) {
     @JavascriptInterface
     fun versao(): String = BuildConfig.VERSION_NAME
 
+    /**
+     * A WebView não baixa arquivo gerado no site (blob:). O site manda o PDF em base64
+     * (etiquetas de entrega) e o app abre no leitor de PDF do aparelho, de onde dá para
+     * imprimir ou compartilhar.
+     */
+    @JavascriptInterface
+    fun abrirPdf(base64: String, nome: String) {
+        try {
+            val pasta = java.io.File(activity.cacheDir, "pdf").apply { mkdirs() }
+            val seguro = nome.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "arquivo.pdf" }
+            val arquivo = java.io.File(pasta, seguro)
+            arquivo.writeBytes(android.util.Base64.decode(base64, android.util.Base64.DEFAULT))
+            val uri = androidx.core.content.FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", arquivo)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.runOnUiThread {
+                try {
+                    activity.startActivity(Intent.createChooser(intent, "Abrir PDF"))
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(activity, "Nenhum leitor de PDF instalado.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        } catch (e: Exception) {
+            activity.runOnUiThread {
+                android.widget.Toast.makeText(activity, "Não consegui abrir o PDF: " + e.message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     @JavascriptInterface
     fun verificarAtualizacao() {
         activity.runOnUiThread { UpdateChecker.checkForUpdate(activity, manual = true) }

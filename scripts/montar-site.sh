@@ -25,6 +25,7 @@ cp video_operacoes.js video.js _site/
 cp montagem_operacoes.js montagem.js _site/
 cp quiz_operacoes.js quiz.js jogar.html _site/
 cp importar_notas_operacoes.js importar_notas.js _site/
+cp entregas_operacoes.js entregas.js entregas_worker.js _site/
 cp atelie_operacoes.js atelie.js _site/
 cp equipamentos_operacoes.js equipamentos.js equipamento.html _site/
 cp tutoriais.js controle.js controle_pente.js mudanca_endereco.js avisos_ia.js mapao.js genero_texto.js tutoria_lote.js _site/

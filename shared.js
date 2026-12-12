@@ -224,6 +224,7 @@ const CAMPOS_PESSOAIS = [
     'estudantes',              // nome completo, situação
     'presencas', 'atrasos',    // frequência por estudante
     'trabalhos', 'notas', 'compensacoes',
+    'entregas',                // entregas lidas pelas etiquetas (id do estudante, nota)
     'tutorados',               // inclui os Anexos III/IV inteiros (t.anexoPaee, t.anexosIV)
     'encontros', 'agendamentos', // tutoria: relato e agenda por estudante
     'ocorrencias',             // relato + ids_estudantes
