@@ -9,7 +9,11 @@
 //    Web Worker (entregas_worker.js) lê as fotos em segundo plano, uma por vez, sem
 //    travar a tela: acha cada etiqueta, lê a bolinha pintada, marca a entrega e lança
 //    a nota. O que não der para ler vai para a Revisão, com o recorte da etiqueta.
-//    As fotos ficam só neste aparelho (IndexedDB) e são apagadas depois de lidas.
+//    As fotos ficam só neste aparelho (IndexedDB). Depois de lidas, cada folha (frente e
+//    verso) fica ARQUIVADA, endireitada pelos 4 marcadores de canto, ligada à entrega;
+//    entra no PDF do aluno. Não vão para a nuvem (dado pessoal, e pesado).
+// 3) "📷 Fotografar entregas" (atalho na tela inicial): foto → mais fotos da mesma folha
+//    (verso) → Próxima folha. Cada folha é um grupo, então frente e verso não se misturam.
 //
 // Onde grava:
 //    pesquisa    -> data.notas (nota da atividade), como se digitada na planilha
@@ -34,11 +38,13 @@ let _entDbConexao = null;
 function _entDb() {
     if (_entDbConexao) return _entDbConexao;
     _entDbConexao = new Promise((ok, falha) => {
-        const req = indexedDB.open('ediprof_entregas', 1);
+        const req = indexedDB.open('ediprof_entregas', 2);
         req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains('fotos')) db.createObjectStore('fotos', { keyPath: 'id' });
             if (!db.objectStoreNames.contains('revisao')) db.createObjectStore('revisao', { keyPath: 'id' });
+            // Fotos das folhas lidas, guardadas como evidência (endireitadas, ~200 KB por página).
+            if (!db.objectStoreNames.contains('arquivo')) db.createObjectStore('arquivo', { keyPath: 'id' });
         };
         req.onsuccess = () => ok(req.result);
         req.onerror = () => { _entDbConexao = null; falha(req.error); };
@@ -122,7 +128,7 @@ async function renderEntregas() {
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
             ${abaBtn('imprimir', '🖨️ Imprimir etiquetas')}
             ${abaBtn('fotos', '📷 Fotos e revisão' + (revisao.length ? ` (${revisao.length})` : ''))}
-            ${abaBtn('pendencias', '📋 Quem falta entregar')}
+            ${abaBtn('pendencias', '📋 Pendências e relatório')}
         </div>
         <div id="entCorpo">${corpo}</div>`;
 }
@@ -276,10 +282,11 @@ function _entHtmlFotos(revisao) {
     const ultimo = st.resumo ? `<div style="background:#f0fff4; border:1px solid #c6f6d5; border-radius:6px; padding:8px; font-size:13px; margin-bottom:10px;">${st.resumo}</div>` : '';
     const itens = revisao.sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm))).map(r => _entHtmlItemRevisao(r)).join('');
     return `
-        <label class="btn btn-primary" style="display:inline-block; cursor:pointer;">📷 Enviar fotos das entregas
+        <button class="btn btn-primary" onclick="abrirFotografarEntregas()">📷 Fotografar folhas</button>
+        <label class="btn btn-secondary" style="display:inline-block; cursor:pointer;">🖼️ Enviar da galeria (1 foto por folha)
             <input type="file" accept="image/*" multiple style="display:none;" onchange="entregasEnviarFotos(this.files); this.value='';"></label>
-        <p style="font-size:12px; color:#5f6b7f; margin:6px 0 10px;">Fotografe as folhas do jeito que der (uma ou várias por foto, de qualquer lado) e envie todas juntas.
-        O EdiProf acha as etiquetas, lê a bolinha pintada, marca a entrega e lança a nota. As fotos não saem deste aparelho e são apagadas depois de lidas.</p>
+        <p style="font-size:12px; color:#5f6b7f; margin:6px 0 10px;">Em "Fotografar folhas", tire a foto da frente, a do verso (se tiver) e toque em <strong>Próxima folha</strong>.
+        O EdiProf acha a etiqueta, lê a bolinha pintada, marca a entrega, lança a nota e arquiva a folha endireitada (para o PDF do aluno). As fotos ficam só neste aparelho.</p>
         ${andamento}${ultimo}
         <h4 style="margin:12px 0 6px;">Para revisar ${revisao.length ? `(${revisao.length})` : ''}</h4>
         ${itens || '<p class="empty-state" style="margin:0;">Nada para revisar.</p>'}`;
@@ -328,7 +335,7 @@ function _entDescreverAlvo(d) {
 async function entregasResolverRevisao(id, valor) {
     const r = (await _entTodos('revisao')).find(x => x.id === id);
     if (!r) return;
-    const res = _entAplicar(r.codigo, valor, 'revisao');
+    const res = _entAplicar(r.codigo, valor, 'revisao', r.arquivo);
     if (res.ok) {
         await _entApagar('revisao', id);
         await persistirDados();
@@ -377,14 +384,22 @@ function _entHtmlPendencias() {
         blocos.push(`<div style="margin-bottom:12px;"><strong>⚠️ Redações de advertência entregues</strong>
             <div style="font-size:13px; margin-top:4px;">${adv.map(x => `${_entEsc((_entEstudante(x.id_estudante) || {}).nome_completo || '?')} (${_entDataCurta(x.data)})`).join(', ')}</div></div>`);
     }
-    return blocos.join('') || '<p class="empty-state">Nenhuma entrega lida por foto nesta turma ainda, e nenhuma compensação pendente.</p>';
+    const rel = `<div style="background:#f6f8fb; border:1px solid #e3e8ef; border-radius:8px; padding:10px; margin-bottom:14px;">
+        <strong>📄 Relatório do aluno (PDF)</strong>
+        <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">
+            <select id="entRelAluno" style="flex:1; min-width:200px;">${ests.map(e => `<option value="${_entEsc(e.id)}">${_entEsc(e.nome_completo)}</option>`).join('')}</select>
+            <button class="btn btn-primary btn-sm" onclick="entregasPdfAluno(document.getElementById('entRelAluno').value, this)">Gerar PDF</button>
+        </div>
+        <div style="font-size:11px; color:#7a869a; margin-top:4px;">Notas das atividades, compensações, advertências e ocorrências, e as folhas fotografadas neste aparelho.</div>
+    </div>`;
+    return rel + (blocos.join('') || '<p class="empty-state">Nenhuma entrega lida por foto nesta turma ainda, e nenhuma compensação pendente.</p>');
 }
 
 // ---------------------------------------------------------------------------
 // Aplicar uma leitura
 // ---------------------------------------------------------------------------
 // valor: '0'..'10' | 'EB'. origem: 'foto' | 'revisao'.
-function _entAplicar(codigo, valor, origem) {
+function _entAplicar(codigo, valor, origem, arquivoId) {
     const d = ENTREGAS_OPS.lerCodigo(codigo);
     if (!d) return { ok: false, motivo: 'Etiqueta de outro sistema.' };
     const nv = ENTREGAS_OPS.notaDoValor(valor);
@@ -426,6 +441,7 @@ function _entAplicar(codigo, valor, origem) {
         nota: nv.nota, em_branco: nv.emBranco, data: (anterior && anterior.data) || getTodayString(),
         lidoEm: new Date().toISOString(), origem
     });
+    if (arquivoId) reg.arquivo = arquivoId;
     carimbarRegistro(reg);
     if (!anterior) data.entregas.push(reg);
     return { ok: true };
@@ -446,7 +462,7 @@ async function entregasEnviarFotos(lista) {
     if (!arquivos.length) return;
     const agora = new Date().toISOString();
     for (const f of arquivos) {
-        await _entPor('fotos', { id: novoId(), uid: _entUid(), blob: f, nome: f.name, criadaEm: agora });
+        await _entPor('fotos', { id: novoId(), uid: _entUid(), blobs: [f], criadaEm: agora });
     }
     _entFila.resumo = '';
     entregasProcessarFila();
@@ -455,7 +471,7 @@ async function entregasEnviarFotos(lista) {
 
 function _entWorker() {
     if (_entFila.worker) return _entFila.worker;
-    _entFila.worker = new Worker('entregas_worker.js?v=1.0');
+    _entFila.worker = new Worker('entregas_worker.js?v=1.1');
     return _entFila.worker;
 }
 
@@ -465,7 +481,7 @@ function _entLerNoWorker(foto) {
         const limite = setTimeout(() => { w.onmessage = null; w.terminate(); _entFila.worker = null; ok({ ok: false, erro: 'demorou demais' }); }, 120000);
         w.onmessage = ev => { if (ev.data && ev.data.id === foto.id) { clearTimeout(limite); ok(ev.data); } };
         w.onerror = ev => { clearTimeout(limite); w.terminate(); _entFila.worker = null; ok({ ok: false, erro: ev.message || 'erro no leitor' }); };
-        w.postMessage({ id: foto.id, blob: foto.blob });
+        w.postMessage({ id: foto.id, blobs: foto.blobs || (foto.blob ? [foto.blob] : []) });
     });
 }
 
@@ -473,7 +489,7 @@ async function entregasProcessarFila() {
     if (_entFila.rodando) return;
     if (!window.dadosCarregados || typeof ENTREGAS_OPS === 'undefined') return;
     let fotos;
-    try { fotos = (await _entTodos('fotos')).filter(f => f.uid === _entUid()); } catch (e) { return; }
+    try { fotos = (await _entTodos('fotos')).filter(f => f.uid === _entUid() && !f.aberta); } catch (e) { return; }
     if (!fotos.length) return;
     _entFila.rodando = true;
     _entFila.total = fotos.length;
@@ -482,7 +498,7 @@ async function entregasProcessarFila() {
     _entAtualizarPilula();
     try {
         while (true) {
-            const pend = (await _entTodos('fotos')).filter(f => f.uid === _entUid()).sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm)));
+            const pend = (await _entTodos('fotos')).filter(f => f.uid === _entUid() && !f.aberta).sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm)));
             if (!pend.length) break;
             _entFila.total = _entFila.feitas + pend.length;
             const foto = pend[0];
@@ -492,11 +508,21 @@ async function entregasProcessarFila() {
                 await _entPor('revisao', { id: novoId(), uid: _entUid(), semEtiqueta: true, motivo: 'erro ao ler: ' + r.erro, criadaEm: new Date().toISOString() });
             } else if (!r.achadas.length) {
                 cont.semEtiqueta++;
-                await _entPor('revisao', { id: novoId(), uid: _entUid(), semEtiqueta: true, imagem: r.miniatura, criadaEm: new Date().toISOString() });
+                await _entPor('revisao', { id: novoId(), uid: _entUid(), semEtiqueta: true, imagem: (r.arquivos || [])[0] || null, criadaEm: new Date().toISOString() });
             } else {
                 let mudou = false;
+                const cods = r.achadas.map(a => a.codigo);
+                // Arquiva a folha (frente e verso). Foto nova da mesma etiqueta substitui a antiga.
+                for (const velho of (await _entTodos('arquivo')).filter(x => x.uid === _entUid() && (x.codigos || []).every(c => cods.includes(c)))) {
+                    await _entApagar('arquivo', velho.id);
+                }
+                await _entPor('arquivo', { id: foto.id, uid: _entUid(), codigos: cods, fotos: r.arquivos || [], paginas: r.paginas || [], data: getTodayString(), criadaEm: new Date().toISOString() });
+                for (const c of cods) {
+                    const reg = (data.entregas || []).find(x => x.codigo === c);
+                    if (reg && reg.arquivo !== foto.id) { reg.arquivo = foto.id; carimbarRegistro(reg); mudou = true; }
+                }
                 for (const a of r.achadas) {
-                    const res = a.valor ? _entAplicar(a.codigo, a.valor, 'foto') : { ok: false, motivo: a.motivo || 'bolinha não lida' };
+                    const res = a.valor ? _entAplicar(a.codigo, a.valor, 'foto', foto.id) : { ok: false, motivo: a.motivo || 'bolinha não lida' };
                     if (res.ok) { if (!res.repetida) { cont.lancadas++; mudou = true; } continue; }
                     // Uma só pendência por etiqueta: a foto nova substitui a anterior.
                     const velhas = (await _entTodos('revisao')).filter(x => x.codigo === a.codigo);
@@ -504,7 +530,7 @@ async function entregasProcessarFila() {
                     const jaLancada = (data.entregas || []).some(x => x.codigo === a.codigo);
                     if (jaLancada && !a.valor) continue; // outra foto da mesma etiqueta já resolveu
                     cont.revisar++;
-                    await _entPor('revisao', { id: novoId(), uid: _entUid(), codigo: a.codigo, motivo: res.motivo, imagem: a.recorte, criadaEm: new Date().toISOString() });
+                    await _entPor('revisao', { id: novoId(), uid: _entUid(), codigo: a.codigo, motivo: res.motivo, imagem: a.recorte, arquivo: foto.id, criadaEm: new Date().toISOString() });
                 }
                 if (mudou) await persistirDados();
             }
@@ -557,3 +583,218 @@ async function _entAtualizarPilula(fim) {
         } else if (tentativas > 120) clearInterval(t);
     }, 2000);
 })();
+
+// ---------------------------------------------------------------------------
+// 📷 Fotografar entregas (atalho da tela inicial)
+// Cada folha é um grupo: Foto (frente) → Foto (verso) → Próxima folha.
+// A folha aberta fica gravada no aparelho a cada foto (não se perde se o app fechar).
+// ---------------------------------------------------------------------------
+let _entCam = { folhas: 0 };
+
+async function _entFolhaAberta() {
+    const abertas = (await _entTodos('fotos')).filter(f => f.uid === _entUid() && f.aberta);
+    return abertas.sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm)))[0] || null;
+}
+
+async function abrirFotografarEntregas() {
+    if (typeof closeModal === 'function' && document.getElementById('modalEntregas')) closeModal('modalEntregas');
+    let tela = document.getElementById('entCamera');
+    if (!tela) {
+        tela = document.createElement('div');
+        tela.id = 'entCamera';
+        tela.style.cssText = 'position:fixed; inset:0; z-index:1000; background:#f6f8fb; overflow-y:auto; padding:14px; box-sizing:border-box;';
+        document.body.appendChild(tela);
+    }
+    tela.style.display = 'block';
+    if (window.EdiProfApp && typeof window.EdiProfApp.permitirPuxarAtualizar === 'function') { try { window.EdiProfApp.permitirPuxarAtualizar(false); } catch (e) { } }
+    await _entRenderCamera();
+}
+
+async function fecharFotografarEntregas() {
+    await entregasProximaFolha(true);
+    const tela = document.getElementById('entCamera');
+    if (tela) { tela.querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src)); tela.style.display = 'none'; tela.innerHTML = ''; }
+    if (window.EdiProfApp && typeof window.EdiProfApp.permitirPuxarAtualizar === 'function') { try { window.EdiProfApp.permitirPuxarAtualizar(true); } catch (e) { } }
+}
+
+async function _entRenderCamera() {
+    const tela = document.getElementById('entCamera');
+    if (!tela || tela.style.display === 'none') return;
+    tela.querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src));
+    const folha = await _entFolhaAberta();
+    const fotos = folha ? folha.blobs : [];
+    let nRev = 0;
+    try { nRev = (await _entTodos('revisao')).filter(r => r.uid === _entUid()).length; } catch (e) { }
+    const miniaturas = fotos.map((b, i) => `<div style="position:relative;">
+            <img src="${URL.createObjectURL(b)}" style="height:120px; border-radius:6px; border:1px solid #cdd5e1; display:block;">
+            <span style="position:absolute; left:4px; top:4px; background:#1f2937; color:#fff; font-size:11px; border-radius:4px; padding:1px 5px;">${i === 0 ? 'frente' : (i === 1 ? 'verso' : 'foto ' + (i + 1))}</span>
+            <button onclick="entregasTirarFotoDaFolha(${i})" title="Tirar esta foto" style="position:absolute; right:4px; top:4px; border:none; background:#c53030; color:#fff; border-radius:50%; width:22px; height:22px; cursor:pointer;">×</button>
+        </div>`).join('');
+    const lendo = _entFila.rodando ? `⏳ lendo ${_entFila.feitas} de ${_entFila.total}` : (_entFila.resumo || '');
+    tela.innerHTML = `
+        <div style="max-width:560px; margin:0 auto;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                <h2 style="margin:0; font-size:20px;">📷 Fotografar entregas</h2>
+                <button class="btn btn-secondary btn-sm" onclick="fecharFotografarEntregas()">Concluir</button>
+            </div>
+            <div style="background:#fff; border:1px solid #e3e8ef; border-radius:10px; padding:12px; margin-bottom:12px;">
+                <div style="font-weight:bold; margin-bottom:6px;">Folha ${_entCam.folhas + 1}${fotos.length ? ` · ${fotos.length} foto${fotos.length > 1 ? 's' : ''}` : ''}</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; min-height:40px;">${miniaturas || '<span style="color:#7a869a; font-size:13px;">Tire a foto da frente (com a etiqueta). Se a folha tiver verso, tire outra.</span>'}</div>
+            </div>
+            <label style="display:block; text-align:center; background:#2563c9; color:#fff; border-radius:12px; padding:22px 10px; font-size:20px; font-weight:bold; cursor:pointer; margin-bottom:10px;">
+                📷 ${fotos.length ? 'Foto do verso / mais uma' : 'Foto da frente'}
+                <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="entregasAdicionarFotoNaFolha(this.files); this.value='';">
+            </label>
+            <button onclick="entregasProximaFolha()" ${fotos.length ? '' : 'disabled'} style="display:block; width:100%; border:none; background:${fotos.length ? '#2f855a' : '#a0aec0'}; color:#fff; border-radius:12px; padding:18px 10px; font-size:18px; font-weight:bold; cursor:${fotos.length ? 'pointer' : 'default'}; margin-bottom:10px;">➡️ Próxima folha</button>
+            <label style="display:block; text-align:center; font-size:13px; color:#2563c9; cursor:pointer; margin-bottom:14px;">
+                🖼️ Pôr fotos da galeria nesta folha
+                <input type="file" accept="image/*" multiple style="display:none;" onchange="entregasAdicionarFotoNaFolha(this.files); this.value='';">
+            </label>
+            <div style="font-size:13px; color:#3d4759; background:#fff; border:1px solid #e3e8ef; border-radius:8px; padding:10px;">
+                Folhas enviadas agora: <strong>${_entCam.folhas}</strong><span id="entCamStatus">${lendo ? ` · ${_entEsc(lendo)}` : ''}</span>
+                ${nRev ? `<br><a href="#" onclick="fecharFotografarEntregas().then(() => abrirEntregasEtiquetas('fotos')); return false;">🔎 ${nRev} para revisar</a>` : ''}
+                <div style="font-size:11px; color:#7a869a; margin-top:6px;">A leitura acontece em segundo plano: pode seguir fotografando. O app acha a turma e a atividade pela etiqueta e arquiva a folha, endireitada pelos 4 quadradinhos dos cantos.</div>
+            </div>
+        </div>`;
+}
+
+async function entregasAdicionarFotoNaFolha(lista) {
+    const arquivos = Array.from(lista || []).filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
+    if (!arquivos.length) return;
+    let folha = await _entFolhaAberta();
+    if (!folha) folha = { id: novoId(), uid: _entUid(), blobs: [], aberta: true, criadaEm: new Date().toISOString() };
+    folha.blobs = folha.blobs.concat(arquivos);
+    await _entPor('fotos', folha);
+    await _entRenderCamera();
+}
+
+async function entregasTirarFotoDaFolha(i) {
+    const folha = await _entFolhaAberta();
+    if (!folha) return;
+    folha.blobs.splice(i, 1);
+    if (folha.blobs.length) await _entPor('fotos', folha); else await _entApagar('fotos', folha.id);
+    await _entRenderCamera();
+}
+
+async function entregasProximaFolha(silencioso) {
+    const folha = await _entFolhaAberta();
+    if (!folha) return;
+    if (!folha.blobs.length) { await _entApagar('fotos', folha.id); return; }
+    folha.aberta = false;
+    folha.criadaEm = new Date().toISOString();
+    await _entPor('fotos', folha);
+    _entCam.folhas++;
+    _entFila.resumo = '';
+    entregasProcessarFila();
+    if (!silencioso) {
+        await _entRenderCamera();
+        if (navigator.vibrate) { try { navigator.vibrate(40); } catch (e) { } }
+    }
+}
+
+// A tela da câmera acompanha a leitura (só o texto do andamento, sem recriar as miniaturas).
+setInterval(() => {
+    const el = document.getElementById('entCamStatus');
+    if (el) el.textContent = _entFila.rodando ? ` · ⏳ lendo ${_entFila.feitas} de ${_entFila.total}` : (_entFila.resumo ? ' · ' + _entFila.resumo : '');
+}, 2000);
+
+// ---------------------------------------------------------------------------
+// 📄 PDF do aluno: notas, compensações, advertências, ocorrências e as folhas arquivadas
+// ---------------------------------------------------------------------------
+async function entregasPdfAluno(idEst, botao) {
+    const e = _entEstudante(idEst);
+    if (!e) return alert('Estudante não encontrado.');
+    const rotuloAntigo = botao ? botao.textContent : '';
+    if (botao) { botao.disabled = true; botao.textContent = 'Gerando...'; }
+    try {
+        const PDFLib = await PDFOPS.lib.pdfLib();
+        const { PDFDocument, StandardFonts, rgb } = PDFLib;
+        const T = ENTREGAS_OPS.textoSeguro;
+        const doc = await PDFDocument.create();
+        doc.setTitle('Relatório - ' + T(e.nome_completo));
+        const fonte = await doc.embedFont(StandardFonts.Helvetica);
+        const negrito = await doc.embedFont(StandardFonts.HelveticaBold);
+        const A4 = [595.28, 841.89], M = 42;
+        let pg = doc.addPage(A4), y = A4[1] - M;
+        const novaPg = () => { pg = doc.addPage(A4); y = A4[1] - M; };
+        const linha = (txt, tam, f, cor) => {
+            tam = tam || 10; f = f || fonte;
+            const palavras = T(txt).split(' ');
+            let atual = '';
+            const largura = A4[0] - 2 * M;
+            const sai = t => { if (y < M + tam) novaPg(); pg.drawText(t, { x: M, y: y - tam, size: tam, font: f, color: cor || rgb(0.1, 0.1, 0.1) }); y -= tam * 1.35; };
+            palavras.forEach(p => {
+                const teste = atual ? atual + ' ' + p : p;
+                if (f.widthOfTextAtSize(teste, tam) > largura && atual) { sai(atual); atual = p; } else atual = teste;
+            });
+            if (atual) sai(atual);
+        };
+        const espaco = n => { y -= n || 8; };
+        const turma = _entTurma(e.id_turma);
+        linha('Relatório do estudante', 16, negrito);
+        linha(`${e.nome_completo} · ${turma ? turma.nome : ''}${turma && turma.disciplina ? ' · ' + turma.disciplina : ''}`, 12, negrito);
+        linha(`Emitido em ${_entDataCurta(getTodayString())}/${getTodayString().slice(0, 4)} pelo EdiProf`, 9, fonte, rgb(0.4, 0.4, 0.4));
+        espaco(10);
+
+        // Atividades e notas
+        const entregas = (data.entregas || []).filter(x => String(x.id_estudante) === String(e.id));
+        const ativs = (data.trabalhos || []).filter(t => String(t.id_turma) === String(e.id_turma) && !ENT_TIPOS_AUTOMATICOS.includes(t.tipo))
+            .sort((a, b) => (Number(a.bimestre || 1) - Number(b.bimestre || 1)) || String(a.titulo).localeCompare(String(b.titulo)));
+        linha('Atividades', 12, negrito);
+        if (!ativs.length) linha('Nenhuma atividade cadastrada.', 10);
+        ativs.forEach(t => {
+            const n = (data.notas || []).find(x => x.id_trabalho == t.id && x.id_estudante == e.id);
+            const ent = entregas.find(x => x.tipo === 'pesquisa' && String(x.ref) === String(t.id));
+            const nota = n && n.valor !== '' && n.valor != null ? `nota ${n.valor}` : 'sem nota';
+            const st = ent ? (ent.em_branco ? `entregou em branco em ${_entDataCurta(ent.data)}` : `entregue em ${_entDataCurta(ent.data)}`) : '';
+            linha(`${t.bimestre || 1}º bim · ${t.titulo} — ${nota}${st ? ' — ' + st : ''}${ent && ent.arquivo ? ' (folha anexa)' : ''}`, 10);
+        });
+        espaco();
+
+        // Compensações
+        const comps = (data.compensacoes || []).filter(c => String(c.id_estudante) === String(e.id))
+            .sort((a, b) => (a.ano_referencia - b.ano_referencia) || (a.mes_referencia - b.mes_referencia));
+        linha('Compensações de falta', 12, negrito);
+        if (!comps.length) linha('Nenhuma.', 10);
+        comps.forEach(c => {
+            const st = (typeof STATUS_COMPENSACAO !== 'undefined' && STATUS_COMPENSACAO[c.status || 'pendente']) ? STATUS_COMPENSACAO[c.status || 'pendente'].curto : (c.status || 'pendente');
+            const dias = Array.isArray(c.dias_faltas) && c.dias_faltas.length ? ' (dias ' + c.dias_faltas.map(d => parseInt(String(d.data).slice(8, 10), 10)).join(', ') + ')' : '';
+            linha(`${ENT_MESES[c.mes_referencia] || ''}/${c.ano_referencia} · ${c.qtd_faltas || 0} falta(s)${dias} · ${st}${c.nota_entrega ? ' · nota ' + c.nota_entrega : ''}`, 10);
+        });
+        espaco();
+
+        // Advertências e ocorrências
+        linha('Advertências e ocorrências', 12, negrito);
+        const adv = entregas.filter(x => x.tipo === 'advertencia');
+        const ocs = (data.ocorrencias || []).filter(o => (o.ids_estudantes || []).map(String).includes(String(e.id)))
+            .sort((a, b) => String(a.data).localeCompare(String(b.data)));
+        if (!adv.length && !ocs.length) linha('Nenhuma.', 10);
+        ocs.forEach(o => linha(`${_entDataCurta(o.data)}/${String(o.data || '').slice(0, 4)} · ocorrência${o.tipo ? ' (' + o.tipo + ')' : ''}: ${String(o.relato || '').replace(/\s+/g, ' ').slice(0, 220)}`, 10));
+        adv.forEach(x => linha(`${_entDataCurta(x.data)} · redação de advertência entregue${x.em_branco ? ' em branco' : ''}${x.nota ? ' · nota ' + x.nota : ''}`, 10));
+
+        // Folhas arquivadas
+        const arqs = (await _entTodos('arquivo')).filter(a => a.uid === _entUid() && (a.codigos || []).some(c => { const d = ENTREGAS_OPS.lerCodigo(c); return d && String(d.idEstudante) === String(e.id); }))
+            .sort((a, b) => String(a.criadaEm).localeCompare(String(b.criadaEm)));
+        espaco();
+        linha(`Folhas arquivadas neste aparelho: ${arqs.reduce((n, a) => n + (a.fotos || []).length, 0)} página(s)`, 10, fonte, rgb(0.4, 0.4, 0.4));
+        for (const a of arqs) {
+            const cod = (a.codigos || []).map(c => ENTREGAS_OPS.lerCodigo(c)).find(d => d && String(d.idEstudante) === String(e.id));
+            const titulo = cod ? _entDescreverAlvo(cod) : '';
+            for (let i = 0; i < (a.fotos || []).length; i++) {
+                let img;
+                try { img = await doc.embedJpg(await a.fotos[i].arrayBuffer()); } catch (err) { continue; }
+                const p = doc.addPage(A4);
+                p.drawText(T(`${e.nome_completo} · ${titulo} · ${_entDataCurta(a.data)} · página ${i + 1} de ${a.fotos.length}`), { x: 24, y: A4[1] - 20, size: 8, font: fonte, color: rgb(0.35, 0.35, 0.35) });
+                const maxW = A4[0] - 30, maxH = A4[1] - 40;
+                const s = Math.min(maxW / img.width, maxH / img.height);
+                p.drawImage(img, { x: (A4[0] - img.width * s) / 2, y: (A4[1] - 28 - img.height * s), width: img.width * s, height: img.height * s });
+            }
+        }
+        const bytes = await doc.save();
+        _entEntregarPdf(bytes, `relatorio-${T(e.nome_completo).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').slice(0, 40)}-${getTodayString()}.pdf`);
+    } catch (err) {
+        alert('Não consegui gerar o relatório: ' + (err.message || err));
+    } finally {
+        if (botao) { botao.disabled = false; botao.textContent = rotuloAntigo; }
+    }
+}

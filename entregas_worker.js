@@ -1,14 +1,17 @@
 // entregas_worker.js — lê as fotos de entregas fora da tela (Web Worker).
 //
-// Recebe { id, blob } da foto, acha os QRs das etiquetas (entregas_operacoes.js), lê a
-// bolinha pintada e devolve, para cada etiqueta, o código, o valor e um recorte "em pé"
-// da etiqueta (para a revisão). A foto não sai do aparelho.
+// Recebe { id, blobs } com as fotos de UMA folha (frente, verso...), acha os QRs das
+// etiquetas (entregas_operacoes.js), lê a bolinha pintada e devolve:
+//   achadas:  [{ codigo, valor, motivo, escuro, recorte }]  (recorte "em pé" para a revisão)
+//   arquivos: [Blob JPEG reduzido de cada foto]               (evidência arquivada no aparelho)
+// As fotos não saem do aparelho.
 
-importScripts('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'entregas_operacoes.js?v=1.0');
+importScripts('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'entregas_operacoes.js?v=1.1');
 
-const LADO_MAX = 2400;   // fotos maiores são reduzidas: QR de 21 mm numa folha A4 ainda fica com ~170 px
+const LADO_MAX = 2400;      // leitura: QR de 21 mm numa folha A4 ainda fica com ~170 px
+const LADO_ARQUIVO = 1600;  // arquivo: letra à mão legível, ~200-300 KB por página
 
-async function recorteEmPe(fonte, cantos, larguraQr) {
+async function recorteEmPe(fonte, cantos) {
     const L = self.ENTREGAS_OPS.LAYOUT;
     const S = 150;                                  // lado do QR no recorte
     const ox = 0.08 * S, oy = 0.1 * S;
@@ -27,33 +30,64 @@ async function recorteEmPe(fonte, cantos, larguraQr) {
     return tela.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
 }
 
-async function miniatura(fonte) {
-    const s = Math.min(1, 640 / Math.max(fonte.width, fonte.height));
-    const tela = new OffscreenCanvas(Math.round(fonte.width * s), Math.round(fonte.height * s));
-    tela.getContext('2d').drawImage(fonte, 0, 0, tela.width, tela.height);
-    return tela.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
+async function reduzir(bmp, lado, qualidade) {
+    const s = Math.min(1, lado / Math.max(bmp.width, bmp.height));
+    const tela = new OffscreenCanvas(Math.round(bmp.width * s), Math.round(bmp.height * s));
+    tela.getContext('2d').drawImage(bmp, 0, 0, tela.width, tela.height);
+    return tela.convertToBlob({ type: 'image/jpeg', quality: qualidade });
+}
+
+async function lerUma(blob) {
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    const s = Math.min(1, LADO_MAX / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
+    const tela = new OffscreenCanvas(w, h);
+    const ctx = tela.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const img = ctx.getImageData(0, 0, w, h);
+    // Folha com os 4 marcadores de canto: arquiva endireitada e recortada (A4 em pé).
+    // Sem marcadores (folha antiga, caderno): arquiva a foto reduzida, como veio.
+    let arquivo, verso = false, endireitada = false;
+    const ops = self.ENTREGAS_OPS;
+    const m = ops.acharMarcadores({ width: w, height: h, data: img.data });
+    if (m) {
+        const f = ops.endireitarFolha({ width: w, height: h, data: img.data }, m.cantos, 1240);
+        const t = new OffscreenCanvas(f.width, f.height);
+        t.getContext('2d').putImageData(new ImageData(f.data, f.width, f.height), 0, 0);
+        arquivo = await t.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
+        verso = m.verso; endireitada = true;
+    } else {
+        arquivo = await reduzir(bmp, LADO_ARQUIVO, 0.72);
+    }
+    bmp.close && bmp.close();
+    const achadas = self.ENTREGAS_OPS.lerEtiquetasDaImagem({ width: w, height: h, data: img.data }, self.jsQR);
+    const saida = [];
+    for (const a of achadas) {
+        let recorte = null;
+        try { recorte = await recorteEmPe(tela, a.cantos); } catch (e) { /* revisão fica sem imagem */ }
+        saida.push({ codigo: a.codigo, valor: a.valor, motivo: a.motivo, escuro: a.escuro, recorte });
+    }
+    return { achadas: saida, arquivo, verso, endireitada };
 }
 
 self.onmessage = async (ev) => {
-    const { id, blob } = ev.data || {};
+    const { id } = ev.data || {};
+    const blobs = (ev.data && (ev.data.blobs || (ev.data.blob ? [ev.data.blob] : []))) || [];
     try {
-        const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-        const s = Math.min(1, LADO_MAX / Math.max(bmp.width, bmp.height));
-        const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
-        const tela = new OffscreenCanvas(w, h);
-        const ctx = tela.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(bmp, 0, 0, w, h);
-        bmp.close && bmp.close();
-        const img = ctx.getImageData(0, 0, w, h);
-        const achadas = self.ENTREGAS_OPS.lerEtiquetasDaImagem({ width: w, height: h, data: img.data }, self.jsQR);
-        const saida = [];
-        for (const a of achadas) {
-            let recorte = null;
-            try { recorte = await recorteEmPe(tela, a.cantos); } catch (e) { /* revisão fica sem imagem */ }
-            saida.push({ codigo: a.codigo, valor: a.valor, motivo: a.motivo, escuro: a.escuro, recorte });
+        const porCodigo = new Map();
+        const paginas = [];
+        for (const b of blobs) {
+            const r = await lerUma(b);
+            paginas.push({ blob: r.arquivo, verso: r.verso, temEtiqueta: r.achadas.length > 0, endireitada: r.endireitada });
+            for (const a of r.achadas) {
+                const ja = porCodigo.get(a.codigo);
+                // Mesma etiqueta em duas fotos da folha: vale a leitura que achou a nota.
+                if (!ja || (!ja.valor && a.valor)) porCodigo.set(a.codigo, a);
+            }
         }
-        const foto = saida.length ? null : await miniatura(tela);
-        self.postMessage({ id, ok: true, achadas: saida, miniatura: foto });
+        // Frente (com etiqueta, ou sem o marcador de verso) antes do verso.
+        paginas.sort((a, b) => (a.verso - b.verso) || (b.temEtiqueta - a.temEtiqueta));
+        self.postMessage({ id, ok: true, achadas: [...porCodigo.values()], arquivos: paginas.map(p => p.blob), paginas: paginas.map(p => ({ verso: p.verso, endireitada: p.endireitada })) });
     } catch (erro) {
         self.postMessage({ id, ok: false, erro: String((erro && erro.message) || erro) });
     }

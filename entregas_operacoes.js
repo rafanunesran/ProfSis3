@@ -348,6 +348,138 @@
         return achadas;
     }
 
+
+    // ---- Marcadores de canto da folha (balizadores) ----
+    // Folha A4 com 4 quadrados pretos de 6 mm a 5 mm da borda (centros a 8 mm). O de cima à
+    // esquerda é vazado (diz onde é o topo); no VERSO o de cima à direita também é vazado.
+    const FOLHA = { larg: 210, alt: 297, centro: 8 };
+
+    function acharMarcadores(img) {
+        const f = Math.max(1, Math.ceil(Math.max(img.width, img.height) / 1000));
+        const gw = Math.floor(img.width / f), gh = Math.floor(img.height / f);
+        const g = new Uint8Array(gw * gh);
+        const hist = new Array(256).fill(0);
+        for (let y = 0; y < gh; y++) {
+            for (let x = 0; x < gw; x++) {
+                const k = ((y * f) * img.width + x * f) * 4, d = img.data;
+                const v = (0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2]) | 0;
+                g[y * gw + x] = v; hist[v]++;
+            }
+        }
+        // Otsu
+        const total = gw * gh;
+        let soma = 0; for (let i = 0; i < 256; i++) soma += i * hist[i];
+        let sB = 0, wB = 0, melhor = 0, limiar = 100;
+        for (let t = 0; t < 256; t++) {
+            wB += hist[t]; if (!wB) continue;
+            const wF = total - wB; if (!wF) break;
+            sB += t * hist[t];
+            const mB = sB / wB, mF = (soma - sB) / wF, entre = wB * wF * (mB - mF) * (mB - mF);
+            if (entre > melhor) { melhor = entre; limiar = t; }
+        }
+        // Os marcadores são pretos; as pautas são cinza. Corta bem abaixo do Otsu para a
+        // pauta não grudar no marcador.
+        limiar = Math.round(limiar * 0.62);
+        const escuro = new Uint8Array(total);
+        for (let i = 0; i < total; i++) escuro[i] = g[i] <= limiar ? 1 : 0;
+
+        // Componentes conectados
+        const rot = new Int32Array(total).fill(-1);
+        const comps = [];
+        const pilha = new Int32Array(total);
+        for (let i = 0; i < total; i++) {
+            if (!escuro[i] || rot[i] >= 0) continue;
+            let topo = 0; pilha[topo++] = i; rot[i] = comps.length;
+            let area = 0, x0 = gw, x1 = 0, y0 = gh, y1 = 0;
+            while (topo) {
+                const p = pilha[--topo], px = p % gw, py = (p - px) / gw;
+                area++;
+                if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+                if (px > 0 && escuro[p - 1] && rot[p - 1] < 0) { rot[p - 1] = comps.length; pilha[topo++] = p - 1; }
+                if (px < gw - 1 && escuro[p + 1] && rot[p + 1] < 0) { rot[p + 1] = comps.length; pilha[topo++] = p + 1; }
+                if (py > 0 && escuro[p - gw] && rot[p - gw] < 0) { rot[p - gw] = comps.length; pilha[topo++] = p - gw; }
+                if (py < gh - 1 && escuro[p + gw] && rot[p + gw] < 0) { rot[p + gw] = comps.length; pilha[topo++] = p + gw; }
+            }
+            comps.push({ area, x0, x1, y0, y1 });
+        }
+        const cand = [];
+        comps.forEach(c => {
+            const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
+            if (w < 5 || h < 5 || w / h > 1.6 || h / w > 1.6) return;
+            if (c.x0 === 0 || c.y0 === 0 || c.x1 === gw - 1 || c.y1 === gh - 1) return;
+            const fill = c.area / (w * h);
+            if (fill < 0.6) return;
+            const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+            const vazado = !escuro[Math.round(cy) * gw + Math.round(cx)];
+            if (!vazado && fill < 0.82) return;
+            cand.push({ x: cx * f + f / 2, y: cy * f + f / 2, lado: (w + h) / 2 * f, vazado });
+        });
+        cand.sort((a, b) => b.lado - a.lado);
+        const top = cand.slice(0, 24);
+        const areaQuad = q => {
+            let a = 0;
+            for (let i = 0; i < 4; i++) { const p = q[i], r = q[(i + 1) % 4]; a += p.x * r.y - r.x * p.y; }
+            return Math.abs(a) / 2;
+        };
+        const ordenar = q => {
+            const cx = q.reduce((s, p) => s + p.x, 0) / 4, cy = q.reduce((s, p) => s + p.y, 0) / 4;
+            return q.slice().sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+        };
+        let achado = null, melhorArea = img.width * img.height * 0.2;
+        const n = top.length;
+        for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) for (let d = c + 1; d < n; d++) {
+            const q = [top[a], top[b], top[c], top[d]];
+            const ls = q.map(p => p.lado), mx = Math.max(...ls), mn = Math.min(...ls);
+            if (mx / mn > 1.7) continue;
+            const o = ordenar(q), ar = areaQuad(o);
+            if (ar <= melhorArea) continue;
+            // lados opostos parecidos (é um retângulo visto de lado, não 4 pontos soltos)
+            const dist = (p, r) => Math.hypot(p.x - r.x, p.y - r.y);
+            const l = [dist(o[0], o[1]), dist(o[1], o[2]), dist(o[2], o[3]), dist(o[3], o[0])];
+            if (Math.min(l[0], l[2]) / Math.max(l[0], l[2]) < 0.6 || Math.min(l[1], l[3]) / Math.max(l[1], l[3]) < 0.6) continue;
+            melhorArea = ar; achado = o;
+        }
+        if (!achado) return null;
+        // Gira a lista (sentido horário) até o vazado ficar em 1º (topo-esquerda).
+        const vaz = achado.map(p => p.vazado);
+        const nVaz = vaz.filter(Boolean).length;
+        let ini = -1;
+        if (nVaz === 1) ini = vaz.indexOf(true);
+        else if (nVaz === 2) { for (let i = 0; i < 4; i++) if (vaz[i] && vaz[(i + 1) % 4]) ini = i; }
+        if (ini < 0) { // sem vazado legível: o canto mais acima/esquerda é o topo
+            let m = Infinity;
+            achado.forEach((p, i) => { if (p.x + p.y < m) { m = p.x + p.y; ini = i; } });
+        }
+        const cantos = [0, 1, 2, 3].map(i => achado[(ini + i) % 4]).map(p => ({ x: p.x, y: p.y }));
+        return { cantos, verso: nVaz === 2, certeza: nVaz === 1 || nVaz === 2 };
+    }
+
+    // Endireita e recorta a folha pelos marcadores. Devolve { width, height, data } RGBA.
+    function endireitarFolha(img, cantos, largura) {
+        const W = largura || 1240, H = Math.round(W * FOLHA.alt / FOLHA.larg);
+        const Hm = homografia(cantos);
+        const cu = FOLHA.larg - 2 * FOLHA.centro, cv = FOLHA.alt - 2 * FOLHA.centro;
+        const out = new Uint8ClampedArray(W * H * 4);
+        const d = img.data, iw = img.width, ih = img.height;
+        for (let y = 0; y < H; y++) {
+            const v = ((y + 0.5) / H * FOLHA.alt - FOLHA.centro) / cv;
+            for (let x = 0; x < W; x++) {
+                const u = ((x + 0.5) / W * FOLHA.larg - FOLHA.centro) / cu;
+                const p = Hm(u, v);
+                const k = (y * W + x) * 4;
+                const x0 = Math.floor(p.x), y0 = Math.floor(p.y);
+                if (x0 < 0 || y0 < 0 || x0 >= iw - 1 || y0 >= ih - 1) { out[k] = out[k + 1] = out[k + 2] = 255; out[k + 3] = 255; continue; }
+                const fx = p.x - x0, fy = p.y - y0;
+                const a = (y0 * iw + x0) * 4, b = a + 4, c = a + iw * 4, e = c + 4;
+                for (let ch = 0; ch < 3; ch++) {
+                    out[k + ch] = (d[a + ch] * (1 - fx) + d[b + ch] * fx) * (1 - fy) + (d[c + ch] * (1 - fx) + d[e + ch] * fx) * fy;
+                }
+                out[k + 3] = 255;
+            }
+        }
+        return { width: W, height: H, data: out };
+    }
+
     // Valor lido -> nota gravada. EB (em branco) vira nota 0 e marca a entrega como em branco.
     function notaDoValor(valor) {
         if (valor === 'EB') return { nota: '0', emBranco: true };
@@ -355,7 +487,7 @@
         return { nota: String(valor), emBranco: false };
     }
 
-    const API = { LAYOUT, TIPOS, PIMACO_A4356, centroBolinha, montarCodigo, lerCodigo, gerarPdfEtiquetas, homografia, lerBolinhas, lerEtiquetasDaImagem, notaDoValor };
+    const API = { FOLHA, acharMarcadores, endireitarFolha, textoSeguro, LAYOUT, TIPOS, PIMACO_A4356, centroBolinha, montarCodigo, lerCodigo, gerarPdfEtiquetas, homografia, lerBolinhas, lerEtiquetasDaImagem, notaDoValor };
     if (typeof module !== 'undefined' && module.exports) module.exports = API;
     raiz.ENTREGAS_OPS = API;
 })(typeof self !== 'undefined' ? self : (typeof window !== 'undefined' ? window : globalThis));

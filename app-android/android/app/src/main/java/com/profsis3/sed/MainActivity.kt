@@ -57,6 +57,30 @@ class MainActivity : AppCompatActivity() {
         cb?.onReceiveValue(uris)
     }
 
+    // <input type="file" capture> (Fotografar entregas): abre a câmera direto. A foto vai
+    // para um arquivo do cache do app (FileProvider); TakePicture não pede a permissão
+    // CAMERA porque o app não a declara.
+    private var fotoUri: Uri? = null
+    private val tirarFoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val cb = arquivoCallback
+        arquivoCallback = null
+        val uri = fotoUri
+        fotoUri = null
+        cb?.onReceiveValue(if (ok && uri != null) arrayOf(uri) else null)
+    }
+
+    private fun abrirCamera(): Boolean {
+        val pasta = java.io.File(cacheDir, "camera").apply { mkdirs() }
+        // Fotos antigas (mais de 2 dias) já foram lidas pelo site: limpa.
+        val limite = System.currentTimeMillis() - 2L * 24 * 3600 * 1000
+        pasta.listFiles()?.forEach { if (it.lastModified() < limite) it.delete() }
+        val arquivo = java.io.File(pasta, "folha_" + System.currentTimeMillis() + ".jpg")
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", arquivo)
+        fotoUri = uri
+        tirarFoto.launch(uri)
+        return true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLogger.install(this)
@@ -122,6 +146,11 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 arquivoCallback?.onReceiveValue(null)
                 arquivoCallback = filePathCallback
+                val querFoto = fileChooserParams?.isCaptureEnabled == true &&
+                    (fileChooserParams?.acceptTypes?.any { it.startsWith("image") } == true)
+                if (querFoto) {
+                    try { return abrirCamera() } catch (e: Exception) { /* cai no seletor comum */ }
+                }
                 return try {
                     val intent = fileChooserParams?.createIntent()
                         ?: android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply {

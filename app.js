@@ -1747,6 +1747,7 @@ async function renderDashboard() {
     // Reconstrói a estrutura HTML padrão caso tenha sido alterada
     if (currentViewMode === 'professor') {
         dashboardContainer.innerHTML = `
+        ${typeof abrirFotografarEntregas === 'function' ? `<button type="button" class="btn btn-primary no-print" onclick="abrirFotografarEntregas()" style="width:100%; padding:14px; font-size:16px; margin-bottom:14px; border-radius:10px;">📷 Fotografar entregas de atividades</button>` : ''}
         <div class="grid dash-grade-topo">
             <div class="card">
                 <h2>📅 Agenda do Dia</h2>
