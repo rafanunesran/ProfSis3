@@ -89,3 +89,9 @@ na raiz, que roda no emulador e compara duas versões lado a lado.
 - teste-robo-notas-telas.js também cobre as etiquetas de nota ao lado de cada campo (assets/robo/etiquetas-notas.js).
 - teste-sugestao-sala-futuro.js confere que Copiar e o ícone de digitar só aparecem depois que a atividade está cadastrada na Sala do Futuro (data.notasSFCadastradas ou leitura).
 - Se o deploy do Pages falhar com "No artifacts named github-pages", um commit novo (ou disparar o workflow de novo) costuma resolver; a Vercel só publica o APK quando o github.io tem o mesmo commit.
+
+## Etiquetas de entrega (`teste-entregas-etiquetas.js`)
+`node testes/teste-entregas-etiquetas.js` — gera a folha Pimaco com 12 etiquetas, pinta as bolinhas,
+entorta a "foto" e confere que as 12 são achadas e as notas lidas certas (sem marca e com duas
+marcas vão para revisão). Precisa de `pdftoppm` e das bibliotecas em `/tmp/libs`
+(`npm i jsqr@1.4.0 qrcode-generator@1.4.4 @cantoo/pdf-lib@2.11.1`) ou `LIBS=/pasta/node_modules`.
