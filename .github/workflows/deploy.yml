@@ -105,6 +105,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
         continue-on-error: true
 
       # Builda o APK do app-android/ e coloca em app-android/dist/, para ser servido pelo
@@ -118,6 +119,11 @@ jobs:
         continue-on-error: true
         run: |
           (
+            # set -e: se qualquer passo falhar (ex.: Maven Central respondendo 429 "Too Many
+            # Requests" e o Gradle sem dependencias), NADA de dist/ e' escrito. Sem isto o
+            # version.json saia anunciando uma versao cujo APK nao existia, e o app mostrava
+            # "Falha ao baixar a atualizacao" (12/12/2026).
+            set -e
             # BASE_VERSAO: soma 10000 ao numero de commits. Assim QUALQUER app ja instalado
             # (todos tem versionCode abaixo de 10000) ve a versao nova como maior e oferece
             # "Atualizar" - inclusive os apps antigos que ainda abrem o github.io.
@@ -138,9 +144,16 @@ jobs:
             chmod +x android/gradlew
             # O APK segue com o versionCode full (sempre crescente) - necessario pro Android permitir
             # instalar por cima. So o version.json usa o versionCode nativo.
-            (cd android && ./gradlew assembleDebug \
-              -PPROFSIS_VERSION_CODE="$VERSION_CODE" \
-              -PPROFSIS_VERSION_NAME="$VERSION_NAME")
+            # Ate 3 tentativas: o Maven Central as vezes limita (429) e passa em 1 minuto.
+            ok=0
+            for tentativa in 1 2 3; do
+              if (cd android && ./gradlew assembleDebug \
+                    -PPROFSIS_VERSION_CODE="$VERSION_CODE" \
+                    -PPROFSIS_VERSION_NAME="$VERSION_NAME"); then ok=1; break; fi
+              echo "Gradle falhou (tentativa $tentativa) - tentando de novo em 60 s"; sleep 60
+            done
+            [ "$ok" = 1 ]
+            test -f android/app/build/outputs/apk/debug/app-debug.apk
             mkdir -p dist
             cp android/app/build/outputs/apk/debug/app-debug.apk dist/profsis3-debug.apk
             # version.json e checado pelo UpdateChecker (com.profsis3.sed.update) a cada abertura do app.

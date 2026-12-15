@@ -108,13 +108,34 @@ object UpdateChecker {
             try {
                 val apkFile = File(activity.cacheDir, APK_FILE_NAME)
 
-                (URL(apkUrl).openConnection() as HttpURLConnection).run {
-                    connectTimeout = 15000
-                    readTimeout = 15000
-                    inputStream.use { input ->
-                        FileOutputStream(apkFile).use { output -> input.copyTo(output) }
+                // Tenta o endereço anunciado e, se falhar (APK ausente, wi-fi da escola
+                // bloqueando o github.io), os outros dois. Só aceita arquivo que começa com
+                // "PK" (um APK de verdade, não uma página de erro).
+                val nomeApk = apkUrl.substringAfterLast('/')
+                val tentativas = listOf(
+                    apkUrl,
+                    "https://ediprof.vercel.app/app-android/dist/$nomeApk",
+                    "https://rafanunesran.github.io/ProfSis3/app-android/dist/$nomeApk",
+                ).distinct()
+                var baixou = false
+                var ultimoErro: Exception? = null
+                for (url in tentativas) {
+                    try {
+                        (URL(url).openConnection() as HttpURLConnection).run {
+                            connectTimeout = 15000
+                            readTimeout = 15000
+                            inputStream.use { input ->
+                                FileOutputStream(apkFile).use { output -> input.copyTo(output) }
+                            }
+                        }
+                        val cabeca = ByteArray(2)
+                        apkFile.inputStream().use { it.read(cabeca) }
+                        if (cabeca[0] == 'P'.code.toByte() && cabeca[1] == 'K'.code.toByte()) { baixou = true; break }
+                    } catch (e: Exception) {
+                        ultimoErro = e
                     }
                 }
+                if (!baixou) throw Exception("o arquivo da versão nova ainda não está no ar" + (ultimoErro?.let { " (" + it.javaClass.simpleName + ")" } ?: "") + ". Tente de novo mais tarde.")
 
                 activity.runOnUiThread {
                     val uri = FileProvider.getUriForFile(
