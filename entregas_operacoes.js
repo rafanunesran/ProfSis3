@@ -75,8 +75,8 @@
     // tamanho do papel da impressora térmica (o app da impressora, ex. RawBT, imprime o PDF).
     const FORMATOS = {
         pimaco:   { nome: 'Folha A4 Pimaco A4356 (33 por folha)', folha: true },
-        rolo58:   { nome: 'Térmica 58 mm (rolo contínuo)', larg: 58, alt: 24, margem: 5 },
-        rolo80:   { nome: 'Térmica 80 mm (rolo contínuo)', larg: 80, alt: 30, margem: 4 },
+        rolo58:   { nome: 'Térmica 58 mm (rolo contínuo)', larg: 58, alt: 24, margem: 5, rolo: true },
+        rolo80:   { nome: 'Térmica 80 mm (rolo contínuo)', larg: 80, alt: 30, margem: 4, rolo: true },
         etq60x40: { nome: 'Etiqueta térmica 60 × 40 mm', larg: 60, alt: 40, margem: 2 },
         etq50x30: { nome: 'Etiqueta térmica 50 × 30 mm', larg: 50, alt: 30, margem: 1.5 },
         etq40x30: { nome: 'Etiqueta térmica 40 × 30 mm', larg: 40, alt: 30, margem: 1.2 }
@@ -148,6 +148,63 @@
                 const x0 = (formato.larg - q * LAYOUT.largura) / 2;
                 const yTopo = formato.alt - (formato.alt - q) / 2;
                 desenhar(item, x0 * MM, yTopo * MM, q * MM);
+            }
+        });
+        return doc.save();
+    }
+
+    // ---- Cartões de agendamento da tutoria (só texto, sem QR) ----
+    // cartoes: [{ nome, turma, horarios: ['Seg 16/02 às 10:00', ...], rodape? }]
+    // Mesmo papel das etiquetas: Pimaco A4356 (33 por folha) ou térmica (um por página).
+    async function gerarPdfCartoes(cartoes, libs, opcoes) {
+        const { PDFDocument, StandardFonts, rgb } = libs.PDFLib;
+        const formato = FORMATOS[(opcoes && opcoes.formato) || 'pimaco'] || FORMATOS.pimaco;
+        const F = PIMACO_A4356;
+        const porFolha = F.colunas * F.linhas;
+        const inicio = Math.max(1, Math.min(porFolha, parseInt((opcoes && opcoes.inicio) || 1, 10) || 1)) - 1;
+        const doc = await PDFDocument.create();
+        doc.setTitle('Cartões de agendamento');
+        const fonte = await doc.embedFont(StandardFonts.Helvetica);
+        const negrito = await doc.embedFont(StandardFonts.HelveticaBold);
+        const preto = rgb(0, 0, 0), cinza = rgb(0.4, 0.4, 0.4);
+        let pagina = null;
+
+        // Cartão na caixa (x, yTopo, larg, alt) em pontos.
+        const desenhar = (c, x, yTopo, larg, alt) => {
+            const horarios = (c.horarios || []).slice(0, 3);
+            // tamanhos pensados para 25 mm de altura; crescem no papel maior
+            const esc = Math.max(0.8, Math.min(1.8, alt / (25 * MM), larg / (60 * MM)));
+            const tNome = 9 * esc, tPeq = 6.5 * esc, tHora = 8 * esc;
+            const linhas = [
+                { t: c.nome, f: negrito, s: tNome, cor: preto },
+                { t: (c.turma ? 'Turma ' + c.turma + '  -  ' : '') + (c.titulo || 'Tutoria: próximos atendimentos'), f: fonte, s: tPeq, cor: cinza },
+                ...(horarios.length ? horarios : ['(sem horário marcado)']).map(h => ({ t: h, f: negrito, s: tHora, cor: preto }))
+            ];
+            if (c.rodape) linhas.push({ t: c.rodape, f: fonte, s: tPeq, cor: cinza });
+            const alturaTotal = linhas.reduce((a, l) => a + l.s * 1.22, 0);
+            let y = yTopo - Math.max(0, (alt - alturaTotal) / 2);
+            linhas.forEach(l => {
+                y -= l.s * 1.0;
+                pagina.drawText(caber(textoSeguro(l.t), l.f, l.s, larg), { x, y, size: l.s, font: l.f, color: l.cor });
+                y -= l.s * 0.22;
+            });
+        };
+
+        cartoes.forEach((c, n) => {
+            if (formato.folha) {
+                const k = (inicio + n) % porFolha;
+                if (!pagina || k === 0) pagina = doc.addPage([F.pagina[0] * MM, F.pagina[1] * MM]);
+                const col = k % F.colunas, lin = Math.floor(k / F.colunas);
+                const pad = 2.6;
+                const x0 = F.margemEsq + col * (F.larg + F.vaoH) + pad;
+                const topo = F.pagina[1] - F.margemSup - lin * (F.alt + F.vaoV) - 1.2;
+                desenhar(c, x0 * MM, topo * MM, (F.larg - 2 * pad) * MM, (F.alt - 2.4) * MM);
+            } else {
+                // rolo contínuo: cartão um pouco mais alto que a etiqueta
+                const alt = formato.rolo ? Math.max(formato.alt, 32) : formato.alt;
+                pagina = doc.addPage([formato.larg * MM, alt * MM]);
+                const m = Math.max(formato.margem, 2);
+                desenhar(c, m * MM, (alt - m) * MM, (formato.larg - 2 * m) * MM, (alt - 2 * m) * MM);
             }
         });
         return doc.save();
@@ -504,7 +561,7 @@
         return { nota: String(valor), emBranco: false };
     }
 
-    const API = { FORMATOS, FOLHA, acharMarcadores, endireitarFolha, textoSeguro, LAYOUT, TIPOS, PIMACO_A4356, centroBolinha, montarCodigo, lerCodigo, gerarPdfEtiquetas, homografia, lerBolinhas, lerEtiquetasDaImagem, notaDoValor };
+    const API = { FORMATOS, gerarPdfCartoes, FOLHA, acharMarcadores, endireitarFolha, textoSeguro, LAYOUT, TIPOS, PIMACO_A4356, centroBolinha, montarCodigo, lerCodigo, gerarPdfEtiquetas, homografia, lerBolinhas, lerEtiquetasDaImagem, notaDoValor };
     if (typeof module !== 'undefined' && module.exports) module.exports = API;
     raiz.ENTREGAS_OPS = API;
 })(typeof self !== 'undefined' ? self : (typeof window !== 'undefined' ? window : globalThis));

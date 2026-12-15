@@ -6,7 +6,7 @@
 //   arquivos: [Blob JPEG reduzido de cada foto]               (evidência arquivada no aparelho)
 // As fotos não saem do aparelho.
 
-importScripts('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'entregas_operacoes.js?v=1.2');
+importScripts('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'entregas_operacoes.js?v=1.3');
 
 const LADO_MAX = 2400;      // leitura: QR de 21 mm numa folha A4 ainda fica com ~170 px
 const LADO_ARQUIVO = 1600;  // arquivo: letra à mão legível, ~200-300 KB por página

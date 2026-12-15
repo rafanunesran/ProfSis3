@@ -9554,68 +9554,101 @@ function imprimirListaTutorados() {
     janela.document.close();
 }
 
-function imprimirAgendamentosTutorados() {
+// Cartões de agendamento da tutoria: o mesmo papel das etiquetas de entrega
+// (Pimaco A4356 ou impressora térmica), num PDF que funciona também no app.
+function _cartoesAgendamentoLista() {
     const tutorados = getTutoradosValidos(); // só ativos, sem duplicata
     const idsValidos = new Set(tutorados.map(t => t.id));
-    // Só cartões de tutorados válidos (ignora agendamentos presos a tutorado inativo/duplicado).
     const agendamentos = (data.agendamentos || []).filter(a => a.tutoradoId && idsValidos.has(a.tutoradoId));
-
-    if (agendamentos.length === 0) return alert('Nenhum agendamento com tutorado ativo vinculado para imprimir.');
-
-    // Agrupar por aluno
-    const porAluno = {};
-    agendamentos.forEach(a => {
-        if (!porAluno[a.tutoradoId]) porAluno[a.tutoradoId] = [];
-        porAluno[a.tutoradoId].push(a);
-    });
-
-    let html = `
-        <style>
-            body { font-family: Arial, sans-serif; }
-            .card { border: 1px solid #000; padding: 10px; width: 48%; box-sizing: border-box; margin-bottom: 15px; page-break-inside: avoid; border-radius: 5px; float: left; margin-right: 2%; height: 160px; }
-            .card:nth-child(2n) { margin-right: 0; }
-            .container { overflow: hidden; }
-            @media print { .no-print { display: none; } }
-        </style>
-        <div style="padding: 20px;">
-            <h2 style="text-align: center; margin-bottom: 10px;">Cartões de Agendamento</h2>
-            <div class="container">
-    `;
-
     const today = getTodayString();
-
-    Object.keys(porAluno).forEach(tId => {
-        const t = tutorados.find(x => x.id == tId);
-        if (!t) return;
-
-        // Filtrar futuros e ordenar (pega os próximos 3)
-        const appts = porAluno[tId]
-            .filter(a => a.data >= today)
-            .sort((a,b) => a.data.localeCompare(b.data) || a.inicio.localeCompare(b.inicio))
-            .slice(0, 3);
-
-        if (appts.length === 0) return;
-
-        html += `
-            <div class="card">
-                <h3 style="margin: 0 0 5px 0; border-bottom: 1px solid #ccc; padding-bottom: 5px; font-size: 16px;">${t.nome_estudante}</h3>
-                <p style="margin: 0 0 10px 0; font-size: 12px;"><strong>Turma:</strong> ${t.turma}</p>
-                <strong style="font-size: 12px;">Próximos Atendimentos:</strong>
-                <ul style="margin: 5px 0 0 0; padding-left: 20px; font-size: 13px;">
-                    ${appts.map(a => `<li>${formatDate(a.data)} às ${a.inicio}</li>`).join('')}
-                </ul>
-            </div>
-        `;
+    const dias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const porAluno = {};
+    agendamentos.filter(a => a.data >= today).forEach(a => {
+        (porAluno[a.tutoradoId] = porAluno[a.tutoradoId] || []).push(a);
     });
+    return tutorados
+        .filter(t => porAluno[t.id])
+        .map(t => ({
+            nome: t.nome_estudante,
+            turma: t.turma,
+            horarios: porAluno[t.id]
+                .sort((a, b) => a.data.localeCompare(b.data) || String(a.inicio).localeCompare(String(b.inicio)))
+                .slice(0, 3)
+                .map(a => {
+                    const [y, m, d] = a.data.split('-').map(Number);
+                    return `${dias[new Date(y, m - 1, d).getDay()]} ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')} às ${a.inicio}`;
+                })
+        }))
+        .sort((a, b) => String(a.turma).localeCompare(String(b.turma)) || String(a.nome).localeCompare(String(b.nome)));
+}
 
-    html += `</div></div>`;
+function imprimirAgendamentosTutorados() {
+    const cartoes = _cartoesAgendamentoLista();
+    if (!cartoes.length) return alert('Nenhum agendamento futuro com tutorado ativo para imprimir.');
+    if (typeof ENTREGAS_OPS === 'undefined') return alert('Ainda carregando, tente de novo em alguns segundos.');
+    let fundo = document.getElementById('modalCartoesAgendamento');
+    if (fundo) fundo.remove();
+    fundo = document.createElement('div');
+    fundo.id = 'modalCartoesAgendamento';
+    fundo.className = 'modal';
+    fundo.style.display = 'flex';
+    let formato = 'pimaco';
+    try { formato = localStorage.getItem('ediprof_etq_formato') || 'pimaco'; } catch (e) {}
+    if (!ENTREGAS_OPS.FORMATOS[formato]) formato = 'pimaco';
+    const opcoes = Object.entries(ENTREGAS_OPS.FORMATOS)
+        .map(([k, f]) => `<option value="${k}" ${k === formato ? 'selected' : ''}>${f.nome}</option>`).join('');
+    const linhas = cartoes.map((c, i) => `
+        <label style="display:flex; gap:8px; align-items:center; padding:4px 8px; border-bottom:1px solid #eef1f5; font-size:13px;">
+            <input type="checkbox" class="cartaoAgSel" value="${i}" checked>
+            <span style="flex:1;">${c.nome} <span style="color:#7a869a;">(${c.turma})</span></span>
+            <span style="font-size:11px; color:#5f6b7f;">${c.horarios[0]}${c.horarios.length > 1 ? ' +' + (c.horarios.length - 1) : ''}</span>
+        </label>`).join('');
+    fundo.innerHTML = `
+        <div class="modal-content" style="max-width:520px;">
+            <h3>🖨️ Cartões de agendamento</h3>
+            <p style="font-size:12px; color:#5f6b7f;">Um cartão por tutorado, com os próximos 3 atendimentos.</p>
+            <div style="max-height:40vh; overflow-y:auto; border:1px solid #e3e8ef; border-radius:6px; margin-bottom:10px;">${linhas}</div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                <label style="font-size:13px;">Papel <select id="cartaoAgFormato" style="max-width:240px;"
+                    onchange="try{localStorage.setItem('ediprof_etq_formato',this.value)}catch(e){}; document.getElementById('cartaoAgInicioBox').style.display = this.value==='pimaco' ? '' : 'none';">${opcoes}</select></label>
+                <label id="cartaoAgInicioBox" style="font-size:13px; ${formato === 'pimaco' ? '' : 'display:none;'}">Começar na etiqueta nº
+                    <input type="number" id="cartaoAgInicio" min="1" max="33" value="1" style="width:60px;"></label>
+            </div>
+            <p style="font-size:11px; color:#7a869a; margin-top:8px;">Pimaco: impressora comum, escala 100%. Térmica: um cartão por página; imprima pelo app da impressora (ex.: RawBT).</p>
+            <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:12px;">
+                <button class="btn btn-secondary" onclick="document.getElementById('modalCartoesAgendamento').remove()">Fechar</button>
+                <button class="btn btn-success" id="cartaoAgGerar" onclick="gerarPdfCartoesAgendamento()">🖨️ Gerar PDF</button>
+            </div>
+        </div>`;
+    fundo._cartoes = cartoes;
+    document.body.appendChild(fundo);
+}
 
-    const janela = window.open('', '', 'width=800,height=600');
-    janela.document.write('<html><head><title>Cartões de Agendamento</title></head><body>');
-    janela.document.write(html);
-    janela.document.write('<script>window.print();</script>');
-    janela.document.write('</body></html>');
-    janela.document.close();
+async function gerarPdfCartoesAgendamento() {
+    const fundo = document.getElementById('modalCartoesAgendamento');
+    if (!fundo) return;
+    const sel = [...fundo.querySelectorAll('.cartaoAgSel:checked')].map(x => fundo._cartoes[+x.value]);
+    if (!sel.length) return alert('Marque pelo menos um tutorado.');
+    const formato = document.getElementById('cartaoAgFormato').value;
+    const inicio = parseInt(document.getElementById('cartaoAgInicio').value, 10) || 1;
+    const btn = document.getElementById('cartaoAgGerar');
+    btn.disabled = true; btn.textContent = 'Gerando...';
+    try {
+        const PDFLib = await PDFOPS.lib.pdfLib();
+        const qrcode = await PDFOPS.lib.qr();
+        const bytes = await ENTREGAS_OPS.gerarPdfCartoes(sel, { PDFLib, qrcode }, { formato, inicio });
+        const nome = `cartoes-agendamento-${getTodayString()}.pdf`;
+        if (typeof _entEntregarPdf === 'function') _entEntregarPdf(bytes, nome);
+        else {
+            const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+            const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }
+        if (formato === 'pimaco') document.getElementById('cartaoAgInicio').value = ((inicio - 1 + sel.length) % 33) + 1;
+    } catch (e) {
+        alert('Não consegui gerar o PDF dos cartões: ' + (e.message || e));
+    }
+    btn.disabled = false; btn.textContent = '🖨️ Gerar PDF';
 }
 
 // --- FICHA DE TUTORIA RÁPIDA ---
