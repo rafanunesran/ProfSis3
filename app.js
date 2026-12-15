@@ -3108,7 +3108,7 @@ function renderSecaoRoboPerfil() {
         ${typeof window.EdiProfApp.pausarRoboSalaFuturo === 'function' ? `<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="abrirPainelRobo()">📋 Painel do robô (pausar, recomeçar, registro)</button>` : ''}
         <div id="roboEstadoApp" style="font-size:12px; margin:4px 0 0;">${_roboEstadoAppHtml()}</div>` : ''}
         <div id="roboAparelhos" style="font-size:12px; margin:6px 0 0;">${_roboAparelhosHtml()}</div>
-        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Os lançamentos rodam em segundo plano quando você salva a chamada (ou 5 min antes do fim da aula); acompanhe no Painel do robô.</p>` : (/android/i.test(navigator.userAgent) ? `
+        <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">Dentro da Sala do Futuro, o botão <b>Mapear</b> lê a tela aberta (sem mudar nada) e o EdiProf guarda o mapa sozinho quando você fecha a tela. Os lançamentos rodam em segundo plano quando você salva a chamada (ou 2 min depois do início da aula); acompanhe no Painel do robô.</p>` : (/android/i.test(navigator.userAgent) ? `
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-android/dist/profsis3-debug.apk" download onclick="avisoApkRobo()">📥 Baixar app Android (APK) para testar o login</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O teste só funciona no app instalado pelo APK, não no atalho instalado pelo Chrome.</p>` : `
         ${/Windows/i.test(navigator.userAgent) ? `
@@ -3349,7 +3349,7 @@ function renderPainelRobo() {
         : (((_roboNuvem.sync || {}).principal || '') && (_roboNuvem.sync.principal !== e.aparelho) && e.aparelho) ? `<span style="color:#5f6b7f;">👀 Os lançamentos estão com o aparelho ${escapeHtmlColar((((_roboNuvem.sync.aparelhos || {})[_roboNuvem.sync.principal]) || {}).nome || '')}. Este só acompanha.</span>`
         : outroLancando ? `<span style="color:#2b6cb0;">🔄 Lançando agora no aparelho ${escapeHtmlColar(trava.nome || '')}. Este espera a vez.</span>`
         : e.pausado ? '<span style="color:#c05621;">⏸ Pausado: nada é lançado até você retomar</span>'
-        : '<span style="color:#2f855a;">🟢 Ativo: lança na hora em que você salva a chamada no EdiProf; sem chamada salva, lança sozinho 5 minutos antes do fim da aula</span>';
+        : '<span style="color:#2f855a;">🟢 Ativo: lança na hora em que você salva a chamada no EdiProf; sem chamada salva, lança sozinho 2 minutos depois do início da aula; se você mudar os faltosos ou o registro depois, lança de novo</span>';
 
     const agora = new Date();
     const hhmm = String(agora.getHours()).padStart(2, '0') + ':' + String(agora.getMinutes()).padStart(2, '0');
@@ -3363,12 +3363,11 @@ function renderPainelRobo() {
         if (f[parte]) return `<span title="${escapeHtmlColar(((feitosPor[t.id] || {})[parte]) ? 'Lançado pelo ' + feitosPor[t.id][parte] : '')}">✅</span> <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Lançar de novo na próxima rodada" onclick="refazerRoboPainel('${t.id}','${parte}')">↺</button>`;
         const falha = falhas[t.id + ':' + parte];
         if (falha) return `<span style="color:#c53030;" title="${escapeHtmlColar(falha.motivo)}">❌</span>${typeof window.EdiProfApp.marcarFeitoRoboSalaFuturo === 'function' ? ` <button class="btn btn-secondary" style="padding:0 6px; font-size:11px;" title="Já está lançado na Sala do Futuro: o robô não faz de novo" onclick="marcarFeitoRoboPainel('${t.id}','${parte}')">✔</button>` : ''}`;
-        const [hf, mf] = t.fim.split(':').map(Number);
-        const libera = String(Math.floor((hf * 60 + mf - 5) / 60)).padStart(2, '0') + ':' + String((hf * 60 + mf - 5) % 60).padStart(2, '0');
+        const libera = t.libera || _somarMinutos(t.inicio, 2);
         if (!ehHoje) return '⏳';
         return (libera > hhmm && !(t.inicio <= hhmm && chamadaSalvaNoEdi(t))) ? `<span title="Lança às ${libera}, ou antes se você salvar a chamada no EdiProf">🕒</span>` : '⏳';
     };
-    const origem = { dia: 'do dia', semana: 'da semana', generico: 'genérico' };
+    const origem = { dia: 'do dia', semana: 'da semana', generico: 'genérico', igual: 'registro igual do dia' };
     const linhasAulas = tarefas.map(t => `<tr>
             <td>${t.inicio}–${t.fim}</td><td>${escapeHtmlColar(t.turma)}<br><small style="color:#5f6b7f;">${escapeHtmlColar(t.disciplina)}</small></td>
             <td style="text-align:center;">${t.faltosos.length}</td><td style="text-align:center;">${marca(t, 'chamada')}</td>
@@ -3415,7 +3414,7 @@ function renderPainelRobo() {
             <button class="btn btn-primary" style="margin-top:6px;" onclick="lancarDiaRoboPainel('${dataPainel}')" ${e.pausado || e.rodando ? 'disabled' : ''}>🤖 Lançar ${new Date(dataPainel + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} agora</button>
             ${naFila ? ' <span style="color:#2b6cb0;">Na fila do robô.</span>' : ''}</div>` : ''}
         ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
-            <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 ainda não é hora (lança 5 min antes do fim, ou quando você salva a chamada) · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
+            <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 ainda não é hora (lança 2 min depois do início, ou quando você salva a chamada) · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
             : `<p style="font-size:13px;">Sem aulas na grade ${ehHoje ? 'hoje' : 'neste dia'}.</p>`}
         ${motivos ? `<div style="background:#fff5f5; border:1px solid #feb2b2; border-radius:6px; padding:6px 10px; font-size:12px; margin:6px 0;"><b>Falhas</b><ul style="margin:4px 0 0 16px; padding:0;">${motivos}</ul></div>` : ''}
         <h3 style="margin:12px 0 4px;">Registro de operações</h3>
@@ -3500,7 +3499,14 @@ function testarLoginSalaFuturoApp() {
 // ============================================================================
 // ROBÔ DA SALA DO FUTURO — tarefas do dia (montadas aqui, executadas pelo app Android)
 // Regras combinadas com o professor (08/12/2026):
-//  - Dispara quando o professor salva a chamada no Edi; sem isso, 5 min antes do fim da aula.
+//  - Dispara quando o professor salva a chamada no Edi; sem isso, 2 min depois do INÍCIO da
+//    aula (campo libera; pedido de 15/12, antes era 5 min antes do fim).
+//  - Depois de lançada, se os faltosos ou o registro mudarem no Edi (ao salvar a chamada, por
+//    exemplo), o app compara assinChamada/assinRegistro com o que lançou e lança de novo.
+//  - Dobradinha: cada aula é uma tarefa com o seu horário; o robô marca só aquele horário.
+//  - Sábado letivo e Registro igual (página Controle › Dias especiais, controle_dias.js):
+//    o sábado segue a grade do dia da semana escolhido; o registro igual vale para todas as
+//    aulas daquele dia (Saresp, Conselho de classe...).
 //  - Chamada: na Sala do Futuro só os FALTOSOS (registro "Faltoso" vigente, Faltoso A
 //    ou abaixo da presença mínima) levam falta, salvo se o professor deu presença a ele no
 //    Edi naquele dia. Faltas dadas no Edi a quem não é faltoso ficam só no Edi.
@@ -3517,6 +3523,8 @@ function _inicioDaSemana(dataStr) {
 }
 
 function _conteudoRegistroRobo(turmaId, dataStr, ordemNaSemana) {
+    const igual = _registroIgualDoDia(dataStr);
+    if (igual) return { texto: igual, origem: 'igual' };
     const regs = (data.registrosAula || []).filter(r => r.id_turma == turmaId && (r.conteudo || '').trim());
     const doDia = regs.find(r => r.data === dataStr);
     if (doDia) return { texto: doDia.conteudo.trim(), origem: 'dia' };
@@ -3541,11 +3549,48 @@ function _faltososDaTurmaRobo(turmaId, dataStr) {
     return ativos.filter(e => ehFaltoso(e) && !presenteNoEdi(e)).map(e => e.nome_completo);
 }
 
+// Dias especiais do robô (data.controleAgenda.diasEspeciais, nuvem, sem estudante):
+//   sabados: [{ data: 'AAAA-MM-DD', segue: 1..5 }]  sábado letivo com a grade de um dia da semana
+//   registrosIguais: [{ data, texto }]              mesmo registro em todas as aulas do dia
+function _diasEspeciaisRobo() {
+    const a = (data && data.controleAgenda) || {};
+    const d = a.diasEspeciais || {};
+    return { sabados: Array.isArray(d.sabados) ? d.sabados : [], registrosIguais: Array.isArray(d.registrosIguais) ? d.registrosIguais : [] };
+}
+function _sabadoLetivoSegue(dataStr) {
+    const s = _diasEspeciaisRobo().sabados.find(x => x && x.data === dataStr);
+    return s ? parseInt(s.segue) || 0 : 0;
+}
+function _registroIgualDoDia(dataStr) {
+    const r = _diasEspeciaisRobo().registrosIguais.find(x => x && x.data === dataStr && (x.texto || '').trim());
+    return r ? r.texto.trim() : '';
+}
+
+// Assinatura curta (não dá para voltar ao texto): é o que o app guarda e sincroniza para saber
+// se os faltosos ou o registro mudaram depois do lançamento. Nomes nunca vão para o banco.
+function _assinaturaRobo(txt) {
+    let h1 = 0x811c9dc5, h2 = 0x2545f491;
+    for (let i = 0; i < txt.length; i++) {
+        const c = txt.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+function _somarMinutos(hhmm, min) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || '');
+    if (!m) return '';
+    const t = (+m[1]) * 60 + (+m[2]) + min;
+    return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+}
+
 // Lista de tarefas de um dia: uma por aula (bloco da grade) de turma regular do professor.
 function tarefasRoboSalaFuturo(dataStr) {
     dataStr = dataStr || getTodayString();
     const d = new Date(dataStr + 'T12:00:00');
-    const diaSemana = d.getDay();
+    let diaSemana = d.getDay();
+    if (diaSemana === 6) diaSemana = _sabadoLetivoSegue(dataStr);
     if (diaSemana === 0 || diaSemana === 6) return [];
     const grade = data.schoolGrade || data.gradeHoraria || [];
     const excecao = (data.schoolExceptions || data.gradeHorariaExcecoes || []).find(e => e.data === dataStr);
@@ -3564,12 +3609,17 @@ function tarefasRoboSalaFuturo(dataStr) {
         ordem[turma.id] = (ordem[turma.id] || 0);
         const ordemSemana = (data.registrosAula || []).filter(r => r.id_turma == turma.id && r.data >= _inicioDaSemana(dataStr) && r.data < dataStr).length + ordem[turma.id]++;
         const reg = _conteudoRegistroRobo(turma.id, dataStr, ordemSemana);
+        const faltosos = _faltososDaTurmaRobo(turma.id, dataStr);
         tarefas.push({
             id: `${dataStr}_${b.id}_${turma.id}`,
             data: dataStr, inicio: b.inicio, fim: b.fim, bimestre: bim,
+            libera: _somarMinutos(b.inicio, 2), // lança 2 min depois do início da aula
             turmaId: String(turma.id), turma: turma.nome || turma.ano_serie || '', disciplina: turma.disciplina || '',
-            faltosos: _faltososDaTurmaRobo(turma.id, dataStr),
-            registro: reg.texto, origemRegistro: reg.origem
+            faltosos,
+            registro: reg.texto, origemRegistro: reg.origem,
+            // Para relançar só quando mudar. Registro genérico não conta (o texto pode variar sozinho).
+            assinChamada: _assinaturaRobo('c|' + faltosos.map(_normRobo).sort().join('|')),
+            assinRegistro: reg.origem === 'generico' ? '' : _assinaturaRobo('r|' + reg.texto.trim())
         });
     });
     return tarefas;
@@ -3592,7 +3642,7 @@ function _roboAdicionarDia(dataStr) {
     localStorage.setItem('robo_dias_extras', JSON.stringify(l.slice(-40)));
 }
 
-// Manda ao app as tarefas de hoje (o app agenda cada uma para o fim da aula). Roda ao abrir
+// Manda ao app as tarefas de hoje (o app agenda cada uma para 2 min depois do início). Roda ao abrir
 // o EdiProf e a cada 10 minutos, para pegar chamadas feitas depois.
 function enviarTarefasRoboApp() {
     if (!window.EdiProfApp || typeof window.EdiProfApp.agendarRoboSalaFuturo !== 'function') return;

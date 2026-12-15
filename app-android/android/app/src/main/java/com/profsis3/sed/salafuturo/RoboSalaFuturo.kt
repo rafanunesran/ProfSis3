@@ -23,8 +23,11 @@ import java.util.Locale
  * Fila do robô da Sala do Futuro no aparelho.
  *
  * O EdiProf (app.js, tarefasRoboSalaFuturo) manda as aulas do dia: turma, horário, faltosos e
- * texto do registro. Aqui elas ficam guardadas, e um alarme toca 5 min antes do fim de cada aula
- * (ou o EdiProf libera na hora, quando o professor salva a chamada: liberar). No
+ * texto do registro. Aqui elas ficam guardadas, e um alarme toca 2 min depois do INÍCIO de cada
+ * aula (campo "libera", pedido de 15/12; tarefas antigas sem ele: 5 min antes do fim), ou o
+ * EdiProf libera na hora, quando o professor salva a chamada (liberar). Quando as tarefas chegam
+ * de novo e os faltosos ou o registro de uma aula já lançada mudaram (assinChamada /
+ * assinRegistro diferentes da marca guardada no lançamento), a parte volta para a fila. No
  * alarme o app liga o RoboServico, que lança em segundo plano (ou, se o Android não deixar começar
  * sozinho, mostra um aviso que abre com um toque). Quem preenche a página é o script
  * assets/robo/sala-futuro-acoes.js, rodado em segundo plano pelo RoboServico.
@@ -43,7 +46,38 @@ object RoboSalaFuturo {
     fun agendar(ctx: Context, json: String) {
         val novas = try { JSONArray(json) } catch (e: Exception) { return }
         prefs(ctx).edit().putString("tarefas", novas.toString()).apply()
+        val mudou = relancarMudancas(ctx, novas)
         agendarProximo(ctx)
+        if (mudou) android.os.Handler(android.os.Looper.getMainLooper()).post { disparar(ctx) }
+    }
+
+    /** O que identifica o lançamento de uma parte: faltosos (chamada) ou texto do registro. */
+    private fun assinatura(t: JSONObject, parte: String): String =
+        t.optString(if (parte == "chamada") "assinChamada" else "assinRegistro", "")
+
+    /**
+     * Pedido de 15/12: depois de lançada, se os faltosos ou o registro da aula mudaram no EdiProf,
+     * lança de novo. Compara com a assinatura guardada na marca de feito (vem também de outro
+     * aparelho). Marca sem assinatura (APK antigo) não é comparada; registro genérico também não.
+     */
+    private fun relancarMudancas(ctx: Context, novas: JSONArray): Boolean {
+        val f = feitos(ctx)
+        val em = feitosEm(ctx)
+        var mudou = false
+        for (i in 0 until novas.length()) {
+            val t = novas.optJSONObject(i) ?: continue
+            val id = t.optString("id")
+            val estado = f.optJSONObject(id) ?: continue
+            for (parte in listOf("chamada", "registro")) {
+                if (!estado.optBoolean(parte)) continue
+                val antes = em.optJSONObject("$id:$parte")?.optString("s", "") ?: ""
+                val agora = assinatura(t, parte)
+                if (antes.isEmpty() || agora.isEmpty() || antes == agora) continue
+                refazer(ctx, id, parte, "mudou no EdiProf (" + (if (parte == "chamada") "faltosos" else "texto do registro") + ")")
+                mudou = true
+            }
+        }
+        return mudou
     }
 
     private fun feitos(ctx: Context): JSONObject =
@@ -57,8 +91,14 @@ object RoboSalaFuturo {
     }
     private fun fimEmMs(t: JSONObject) = horaEmMs(t, "fim")
 
-    /** Quando a aula pode ser lançada: 5 min antes do fim (pedido do professor, 08/12). */
-    private fun liberaEmMs(t: JSONObject): Long { val f = fimEmMs(t); return if (f == 0L) 0L else f - ANTES_DO_FIM }
+    /**
+     * Quando a aula pode ser lançada: na hora "libera" mandada pelo EdiProf (2 min depois do
+     * início, pedido de 15/12); tarefas sem ela, 5 min antes do fim (pedido de 08/12).
+     */
+    private fun liberaEmMs(t: JSONObject): Long {
+        if (t.optString("libera").isNotEmpty()) { val l = horaEmMs(t, "libera"); if (l != 0L) return l }
+        val f = fimEmMs(t); return if (f == 0L) 0L else f - ANTES_DO_FIM
+    }
 
     private fun liberadas(ctx: Context): JSONObject =
         try { JSONObject(prefs(ctx).getString("liberadas", "{}")) } catch (e: Exception) { JSONObject() }
@@ -113,7 +153,11 @@ object RoboSalaFuturo {
         val e = f.optJSONObject(id) ?: JSONObject()
         e.put(parte, true)
         f.put(id, e)
-        marcarParaEnviar(ctx, id, parte, true)
+        // Guarda o que foi lançado (faltosos / texto), para relançar se mudar no EdiProf.
+        val todas = try { JSONArray(prefs(ctx).getString("tarefas", "[]")) } catch (x: Exception) { JSONArray() }
+        var s = ""
+        for (i in 0 until todas.length()) { val t = todas.optJSONObject(i) ?: continue; if (t.optString("id") == id) { s = assinatura(t, parte); break } }
+        marcarParaEnviar(ctx, id, parte, true, s)
         // Só guarda as marcas dos últimos 30 dias.
         val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - 30L * 24 * 3600 * 1000))
         val chaves = f.keys().asSequence().toList()
@@ -129,15 +173,15 @@ object RoboSalaFuturo {
     private fun feitosEm(ctx: Context): JSONObject =
         try { JSONObject(prefs(ctx).getString("feitos_em", "{}")) } catch (e: Exception) { JSONObject() }
 
-    private fun marcarParaEnviar(ctx: Context, id: String, parte: String, v: Boolean) {
+    private fun marcarParaEnviar(ctx: Context, id: String, parte: String, v: Boolean, s: String = "") {
         val agora = System.currentTimeMillis()
         val por = RoboSync.nome(ctx)
         val em = feitosEm(ctx)
-        em.put("$id:$parte", JSONObject().put("v", v).put("em", agora).put("por", por))
+        em.put("$id:$parte", JSONObject().put("v", v).put("em", agora).put("por", por).also { if (s.isNotEmpty()) it.put("s", s) })
         val limite = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(agora - 30L * 24 * 3600 * 1000))
         em.keys().asSequence().toList().forEach { if (it.take(10) < limite) em.remove(it) }
         val fila = try { JSONArray(prefs(ctx).getString("feitos_fila", "[]")) } catch (e: Exception) { JSONArray() }
-        fila.put(JSONObject().put("id", id).put("parte", parte).put("v", v).put("em", agora).put("por", por))
+        fila.put(JSONObject().put("id", id).put("parte", parte).put("v", v).put("em", agora).put("por", por).also { if (s.isNotEmpty()) it.put("s", s) })
         while (fila.length() > 300) fila.remove(0)
         prefs(ctx).edit().putString("feitos_em", em.toString()).putString("feitos_fila", fila.toString()).apply()
     }
@@ -192,7 +236,8 @@ object RoboSalaFuturo {
                 val e = f.optJSONObject(id) ?: JSONObject()
                 if (v) e.put(parte, true) else e.remove(parte)
                 if (e.length() > 0) f.put(id, e) else f.remove(id)
-                em.put(chave, JSONObject().put("v", v).put("em", m.optLong("em")).put("por", m.optString("por")))
+                em.put(chave, JSONObject().put("v", v).put("em", m.optLong("em")).put("por", m.optString("por"))
+                    .also { if (m.optString("s").isNotEmpty()) it.put("s", m.optString("s")) })
                 if (v && local?.optBoolean("v") != true) log(ctx, "✅ $parte da aula $id já lançada pelo aparelho " + m.optString("por") + ".")
                 mudou = true
             }
@@ -321,12 +366,13 @@ object RoboSalaFuturo {
     }
 
     /** Refaz uma parte (chamada/registro) de uma aula. */
-    fun refazer(ctx: Context, id: String, parte: String) {
+    fun refazer(ctx: Context, id: String, parte: String, motivo: String = "") {
         val f = feitos(ctx)
         f.optJSONObject(id)?.remove(parte)
         prefs(ctx).edit().putString("feitos", f.toString()).apply()
         marcarParaEnviar(ctx, id, parte, false)
-        log(ctx, "↺ Refazer $parte da aula $id.")
+        if (motivo.isEmpty()) log(ctx, "↺ Refazer $parte da aula $id.")
+        else log(ctx, "↺ Lançar de novo $parte de " + descreverAula(ctx, id) + ": $motivo.")
     }
 
     /**

@@ -180,7 +180,7 @@ async function enviarFeitos(apagar = []) {
   const porAula = {}, caminhos = [];
   fila.forEach(m => {
     if (!m) return;
-    (porAula[m.id] = porAula[m.id] || {})[m.parte] = { v: !!m.v, em: Number(m.em) || 0, por: m.por || '' };
+    (porAula[m.id] = porAula[m.id] || {})[m.parte] = Object.assign({ v: !!m.v, em: Number(m.em) || 0, por: m.por || '' }, m.s ? { s: String(m.s) } : {});
     caminhos.push(cam('feitos', m.id, m.parte));
   });
   apagar.forEach(k => caminhos.push(cam('feitos', k)));

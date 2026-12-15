@@ -1,6 +1,8 @@
 // Fila do robô da Sala do Futuro no computador. Cópia fiel de RoboSalaFuturo.kt (APK):
 // tarefas do dia vindas do EdiProf, marcas de feito, liberação pela chamada salva, pedidos de
-// notas, registro (12 meses), diagnósticos e o "alarme" 5 min antes do fim de cada aula.
+// notas, registro (12 meses), diagnósticos e o "alarme" 2 min depois do início de cada aula
+// (campo "libera", 15/12; tarefas sem ele: 5 min antes do fim). Faltosos ou registro mudados
+// no EdiProf depois do lançamento (assinChamada/assinRegistro) põem a parte de volta na fila.
 'use strict';
 const prefs = require('./prefs');
 
@@ -28,13 +30,38 @@ function horaEmMs(t, campo) {
   if (!m || !n) return 0;
   return new Date(+m[1], +m[2] - 1, +m[3], +n[1], +n[2], 0, 0).getTime();
 }
-function liberaEmMs(t) { const f = horaEmMs(t, 'fim'); return f === 0 ? 0 : f - ANTES_DO_FIM; }
+function liberaEmMs(t) {
+  if (t.libera) { const l = horaEmMs(t, 'libera'); if (l) return l; }
+  const f = horaEmMs(t, 'fim'); return f === 0 ? 0 : f - ANTES_DO_FIM;
+}
+
+function assinatura(t, parte) { return String((t && t[parte === 'chamada' ? 'assinChamada' : 'assinRegistro']) || ''); }
+
+// Pedido de 15/12: faltosos ou registro mudaram no EdiProf depois de lançados → lança de novo.
+function relancarMudancas(novas) {
+  const f = feitos(), em = feitosEm();
+  let mudou = false;
+  novas.forEach(t => {
+    const estado = t && f[t.id];
+    if (!estado) return;
+    ['chamada', 'registro'].forEach(parte => {
+      if (!estado[parte]) return;
+      const antes = String((em[t.id + ':' + parte] || {}).s || ''), agora = assinatura(t, parte);
+      if (!antes || !agora || antes === agora) return;
+      refazer(t.id, parte, 'mudou no EdiProf (' + (parte === 'chamada' ? 'faltosos' : 'texto do registro') + ')');
+      mudou = true;
+    });
+  });
+  return mudou;
+}
 
 function agendar(json) {
   let novas; try { novas = JSON.parse(json); } catch (e) { return; }
   if (!Array.isArray(novas)) return;
   p().set({ tarefas: novas });
+  const mudou = relancarMudancas(novas);
   agendarProximo();
+  if (mudou) setImmediate(() => disparar());
 }
 
 function liberar(data, turmaId) {
@@ -70,7 +97,7 @@ function descreverAula(id) {
 function concluir(id, parte) {
   const f = feitos();
   f[id] = Object.assign(f[id] || {}, { [parte]: true });
-  marcarParaEnviar(id, parte, true);
+  marcarParaEnviar(id, parte, true, assinatura(tarefas().find(x => x && x.id === id), parte));
   const limite = isoDia(Date.now() - 30 * 24 * 3600 * 1000);
   Object.keys(f).forEach(k => { if (k.slice(0, 10) < limite) delete f[k]; });
   p().set({ feitos: f });
@@ -83,14 +110,14 @@ function parar(sim) { p().set({ parado: !!sim }); }
 // ---- Marcas compartilhadas entre aparelhos (RoboSync).
 function feitosEm() { return p().getJson('feitos_em', {}) || {}; }
 
-function marcarParaEnviar(id, parte, v) {
+function marcarParaEnviar(id, parte, v, s) {
   const agora = Date.now(), por = sync().nome();
   const em = feitosEm();
-  em[id + ':' + parte] = { v, em: agora, por };
+  em[id + ':' + parte] = Object.assign({ v, em: agora, por }, s ? { s } : {});
   const limite = isoDia(agora - 30 * 24 * 3600 * 1000);
   Object.keys(em).forEach(k => { if (k.slice(0, 10) < limite) delete em[k]; });
   const fila = feitosParaEnviar();
-  fila.push({ id, parte, v, em: agora, por });
+  fila.push(Object.assign({ id, parte, v, em: agora, por }, s ? { s } : {}));
   while (fila.length > 300) fila.shift();
   p().set({ feitos_em: em, feitos_fila: fila });
 }
@@ -130,7 +157,7 @@ function mesclarFeitos(remotos) {
       const e = f[id] || {};
       if (v) e[parte] = true; else delete e[parte];
       if (Object.keys(e).length) f[id] = e; else delete f[id];
-      em[chave] = { v, em: Number(m.em) || 0, por: m.por || '' };
+      em[chave] = Object.assign({ v, em: Number(m.em) || 0, por: m.por || '' }, m.s ? { s: String(m.s) } : {});
       if (v && !(local && local.v)) log('✅ ' + parte + ' da aula ' + id + ' já lançada pelo aparelho ' + (m.por || '') + '.');
       mudou = true;
     });
@@ -207,12 +234,12 @@ function recomecarHoje() {
   log('↺ Professor recomeçou as aulas de hoje.');
 }
 
-function refazer(id, parte) {
+function refazer(id, parte, motivo) {
   const f = feitos();
   if (f[id]) delete f[id][parte];
   p().set({ feitos: f });
   marcarParaEnviar(id, parte, false);
-  log('↺ Refazer ' + parte + ' da aula ' + id + '.');
+  log(motivo ? '↺ Lançar de novo ' + parte + ' de ' + descreverAula(id) + ': ' + motivo + '.' : '↺ Refazer ' + parte + ' da aula ' + id + '.');
 }
 
 function limparVisao() { p().set({ log_visto_desde: Date.now() }); }

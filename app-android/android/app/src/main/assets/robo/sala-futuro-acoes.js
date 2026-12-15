@@ -18,7 +18,12 @@
  *  - frequencia___lancamentoDetalhes: mesmo datepicker e horário (label.multi-select-menuitem
  *    com input#inputAula_N); cartões .card_aluno1 com p.nome_aluno ("NN - NOME") e a caixa
  *    em .card_aluno__falta (marcada = PRESENTE, como na extensão antiga). "Excluir" visível =
- *    chamada já lançada naquela aula: o robô não mexe.
+ *    chamada já lançada naquela aula: se as marcas já batem com os faltosos, o robô não mexe;
+ *    se não batem (o professor mudou os faltosos no Edi e a aula voltou para a fila), ajusta as
+ *    caixas e salva de novo (pedido de 15/12).
+ *  - Horário: o robô deixa marcado SÓ o horário da aula (t.inicio). Em dobradinha a Sala do
+ *    Futuro pode trazer os dois horários marcados; antes a 2ª aula via o "Excluir" da 1ª e era
+ *    dada como feita sem chamada própria (pedido de 15/12: chamada nas duas aulas).
  * Chamada: só os faltosos (lista vinda do EdiProf) ficam com falta; o resto, presente.
  */
 (function () {
@@ -208,14 +213,37 @@
             esperar('Horário ' + t.inicio + ' não aparece na Sala do Futuro (horários: ' + caixas.map(rotuloDe).join('; ').slice(0, 150) + ')');
             return false;
         }
+        var trocar = function (c, valor) {
+            clicar(c);
+            if (c.checked !== valor) { c.checked = valor; c.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) window.jQuery(c).trigger('change'); }
+        };
         if (!alvo.checked) {
-            clicar(alvo);
-            if (!alvo.checked) { alvo.checked = true; alvo.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) window.jQuery(alvo).trigger('change'); }
+            trocar(alvo, true);
             log(rotulo + ': horário ' + t.inicio);
             pausa = 2; // espera a lista de alunos / os cartões carregarem
             return false;
         }
+        // Dobradinha: só o horário desta aula fica marcado (cada aula tem a sua chamada/registro).
+        var outra = caixas.filter(function (c) { return c !== alvo && c.checked; })[0];
+        if (outra) {
+            if ((s.desmarcou || 0) >= 6) { esperar('Não consegui deixar marcado só o horário ' + t.inicio); return false; }
+            s.desmarcou = (s.desmarcou || 0) + 1;
+            trocar(outra, false);
+            log(rotulo + ': desmarcou o outro horário (' + rotuloDe(outra).slice(0, 40) + ')');
+            pausa = 2;
+            return false;
+        }
         return true;
+    }
+
+    // Quantas caixas da chamada na tela não batem com os faltosos (caixa marcada = presente).
+    function diferencasChamada(cards, faltosos) {
+        var n = 0;
+        cards.forEach(function (c) {
+            var caixa = c.querySelector('.card_aluno__falta input[type=checkbox]') || c.querySelector('input[type=checkbox]');
+            if (caixa && caixa.checked !== (faltosos.indexOf(nomeCartao(c)) < 0)) n++;
+        });
+        return n;
     }
 
     function nomeCartao(card) {
@@ -246,6 +274,12 @@
                 var fin = todos('button, a, input[type=button]').filter(function (b) { return /^FINALIZAR/.test(texto(b) || norm(b.value)); })[0];
                 if (fin && !s.finalizou) { clicar(fin); s.finalizou = true; log(rot + ': Finalizar'); return 'andando'; }
                 var gravou = /COM SUCESSO|SALVA COM|REGISTRADA|GRAVADA/.test(corpoF) || todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; });
+                // Correção de chamada que já existia: o Excluir já estava lá, então só vale com as
+                // caixas na tela batendo com os faltosos (ou mensagem de sucesso).
+                if (gravou && s.editando && !/COM SUCESSO|SALVA COM|REGISTRADA|GRAVADA/.test(corpoF)) {
+                    var cs = todos('.card_aluno1, .card_aluno');
+                    gravou = cs.length > 0 && diferencasChamada(cs, (t.faltosos || []).map(norm)) === 0;
+                }
                 s.posSalvar = (s.posSalvar || 0) + 1;
                 if (gravou && s.posSalvar >= 2) return 'feito';
                 if (s.posSalvar > 8) throw 'Cliquei em Salvar e a Sala do Futuro não confirmou a chamada. Confira se ela entrou.';
@@ -256,11 +290,15 @@
             if (!escolherHorario(t, rot, s)) return 'andando';
             var cards = todos('.card_aluno1, .card_aluno');
             if (!cards.length) return esperar('A lista de alunos não apareceu');
-            if (todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; })) {
-                log(rot + ': a Sala do Futuro já tem chamada gravada nesta aula (botão Excluir); não mexi.');
-                return 'feito';
-            }
             var faltosos = (t.faltosos || []).map(norm);
+            if (!s.editando && todos('button').some(function (b) { return texto(b) === 'EXCLUIR'; })) {
+                var dif = diferencasChamada(cards, faltosos);
+                if (!dif) {
+                    log(rot + ': a Sala do Futuro já tem esta chamada gravada, igual aos faltosos do Edi; não mexi.');
+                    return 'feito';
+                }
+                if (!s.editando) { s.editando = true; log(rot + ': chamada já gravada com ' + dif + ' marcação(ões) diferente(s) dos faltosos do Edi; corrigindo.'); }
+            }
             if (!s.conferiu) {
                 var nomes = cards.map(nomeCartao);
                 var fora = faltosos.filter(function (f) { return nomes.indexOf(f) < 0; });
@@ -369,6 +407,7 @@
             var area = todos('textarea[name="o.Descricao"]')[0];
             if (!area) return esperar('Campo do registro não encontrado');
             if (area.value.trim() !== t.registro.trim()) {
+                if (area.value.trim() && !s.trocouTexto) { s.trocouTexto = true; log('Registro ' + t.turma + ': a Sala do Futuro já tinha texto nesta aula; troquei pelo do Edi.'); }
                 preencher(area, t.registro); esperas = 0;
                 log('Registro ' + t.turma + ': texto (' + t.origemRegistro + ')');
                 return 'andando';

@@ -265,7 +265,8 @@ object RoboSync {
             val m = fila.optJSONObject(i) ?: continue
             val id = m.optString("id"); val parte = m.optString("parte")
             val aula = porAula.optJSONObject(id) ?: JSONObject().also { porAula.put(id, it) }
-            aula.put(parte, JSONObject().put("v", m.optBoolean("v")).put("em", m.optLong("em")).put("por", m.optString("por")))
+            aula.put(parte, JSONObject().put("v", m.optBoolean("v")).put("em", m.optLong("em")).put("por", m.optString("por"))
+                .also { if (m.optString("s").isNotEmpty()) it.put("s", m.optString("s")) })
             caminhos.add(cam("feitos", id, parte))
         }
         apagar.forEach { caminhos.add(cam("feitos", it)) }

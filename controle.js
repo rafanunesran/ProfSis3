@@ -2,7 +2,8 @@
 //
 // Só aparece para quem tem o robô ligado (currentUser.roboSalaFuturo, chave do Super Admin).
 // Cada macro é uma aba da página (lista MACROS_CONTROLE): para pôr uma macro nova, basta
-// escrever o seu render e acrescentá-la à lista. O Pente diário fica em controle_pente.js.
+// escrever o seu render e acrescentá-la à lista. O Pente diário fica em controle_pente.js;
+// Dias especiais (sábado letivo, registro igual) em controle_dias.js.
 //
 // MACRO 1 — CHECAGEM DE NOTAS (sugestão para a Sala do Futuro)
 // Nas datas que o professor escolhe (não é recorrente), o robô do app:
@@ -23,7 +24,8 @@
 
 const MACROS_CONTROLE = [
     { id: 'checagemNotas', titulo: '🧮 Notas na Sala do Futuro', render: () => htmlMacroChecagemNotas() },
-    { id: 'penteFino', titulo: '🔎 Pente diário', render: () => typeof htmlMacroPente === 'function' ? htmlMacroPente() : '' }
+    { id: 'penteFino', titulo: '🔎 Pente diário', render: () => typeof htmlMacroPente === 'function' ? htmlMacroPente() : '' },
+    { id: 'diasEspeciais', titulo: '📅 Dias especiais', render: () => typeof htmlMacroDias === 'function' ? htmlMacroDias() : '' }
 ];
 
 const RODADA_CONTROLE_VALIDADE = 3 * 60 * 60 * 1000; // rodada parada há 3 h é dada por encerrada
