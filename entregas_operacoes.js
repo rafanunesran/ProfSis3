@@ -71,14 +71,26 @@
         return String(t || '').normalize('NFC').replace(/[^\x20-\x7E -ÿ·–—…º]/g, '');
     }
 
+    // Papéis de impressão. Pimaco: folha A4 com 33. Os demais: uma etiqueta por página do
+    // tamanho do papel da impressora térmica (o app da impressora, ex. RawBT, imprime o PDF).
+    const FORMATOS = {
+        pimaco:   { nome: 'Folha A4 Pimaco A4356 (33 por folha)', folha: true },
+        rolo58:   { nome: 'Térmica 58 mm (rolo contínuo)', larg: 58, alt: 24, margem: 5 },
+        rolo80:   { nome: 'Térmica 80 mm (rolo contínuo)', larg: 80, alt: 30, margem: 4 },
+        etq60x40: { nome: 'Etiqueta térmica 60 × 40 mm', larg: 60, alt: 40, margem: 2 },
+        etq50x30: { nome: 'Etiqueta térmica 50 × 30 mm', larg: 50, alt: 30, margem: 1.5 },
+        etq40x30: { nome: 'Etiqueta térmica 40 × 30 mm', larg: 40, alt: 30, margem: 1.2 }
+    };
+
     /**
      * Gera o PDF das etiquetas.
      * itens: [{ codigo, nome, linha2 }]
      * libs: { PDFLib, qrcode }  (pdf-lib e qrcode-generator)
-     * opcoes: { inicio: posição da 1ª etiqueta livre na folha (1..33) }
+     * opcoes: { formato: chave de FORMATOS (padrão pimaco), inicio: 1ª etiqueta livre na folha Pimaco (1..33) }
      */
     async function gerarPdfEtiquetas(itens, libs, opcoes) {
         const { PDFDocument, StandardFonts, rgb } = libs.PDFLib;
+        const formato = FORMATOS[(opcoes && opcoes.formato) || 'pimaco'] || FORMATOS.pimaco;
         const F = PIMACO_A4356;
         const porFolha = F.colunas * F.linhas;
         const inicio = Math.max(1, Math.min(porFolha, parseInt((opcoes && opcoes.inicio) || 1, 10) || 1)) - 1;
@@ -89,17 +101,8 @@
         const preto = rgb(0, 0, 0), cinza = rgb(0.55, 0.55, 0.55);
         let pagina = null;
 
-        itens.forEach((item, n) => {
-            const pos = inicio + n;
-            const k = pos % porFolha;
-            if (!pagina || k === 0) pagina = doc.addPage([F.pagina[0] * MM, F.pagina[1] * MM]);
-            const col = k % F.colunas, lin = Math.floor(k / F.colunas);
-            const x0 = (F.margemEsq + col * (F.larg + F.vaoH) + F.recuo) * MM;
-            const topoEtq = F.pagina[1] - F.margemSup - lin * (F.alt + F.vaoV);
-            const q = F.qr * MM;
-            const yTopo = (topoEtq - (F.alt - F.qr) / 2) * MM;   // topo do QR (PDF: y para cima)
-
-            // QR
+        // Uma etiqueta com o QR de lado q (pontos) e o topo do QR em (x0, yTopo).
+        const desenhar = (item, x0, yTopo, q) => {
             const qr = libs.qrcode(0, 'M');
             qr.addData(item.codigo);
             qr.make();
@@ -108,30 +111,44 @@
             for (let r = 0; r < nMod; r++) {
                 for (let c = 0; c < nMod; c++) {
                     if (!qr.isDark(r, c)) continue;
-                    // junta módulos vizinhos da mesma linha num retângulo só
                     let c2 = c;
                     while (c2 + 1 < nMod && qr.isDark(r, c2 + 1)) c2++;
                     pagina.drawRectangle({ x: x0 + c * m, y: yTopo - (r + 1) * m, width: (c2 - c + 1) * m + 0.05, height: m + 0.05, color: preto });
                     c = c2;
                 }
             }
-
-            // Texto
             const xt = x0 + LAYOUT.textoU * q;
             const largTexto = (LAYOUT.largura - LAYOUT.textoU) * q;
             const t1 = 0.135 * q, t2 = 0.105 * q;
             pagina.drawText(caber(textoSeguro(item.nome), negrito, t1, largTexto), { x: xt, y: yTopo - t1 * 0.85, size: t1, font: negrito, color: preto });
             pagina.drawText(caber(textoSeguro(item.linha2), fonte, t2, largTexto), { x: xt, y: yTopo - t1 * 0.85 - t2 * 1.3, size: t2, font: fonte, color: preto });
-
-            // Bolinhas
             LAYOUT.valores.forEach((v, i) => {
                 const c = centroBolinha(i);
                 const cx = x0 + c.u * q, cy = yTopo - c.v * q, r = LAYOUT.raio * q;
-                pagina.drawCircle({ x: cx, y: cy, size: r, borderColor: preto, borderWidth: 0.6 });
+                pagina.drawCircle({ x: cx, y: cy, size: r, borderColor: preto, borderWidth: Math.max(0.5, 0.03 * q / MM) });
                 const tam = r * (v.length > 1 ? 0.8 : 1.0);
                 const w = fonte.widthOfTextAtSize(v, tam);
-                pagina.drawText(v, { x: cx - w / 2, y: cy - tam * 0.35, size: tam, font: fonte, color: cinza });
+                pagina.drawText(v, { x: cx - w / 2, y: cy - tam * 0.35, size: tam, font: fonte, color: formato.folha ? cinza : rgb(0.35, 0.35, 0.35) });
             });
+        };
+
+        itens.forEach((item, n) => {
+            if (formato.folha) {
+                const pos = inicio + n;
+                const k = pos % porFolha;
+                if (!pagina || k === 0) pagina = doc.addPage([F.pagina[0] * MM, F.pagina[1] * MM]);
+                const col = k % F.colunas, lin = Math.floor(k / F.colunas);
+                const x0 = (F.margemEsq + col * (F.larg + F.vaoH) + F.recuo) * MM;
+                const topoEtq = F.pagina[1] - F.margemSup - lin * (F.alt + F.vaoV);
+                desenhar(item, x0, (topoEtq - (F.alt - F.qr) / 2) * MM, F.qr * MM);
+            } else {
+                // Uma etiqueta por página, centrada, do maior tamanho que cabe.
+                pagina = doc.addPage([formato.larg * MM, formato.alt * MM]);
+                const q = Math.min((formato.larg - 2 * formato.margem) / LAYOUT.largura, formato.alt - 2 * formato.margem);
+                const x0 = (formato.larg - q * LAYOUT.largura) / 2;
+                const yTopo = formato.alt - (formato.alt - q) / 2;
+                desenhar(item, x0 * MM, yTopo * MM, q * MM);
+            }
         });
         return doc.save();
     }
@@ -487,7 +504,7 @@
         return { nota: String(valor), emBranco: false };
     }
 
-    const API = { FOLHA, acharMarcadores, endireitarFolha, textoSeguro, LAYOUT, TIPOS, PIMACO_A4356, centroBolinha, montarCodigo, lerCodigo, gerarPdfEtiquetas, homografia, lerBolinhas, lerEtiquetasDaImagem, notaDoValor };
+    const API = { FORMATOS, FOLHA, acharMarcadores, endireitarFolha, textoSeguro, LAYOUT, TIPOS, PIMACO_A4356, centroBolinha, montarCodigo, lerCodigo, gerarPdfEtiquetas, homografia, lerBolinhas, lerEtiquetasDaImagem, notaDoValor };
     if (typeof module !== 'undefined' && module.exports) module.exports = API;
     raiz.ENTREGAS_OPS = API;
 })(typeof self !== 'undefined' ? self : (typeof window !== 'undefined' ? window : globalThis));

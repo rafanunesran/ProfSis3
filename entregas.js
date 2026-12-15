@@ -205,6 +205,10 @@ function _entHtmlImprimir() {
             <span style="flex:1;">${_entEsc(l.e.nome_completo)}</span>
             ${l.obs ? `<span style="font-size:11px; color:${l.obs === 'faltou hoje' ? '#c53030' : '#7a869a'};">${_entEsc(l.obs)}</span>` : ''}
         </label>`).join('');
+    const formato = _entFormato();
+    const ehPimaco = formato === 'pimaco';
+    const opcoesFormato = Object.entries(ENTREGAS_OPS.FORMATOS || { pimaco: { nome: 'Folha A4 Pimaco A4356' } })
+        .map(([k, f]) => `<option value="${k}" ${k === formato ? 'selected' : ''}>${_entEsc(f.nome)}</option>`).join('');
     return `
         <div style="margin-bottom:8px;">${tipoBtn('pesquisa', '📚 Pesquisa / atividade')}${tipoBtn('compensacao', '⚖️ Compensação')}${tipoBtn('advertencia', '⚠️ Advertência')}</div>
         <div style="margin-bottom:8px;">${filtro}</div>
@@ -216,12 +220,26 @@ function _entHtmlImprimir() {
             <div style="max-height:38vh; overflow-y:auto; border:1px solid #e3e8ef; border-radius:6px;">${linhas}</div>` :
             (_ent.tipo === 'compensacao' ? `<p class="empty-state">Ninguém com compensação pendente em ${ENT_MESES[_ent.mes]}.</p>` : '')}
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px;">
-            <label style="font-size:13px;">Começar na etiqueta nº
-                <input type="number" min="1" max="33" value="${_ent.inicio}" style="width:60px;" onchange="_ent.inicio=parseInt(this.value,10)||1"></label>
+            <label style="font-size:13px;">Papel
+                <select onchange="_entSetFormato(this.value)" style="max-width:240px;">${opcoesFormato}</select></label>
+            ${ehPimaco ? `<label style="font-size:13px;">Começar na etiqueta nº
+                <input type="number" min="1" max="33" value="${_ent.inicio}" style="width:60px;" onchange="_ent.inicio=parseInt(this.value,10)||1"></label>` : ''}
             <button class="btn btn-success" ${n ? '' : 'disabled'} onclick="entregasGerarPdf()">🖨️ Gerar PDF (${n} etiqueta${n === 1 ? '' : 's'})</button>
         </div>
-        <p style="font-size:11px; color:#7a869a; margin-top:8px;">Folha <strong>Pimaco A4356</strong> (33 por folha, 63,5 × 25,4 mm), impressora comum, escala 100% (sem "ajustar à página").
-        "Começar na etiqueta nº" aproveita folha já usada (conta da esquerda para a direita, de cima para baixo).</p>`;
+        <p style="font-size:11px; color:#7a869a; margin-top:8px;">${ehPimaco
+            ? `Folha <strong>Pimaco A4356</strong> (33 por folha, 63,5 × 25,4 mm), impressora comum, escala 100% (sem "ajustar à página").
+        "Começar na etiqueta nº" aproveita folha já usada (conta da esquerda para a direita, de cima para baixo).`
+            : `Impressora térmica: o PDF sai com uma etiqueta por página, no tamanho do papel escolhido. Abra o PDF e mande imprimir pelo app da impressora (ex.: RawBT, ou o app do fabricante), escala 100%.`}</p>`;
+}
+
+function _entFormato() {
+    let f = '';
+    try { f = localStorage.getItem('ediprof_etq_formato') || ''; } catch (e) {}
+    return (ENTREGAS_OPS.FORMATOS && ENTREGAS_OPS.FORMATOS[f]) ? f : 'pimaco';
+}
+function _entSetFormato(f) {
+    try { localStorage.setItem('ediprof_etq_formato', f); } catch (e) {}
+    renderEntregas();
 }
 
 function _entMarcar(codigo, sim) {
@@ -246,12 +264,12 @@ async function entregasGerarPdf() {
     try {
         const PDFLib = await PDFOPS.lib.pdfLib();
         const qrcode = await PDFOPS.lib.qr();
-        const bytes = await ENTREGAS_OPS.gerarPdfEtiquetas(itens, { PDFLib, qrcode }, { inicio: _ent.inicio });
+        const bytes = await ENTREGAS_OPS.gerarPdfEtiquetas(itens, { PDFLib, qrcode }, { formato: _entFormato(), inicio: _ent.inicio });
         const rotulo = { pesquisa: 'pesquisa', compensacao: 'compensacao', advertencia: 'advertencia' }[_ent.tipo];
         const nome = `etiquetas-${String(_entNomeTurma(turmaAtual)).replace(/[^\w-]+/g, '')}-${rotulo}-${getTodayString()}.pdf`;
         _entEntregarPdf(bytes, nome);
         // próxima impressão começa depois da última etiqueta usada
-        _ent.inicio = ((Math.max(1, _ent.inicio) - 1 + itens.length) % 33) + 1;
+        if (_entFormato() === 'pimaco') _ent.inicio = ((Math.max(1, _ent.inicio) - 1 + itens.length) % 33) + 1;
     } catch (e) {
         alert('Não consegui gerar o PDF das etiquetas: ' + (e.message || e));
     }
