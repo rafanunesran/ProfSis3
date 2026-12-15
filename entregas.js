@@ -259,12 +259,15 @@ async function entregasGerarPdf() {
 }
 
 function _entEntregarPdf(bytes, nome) {
-    // No app Android a WebView não baixa arquivo: a ponte abre o PDF no leitor do aparelho.
-    if (window.EdiProfApp && typeof window.EdiProfApp.abrirPdf === 'function') {
+    // No app Android a WebView não baixa arquivo: a ponte salva em Downloads/EdiProf e abre
+    // (app novo); no app de 12/12 só existe abrirPdf (abre no leitor de PDF).
+    const ponte = window.EdiProfApp;
+    if (ponte && (typeof ponte.salvarArquivo === 'function' || typeof ponte.abrirPdf === 'function')) {
         let bin = '';
         const u8 = new Uint8Array(bytes);
         for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-        window.EdiProfApp.abrirPdf(btoa(bin), nome);
+        if (typeof ponte.salvarArquivo === 'function') ponte.salvarArquivo(btoa(bin), nome, 'application/pdf');
+        else ponte.abrirPdf(btoa(bin), nome);
         return;
     }
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));

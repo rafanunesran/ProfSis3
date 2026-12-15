@@ -20,6 +20,56 @@ class AppBridge(private val activity: Activity) {
     fun versao(): String = BuildConfig.VERSION_NAME
 
     /**
+     * "Baixar" de qualquer ferramenta do site (PDF, .zip, imagem...). A WebView não baixa
+     * arquivo criado no próprio site (blob:); o site (baixar_no_app.js) manda o conteúdo em
+     * base64. Salva em Downloads/EdiProf (Android 10+, sem pedir permissão) e abre o arquivo.
+     * No Android 9 ou menos, salva no cache do app e abre/compartilha.
+     */
+    @JavascriptInterface
+    fun salvarArquivo(base64: String, nome: String, mime: String) {
+        try {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            val seguro = nome.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "arquivo" }
+            val tipo = mime.ifBlank { "application/octet-stream" }
+            val uri: android.net.Uri
+            var ondeFicou = ""
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val valores = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, seguro)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, tipo)
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/EdiProf")
+                }
+                val resolver = activity.contentResolver
+                uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores)
+                    ?: throw Exception("não deu para criar o arquivo em Downloads")
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw Exception("não deu para gravar")
+                ondeFicou = "Salvo em Downloads/EdiProf"
+            } else {
+                val pasta = java.io.File(activity.cacheDir, "pdf").apply { mkdirs() }
+                val arquivo = java.io.File(pasta, seguro)
+                arquivo.writeBytes(bytes)
+                uri = androidx.core.content.FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", arquivo)
+            }
+            val abrir = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, tipo)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.runOnUiThread {
+                if (ondeFicou.isNotEmpty()) android.widget.Toast.makeText(activity, "$ondeFicou: $seguro", android.widget.Toast.LENGTH_LONG).show()
+                try {
+                    activity.startActivity(Intent.createChooser(abrir, "Abrir $seguro"))
+                } catch (e: Exception) {
+                    if (ondeFicou.isEmpty()) android.widget.Toast.makeText(activity, "Nenhum app para abrir este arquivo.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        } catch (e: Exception) {
+            activity.runOnUiThread {
+                android.widget.Toast.makeText(activity, "Não consegui salvar o arquivo: " + e.message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /**
      * A WebView não baixa arquivo gerado no site (blob:). O site manda o PDF em base64
      * (etiquetas de entrega) e o app abre no leitor de PDF do aparelho, de onde dá para
      * imprimir ou compartilhar.
