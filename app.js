@@ -2407,6 +2407,10 @@ async function abrirTurma(id) {
             if (gestorData.configBimestres) {
                 data.configBimestres = gestorData.configBimestres;
             }
+            // Feriados e recessos cadastrados pela gestão: o robô da Sala do Futuro não lança neles.
+            if (Array.isArray(gestorData.feriadosEscolares)) data.feriadosEscolares = gestorData.feriadosEscolares;
+            if (gestorData.escolaUF != null) data.escolaUF = gestorData.escolaUF;
+            if (gestorData.escolaCidade != null) data.escolaCidade = gestorData.escolaCidade;
             if (gestorData.presencaMinima != null) data.presencaMinima = gestorData.presencaMinima;
             
             // [NOVO] Sincroniza Status e Devolutivas das Ocorrências
@@ -3415,7 +3419,7 @@ function renderPainelRobo() {
             ${naFila ? ' <span style="color:#2b6cb0;">Na fila do robô.</span>' : ''}</div>` : ''}
         ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
             <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 ainda não é hora (lança 2 min depois do início, ou quando você salva a chamada) · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
-            : `<p style="font-size:13px;">Sem aulas na grade ${ehHoje ? 'hoje' : 'neste dia'}.</p>`}
+            : `<p style="font-size:13px;">${_motivoSemAulaRobo(dataPainel) ? `Sem aulas ${ehHoje ? 'hoje' : 'neste dia'}: ${escapeHtmlColar(_motivoSemAulaRobo(dataPainel))}. O robô não lança nada.` : `Sem aulas na grade ${ehHoje ? 'hoje' : 'neste dia'}.`}</p>`}
         ${motivos ? `<div style="background:#fff5f5; border:1px solid #feb2b2; border-radius:6px; padding:6px 10px; font-size:12px; margin:6px 0;"><b>Falhas</b><ul style="margin:4px 0 0 16px; padding:0;">${motivos}</ul></div>` : ''}
         <h3 style="margin:12px 0 4px;">Registro de operações</h3>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; margin-bottom:4px;">
@@ -3585,6 +3589,32 @@ function _somarMinutos(hhmm, min) {
     return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
 }
 
+// Por que não há aula neste dia, ou '' se há. Pedido de 16/12/2026 (virada do ano): antes o robô
+// olhava só a grade e o dia da semana, e nas férias tentaria lançar chamada todo dia útil.
+//  - fora de todos os bimestres cadastrados: férias, recesso de julho, virada do ano;
+//  - nenhum bimestre do ano da data: os bimestres do ano novo ainda não foram cadastrados;
+//  - feriado nacional, regional conhecido ou cadastrado pela gestão (feriados.js).
+// Sem bimestre nenhum cadastrado não dá para saber o calendário: segue só a grade, como antes.
+function _motivoSemAulaRobo(dataStr) {
+    const configs = (data.configBimestres || []).filter(c => c && c.inicio && c.fim);
+    if (configs.length && !configs.some(c => dataStr >= c.inicio && dataStr <= c.fim)) {
+        const ano = dataStr.slice(0, 4);
+        const temDoAno = configs.some(c => c.inicio.slice(0, 4) === ano || c.fim.slice(0, 4) === ano);
+        return temDoAno ? 'fora dos bimestres (férias ou recesso)' : `os bimestres de ${ano} ainda não foram cadastrados`;
+    }
+    if (typeof CalendarioEscolar !== 'undefined') {
+        const ctx = CalendarioEscolar.montarContextoCalendario({
+            configBimestres: configs, feriadosEscolares: data.feriadosEscolares || [],
+            uf: data.escolaUF || '', cidade: data.escolaCidade || ''
+        });
+        if (CalendarioEscolar.ehFeriado(dataStr, ctx)) {
+            const nome = CalendarioEscolar.nomeFeriado(dataStr, ctx);
+            return 'feriado' + (nome ? ` (${nome})` : '');
+        }
+    }
+    return '';
+}
+
 // Lista de tarefas de um dia: uma por aula (bloco da grade) de turma regular do professor.
 function tarefasRoboSalaFuturo(dataStr) {
     dataStr = dataStr || getTodayString();
@@ -3594,6 +3624,9 @@ function tarefasRoboSalaFuturo(dataStr) {
     if (diaSemana === 0 || diaSemana === 6) return [];
     const grade = data.schoolGrade || data.gradeHoraria || [];
     const excecao = (data.schoolExceptions || data.gradeHorariaExcecoes || []).find(e => e.data === dataStr);
+    // Dia com aula marcada à mão (exceção de grade com aulas ou sábado letivo) vale mesmo em feriado.
+    const marcadoAMao = (excecao && (excecao.blocos || []).length) || d.getDay() === 6;
+    if (!marcadoAMao && _motivoSemAulaRobo(dataStr)) return [];
     const blocos = (excecao ? (excecao.blocos || []) : grade.filter(g => g.diaSemana == diaSemana))
         .slice().sort((a, b) => (a.inicio || '').localeCompare(b.inicio || ''));
     const minhas = data.horariosAulas || [];
