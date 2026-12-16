@@ -75,11 +75,12 @@ async function abrirAssistentesAutorizados() {
     }
     const lista = d.autorizacoes || [];
     corpo.innerHTML = `
-        <p style="font-size:13px;">Assistentes de IA (Claude, ChatGPT, Gemini…) que podem <b>ler</b> o status do robô: aulas lançadas, falhas e aparelhos. Nenhum pode lançar, mudar ou apagar nada.</p>
+        <p style="font-size:13px;">Assistentes de IA (Claude, ChatGPT, Gemini…) que usam o EdiProf por você: veem o status do robô e a parte sem dados de estudante (turmas, grade, registros de aula, agenda) e, com "pode alterar", escrevem registros, mudam a agenda e pedem ao robô para refazer um lançamento. <b>Estudantes, chamada, notas e tutoria nunca saem do aparelho.</b></p>
         <div style="font-size:13px; margin:8px 0;">${lista.length ? lista.map(a => `
             <div style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #e3e8ef;">
                 <div style="flex:1;"><b>${_assistEsc(a.nome)}</b> <span style="color:#5f6b7f;">(${a.tipo === 'chave' ? 'chave' : 'conector'})</span><br>
-                <span style="font-size:11px; color:#5f6b7f;">autorizado ${_assistData(a.criadoEm)} · último uso ${_assistData(a.usadoEm)}</span></div>
+                <span style="font-size:11px; color:#5f6b7f;">autorizado ${_assistData(a.criadoEm)} · último uso ${_assistData(a.usadoEm)}</span><br>
+                <label style="font-size:12px;"><input type="checkbox" ${a.podeAlterar ? 'checked' : ''} onchange="permitirAlterarAssistente('${_assistEsc(a.id)}', this.checked)"> pode alterar</label></div>
                 <button class="btn btn-danger" style="padding:4px 10px;" onclick="revogarAssistente('${_assistEsc(a.id)}', '${_assistEsc(a.nome).replace(/'/g, '')}')">Revogar</button>
             </div>`).join('') : '<p style="color:#5f6b7f;">Nenhum assistente autorizado.</p>'}</div>
         <h4 style="margin:14px 0 4px;">Conectar pelo login (sem colar nada)</h4>
@@ -113,14 +114,19 @@ async function criarChaveAssistente() {
             <div style="display:flex; gap:6px; margin:6px 0;"><input id="assistChaveTexto" readonly value="${_assistEsc(d.chave)}" style="flex:1; font-size:12px;">
             <button class="btn btn-secondary" onclick="_assistCopiar('assistChaveTexto')">Copiar</button></div>
             Use no cabeçalho <code>Authorization: Bearer &lt;chave&gt;</code> em <code>${_assistEsc(d.status)}</code> (status) ou <code>${_assistEsc(d.mcp)}</code> (conector MCP).
-            Quem tiver a chave lê o status do robô até você revogar.</div>`;
+            Quem tiver a chave usa o EdiProf como este assistente até você revogar.</div>`;
     } catch (e) {
         area.innerHTML = `<p style="color:#b42318; font-size:12px;">${_assistEsc(e.message)}</p>`;
     }
 }
 
+async function permitirAlterarAssistente(id, pode) {
+    try { await _assistFetch('/assistentes', { method: 'PATCH', body: JSON.stringify({ id, podeAlterar: !!pode }) }); }
+    catch (e) { alert('Não consegui mudar a permissão: ' + e.message); abrirAssistentesAutorizados(); }
+}
+
 async function revogarAssistente(id, nome) {
-    if (!confirm('Revogar o acesso de "' + nome + '"? Ele deixa de ler o status do robô na hora.')) return;
+    if (!confirm('Revogar o acesso de "' + nome + '"? Ele perde o acesso ao EdiProf na hora.')) return;
     try { await _assistFetch('/assistentes?id=' + encodeURIComponent(id), { method: 'DELETE' }); }
     catch (e) { alert('Não consegui revogar: ' + e.message); }
     abrirAssistentesAutorizados();
@@ -149,7 +155,7 @@ async function verificarPedidoAssistente() {
     }
     corpo.innerHTML = `
         <p><b>${_assistEsc(info.nome)}</b> (${_assistEsc(info.destino)}) quer acesso à sua conta do EdiProf (${_assistEsc(u.email || '')}).</p>
-        <p style="font-size:13px;">Pode: ${_assistEsc(info.escopo)}<br>Não pode lançar, mudar nem apagar nada. Você revoga quando quiser no Perfil, em "Assistentes autorizados".</p>
+        <p style="font-size:13px;">Pode: ${_assistEsc(info.escopo)}<br>Você pode tirar a permissão de alterar ou revogar quando quiser no Perfil, em "Assistentes autorizados".</p>
         <div style="display:flex; gap:8px; margin-top:12px;">
             <button class="btn btn-success" style="flex:1;" onclick="responderPedidoAssistente('autorizar')">Autorizar</button>
             <button class="btn btn-secondary" style="flex:1;" onclick="responderPedidoAssistente('recusar')">Recusar</button></div>`;

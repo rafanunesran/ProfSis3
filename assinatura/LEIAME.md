@@ -433,3 +433,14 @@ públicos nas Regras; um assistente só lê depois que o professor autoriza com 
 - Variáveis opcionais: `SITE_EDIPROF` (padrão `https://ediprof.vercel.app`) e
   `ASSISTENTE_BASE` (endereço público deste servidor, se o host da requisição não servir).
 - Teste: `node testes/teste-assistente-mcp.js`.
+
+### Ferramentas de escrita (16/12/2026, noite)
+
+O professor pediu "liberdade completa": o assistente faz a parte de IA com a assinatura dele e
+grava no EdiProf. `edi-dados.mjs` dá ao conector: `aulas_do_dia`, `ler_edi`,
+`salvar_registro_aula`, `alterar_edi`, `desfazer_edi` e `robo_refazer` (marca v:false/true em
+robo_sync.feitos; a marca mais nova vale no aparelho). Só a camada EM CLARO
+(`CAMPOS_NUVEM`, igual ao shared.js, conferido no teste). A camada pessoal (estudantes,
+chamada, notas, tutoria) é cifrada no aparelho e nunca passa pelo servidor. Escrita depende
+de `podeAlterar` na autorização (padrão sim; caixa "pode alterar" no Perfil). Cada gravação
+guarda o valor anterior em `assistentes_historico`.

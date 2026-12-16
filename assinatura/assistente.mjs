@@ -22,11 +22,14 @@
 // Revogar = apagar a autorização: os tokens dela deixam de valer na hora (cada uso confere
 // que a autorização existe) e também são apagados.
 //
-// Só LEITURA por enquanto. Comandos (pausar, lançar agora, refazer) ficam para depois, como
-// uma permissão a mais por assistente, se o professor quiser.
+// Permissões (pedido de 16/12, noite: "liberdade completa"): todo assistente lê o status do
+// robô e a camada em claro do EdiProf; com podeAlterar (padrão: sim; desligável no Perfil) ele
+// também grava registros de aula, altera campos em claro, desfaz e marca aulas do robô para
+// refazer. Dado de estudante (camada pessoal cifrada) nunca passa por aqui: ver edi-dados.mjs.
 
 import { lerDoc, gravarDoc, apagarDoc, pegarToken, camposParaObjeto, lerContaServico } from './firestore-rest.mjs';
 import { verificarTokenFirebase } from './auth-firebase.mjs';
+import { CAMPOS_NUVEM, acharTurma, lerCamada, aulasDoDia, salvarRegistroAula, alterarCampo, desfazer, marcarRobo } from './edi-dados.mjs';
 
 const SITE_PADRAO = 'https://ediprof.vercel.app';
 const ORIGENS_SITE = [
@@ -35,7 +38,7 @@ const ORIGENS_SITE = [
     'http://localhost:8877',
     'http://127.0.0.1:8877'
 ];
-const ESCOPO = 'robo.ler';
+const ESCOPO = 'robo.ler edi.ler edi.escrever';
 const VERSOES_MCP = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const ACESSO_MS = 30 * 86400000;      // token do conector: 30 dias (renova sozinho)
 const PEDIDO_MS = 15 * 60000;         // tempo para o professor clicar Autorizar
@@ -80,7 +83,7 @@ function cors(request) {
     if (ORIGENS_SITE.indexOf(origem) === -1) return {};
     return {
         'access-control-allow-origin': origem,
-        'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
         'access-control-allow-headers': 'authorization, content-type',
         'access-control-max-age': '86400',
         'vary': 'Origin'
@@ -148,7 +151,7 @@ async function conferirToken(c, token) {
     if (!aut.usadoEm || Date.now() - Number(aut.usadoEm) > 10 * 60000) {
         try { await gravarDoc(c.projeto, 'assistentes_autorizacoes/' + t.aut, { usadoEm: Date.now() }, c.conta); } catch (e) { }
     }
-    return { uid: aut.uid, aut: t.aut, nome: aut.nome };
+    return { uid: aut.uid, aut: t.aut, nome: aut.nome, podeAlterar: aut.podeAlterar !== false };
 }
 
 async function apagarAutorizacao(c, aut) {
@@ -285,8 +288,75 @@ const FERRAMENTAS = [
             limite: { type: 'integer', description: 'Quantas ações, das mais recentes (padrão 100, máximo 400).' }
         } },
         annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    {
+        name: 'aulas_do_dia',
+        title: 'Aulas do dia no EdiProf',
+        description: 'Aulas do professor num dia, pela grade do EdiProf: horário, turma (id e nome), disciplina, o registro de aula já escrito e o id da aula usado pelo robô.',
+        inputSchema: { type: 'object', properties: { dia: { type: 'string', description: 'AAAA-MM-DD. Sem ele, hoje.' } } },
+        annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    {
+        name: 'ler_edi',
+        title: 'Ler dados do EdiProf',
+        description: 'Lê campos da parte em claro do EdiProf (sem dados de estudante). Campos: ' + CAMPOS_NUVEM.join(', ') + '. Sem "campos", devolve turmas, bimestres e a lista de campos com o tamanho de cada um. registrosAula pode ser filtrado por turma e período.',
+        inputSchema: { type: 'object', properties: {
+            campos: { type: 'array', items: { type: 'string' }, description: 'Campos a ler.' },
+            turma: { type: 'string', description: 'Filtra registrosAula por turma (id ou nome).' },
+            de: { type: 'string', description: 'Filtra registrosAula a partir deste dia (AAAA-MM-DD).' },
+            ate: { type: 'string', description: 'Filtra registrosAula até este dia (AAAA-MM-DD).' }
+        } },
+        annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    {
+        name: 'salvar_registro_aula',
+        title: 'Salvar registro de aula',
+        description: 'Grava o registro (conteúdo) de uma aula no EdiProf, para uma turma e um dia. Substitui o registro existente desse dia, ou acrescenta com modo "acrescentar". O robô usa o registro do Edi ao lançar; se ele já tinha lançado esse dia, relança com o texto novo quando o EdiProf abrir no aparelho que lança.',
+        inputSchema: { type: 'object', required: ['turma', 'dia', 'conteudo'], properties: {
+            turma: { type: 'string', description: 'Id ou nome da turma (ex.: "7A" ou "7° Ano A").' },
+            dia: { type: 'string', description: 'AAAA-MM-DD.' },
+            conteudo: { type: 'string', description: 'Texto do registro.' },
+            modo: { type: 'string', enum: ['substituir', 'acrescentar'], description: 'Padrão: substituir.' }
+        } },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    {
+        name: 'alterar_edi',
+        title: 'Alterar um campo do EdiProf',
+        description: 'Troca o valor inteiro de um campo da parte em claro do EdiProf (ex.: eventos, configBimestres, feriadosEscolares, turmas, horariosAulas). Leia o campo antes com ler_edi e mande a versão completa. O valor anterior fica guardado: desfazer_edi volta atrás.',
+        inputSchema: { type: 'object', required: ['campo', 'valor'], properties: {
+            campo: { type: 'string', enum: CAMPOS_NUVEM.filter(k => ['mapeamentos', 'googleCalendar', 'registrosEquipeRemovidos', 'eventosEscola'].indexOf(k) === -1) },
+            valor: { description: 'Valor novo (JSON), completo.' },
+            motivo: { type: 'string', description: 'O que mudou, em poucas palavras (aparece no histórico).' }
+        } },
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }
+    },
+    {
+        name: 'desfazer_edi',
+        title: 'Desfazer alteração',
+        description: 'Desfaz a última alteração feita por assistentes no EdiProf (ou a de um id de histórico).',
+        inputSchema: { type: 'object', properties: { historico: { type: 'string', description: 'Id do histórico (opcional).' } } },
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    },
+    {
+        name: 'robo_refazer',
+        title: 'Robô: refazer ou marcar como lançada',
+        description: 'Marca a chamada ou o registro de uma aula para o robô lançar de novo na Sala do Futuro (refazer) ou dá como já lançada (para ele não tentar). Use o id da aula de status_robo ou aulas_do_dia. O aparelho age no próximo alarme, se a aula estiver na lista dele (hoje ou dias que ele recebeu).',
+        inputSchema: { type: 'object', required: ['aula', 'parte'], properties: {
+            aula: { type: 'string', description: 'Id da aula (AAAA-MM-DD_bloco_turma).' },
+            parte: { type: 'string', enum: ['chamada', 'registro'] },
+            acao: { type: 'string', enum: ['refazer', 'ja_lancada'], description: 'Padrão: refazer.' }
+        } },
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
     }
 ];
+const FERRAMENTAS_DE_ESCRITA = ['salvar_registro_aula', 'alterar_edi', 'desfazer_edi', 'robo_refazer'];
+
+function resumoCampo(v) {
+    if (Array.isArray(v)) return v.length + ' itens';
+    if (v && typeof v === 'object') return Object.keys(v).length + ' chaves';
+    return v == null ? 'vazio' : 'valor';
+}
 
 function semAutorizacao(request, amb) {
     const b = base(request, amb);
@@ -326,7 +396,7 @@ async function responderMcp(c, quem, m) {
                 protocolVersion: VERSOES_MCP.indexOf(p.protocolVersion) !== -1 ? p.protocolVersion : VERSOES_MCP[0],
                 capabilities: { tools: { listChanged: false } },
                 serverInfo: { name: 'ediprof', title: 'EdiProf', version: '1.0.0' },
-                instructions: 'Status do robô do EdiProf que lança chamadas e registros de aula na Sala do Futuro (SEDUC-SP). Só leitura. Horários em São Paulo.'
+                instructions: 'EdiProf, diário do professor (SEDUC-SP). Status do robô que lança chamadas e registros na Sala do Futuro; leitura e alteração da parte sem dados de estudante (turmas, grade, registros de aula, agenda). Horários em São Paulo. Antes de alterar um campo, leia-o; desfazer_edi volta a última alteração.'
             });
         case 'ping': return ok({});
         case 'tools/list': return ok({ tools: FERRAMENTAS });
@@ -341,6 +411,50 @@ async function responderMcp(c, quem, m) {
                     const s = await lerStatusRobo(c, quem.uid, a.dia, { filtro: a.filtro, limite: a.limite || 100 });
                     const txt = s.acoes.length ? s.acoes.map(x => x.hora + ' [' + x.aparelho + '] ' + x.texto).join('\n') : 'Nenhuma ação registrada nesse dia' + (a.filtro ? ' com "' + a.filtro + '"' : '') + '.';
                     return ok({ content: [{ type: 'text', text: txt }], structuredContent: { dia: s.dia, acoes: s.acoes } });
+                }
+                if (FERRAMENTAS_DE_ESCRITA.indexOf(p.name) !== -1 && !quem.podeAlterar) {
+                    return ok({ content: [{ type: 'text', text: 'Este assistente só tem permissão de leitura. O professor pode liberar alterações no Perfil do EdiProf, em Assistentes autorizados.' }], isError: true });
+                }
+                const hojeSP = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+                const resp = (obj, texto) => ok({ content: [{ type: 'text', text: texto || JSON.stringify(obj, null, 1) }], structuredContent: obj });
+                if (p.name === 'aulas_do_dia') {
+                    const dia = /^\d{4}-\d{2}-\d{2}$/.test(a.dia || '') ? a.dia : hojeSP;
+                    const aulas = aulasDoDia(await lerCamada(c, quem.uid), dia);
+                    return resp({ dia, aulas });
+                }
+                if (p.name === 'ler_edi') {
+                    const d = await lerCamada(c, quem.uid);
+                    if (!Array.isArray(a.campos) || !a.campos.length) {
+                        return resp({ turmas: (d.turmas || []).map(t => ({ id: t.id, nome: t.nome, disciplina: t.disciplina || '', tipo: t.tipo || '', arquivada: !!t.arquivada })),
+                            configBimestres: d.configBimestres || [], anoLetivoAtivo: d.anoLetivoAtivo || null,
+                            campos: CAMPOS_NUVEM.filter(k => k in d).map(k => ({ campo: k, tamanho: resumoCampo(d[k]) })) });
+                    }
+                    const o = {};
+                    a.campos.forEach(k => { if (CAMPOS_NUVEM.indexOf(k) !== -1 && k in d) o[k] = d[k]; });
+                    if (o.registrosAula && (a.turma || a.de || a.ate)) {
+                        let ids = null;
+                        if (a.turma) { const t = acharTurma(d.turmas, a.turma); ids = t.turma ? [String(t.turma.id)] : (t.ambiguas || []).map(x => String(x.id)); }
+                        o.registrosAula = o.registrosAula.filter(r => (!ids || ids.indexOf(String(r.id_turma)) !== -1) && (!a.de || r.data >= a.de) && (!a.ate || r.data <= a.ate));
+                    }
+                    const recusados = a.campos.filter(k => CAMPOS_NUVEM.indexOf(k) === -1);
+                    if (recusados.length) o._fora = 'Campos pessoais ou desconhecidos não são lidos por assistentes: ' + recusados.join(', ');
+                    return resp(o);
+                }
+                if (p.name === 'salvar_registro_aula') {
+                    const r = await salvarRegistroAula(c, quem, a);
+                    return resp(r, r.ok ? 'Registro ' + r.acao + ': ' + r.turma + ', ' + r.dia + '.' : r.erro + ' ' + JSON.stringify(r.turmas || []));
+                }
+                if (p.name === 'alterar_edi') {
+                    const r = await alterarCampo(c, quem, a.campo, a.valor, a.motivo);
+                    return resp(r, 'Campo ' + r.campo + ' gravado. Para voltar atrás: desfazer_edi.');
+                }
+                if (p.name === 'desfazer_edi') {
+                    const r = await desfazer(c, quem, a.historico);
+                    return resp(r, r.ok ? 'Desfeito: ' + r.campo + ' (' + r.motivo + ').' : r.erro);
+                }
+                if (p.name === 'robo_refazer') {
+                    const r = await marcarRobo(c, quem, a.aula, a.parte, a.acao === 'ja_lancada');
+                    return resp(r, (r.marca === 'refazer' ? 'O robô vai lançar de novo ' : 'Marcada como já lançada: ') + r.parte + ' da aula ' + r.aulaId + '.');
                 }
                 return erro(-32602, 'ferramenta desconhecida: ' + p.name);
             } catch (e) {
@@ -446,7 +560,7 @@ async function aprovar(request, amb) {
         if (!p || Number(p.expira) < Date.now()) return json({ erro: 'Pedido vencido. Volte ao assistente e conecte de novo.' }, 404, h);
         let destino = '';
         try { destino = new URL(p.redirect).hostname; } catch (e) { }
-        return json({ nome: p.nome, destino, escopo: 'Ler o status do robô da Sala do Futuro: aulas lançadas, falhas e aparelhos.' }, 200, h);
+        return json({ nome: p.nome, destino, escopo: 'Ver o status do robô e a parte do EdiProf sem dados de estudante (turmas, grade, registros de aula, agenda, bimestres) e alterar essa parte: escrever registros de aula, mudar a agenda e pedir ao robô para refazer um lançamento. Estudantes, chamada, notas e tutoria ficam fora.' }, 200, h);
     }
     if (request.method !== 'POST') return new Response('metodo nao suportado', { status: 405, headers: h });
     let eu;
@@ -529,7 +643,7 @@ async function gerenciar(request, amb) {
     const c = ctx(amb);
     if (request.method === 'GET') {
         const lista = (await autorizacoesDe(c, eu.uid))
-            .map(a => ({ id: a.id, nome: a.nome, tipo: a.tipo, escopo: a.escopo, criadoEm: a.criadoEm || 0, usadoEm: a.usadoEm || 0 }))
+            .map(a => ({ id: a.id, nome: a.nome, tipo: a.tipo, escopo: a.escopo, podeAlterar: a.podeAlterar !== false, criadoEm: a.criadoEm || 0, usadoEm: a.usadoEm || 0 }))
             .sort((a, b) => b.criadoEm - a.criadoEm);
         return json({ autorizacoes: lista, mcp: base(request, amb) + '/mcp', status: base(request, amb) + '/robo/status' }, 200, h);
     }
@@ -542,6 +656,15 @@ async function gerenciar(request, amb) {
         const t = await criarToken(c, aut, 'acesso', 0);
         await gravarDoc(c.projeto, 'assistentes_autorizacoes/' + aut, { uid: eu.uid, nome, tipo: 'chave', escopo: ESCOPO, criadoEm: Date.now(), usadoEm: 0, tokens: [t.hash] }, c.conta);
         return json({ id: aut, nome, chave: t.token, mcp: base(request, amb) + '/mcp', status: base(request, amb) + '/robo/status' }, 200, h);
+    }
+    if (request.method === 'PATCH') {
+        let d = {};
+        try { d = await request.json(); } catch (e) { }
+        const id = String(d.id || '');
+        const a = /^aut_[A-Za-z0-9_-]+$/.test(id) ? await lerDoc(c.projeto, 'assistentes_autorizacoes/' + id, c.conta) : null;
+        if (!a || a.uid !== eu.uid) return json({ erro: 'Não encontrado.' }, 404, h);
+        await gravarDoc(c.projeto, 'assistentes_autorizacoes/' + id, { podeAlterar: d.podeAlterar === true }, c.conta);
+        return json({ ok: true }, 200, h);
     }
     if (request.method === 'DELETE') {
         const id = new URL(request.url).searchParams.get('id') || '';

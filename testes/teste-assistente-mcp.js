@@ -65,7 +65,17 @@ const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(
         const campos = JSON.parse(op.body).fields;
         const mascara = new URLSearchParams(qs).getAll('updateMask.fieldPaths');
         banco[caminho] = banco[caminho] || {};
-        mascara.forEach(k => { if (k in campos) banco[caminho][k] = campos[k]; else delete banco[caminho][k]; });
+        mascara.forEach(k => {
+          if (k.indexOf('`') === -1) { if (k in campos) banco[caminho][k] = campos[k]; else delete banco[caminho][k]; return; }
+          const partes = k.match(/`[^`]*`/g).map(x => x.slice(1, -1));
+          let src = { mapValue: { fields: campos } }, dst = { mapValue: { fields: banco[caminho] } };
+          partes.forEach((pt, i) => {
+            src = src.mapValue.fields[pt];
+            if (i === partes.length - 1) { dst.mapValue.fields[pt] = src; return; }
+            dst.mapValue.fields[pt] = dst.mapValue.fields[pt] || { mapValue: { fields: {} } };
+            dst = dst.mapValue.fields[pt];
+          });
+        });
         return resp({});
       }
     }
@@ -154,7 +164,7 @@ const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(
   ok('notificação: 202', r.status === 202);
   r = await mcp(tk.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const nomes = (await r.json()).result.tools.map(t => t.name);
-  ok('ferramentas: status_robo e acoes_robo', nomes.join(',') === 'status_robo,acoes_robo');
+  ok('ferramentas: leitura e escrita', ['status_robo','acoes_robo','aulas_do_dia','ler_edi','salvar_registro_aula','alterar_edi','desfazer_edi','robo_refazer'].every(n => nomes.includes(n)));
   r = await mcp(tk.access_token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'status_robo', arguments: {} } });
   const st = (await r.json()).result;
   const aulas = st.structuredContent.aulas;
@@ -198,6 +208,61 @@ const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(
   const ch2 = await r.json();
   r = await chamar('status', '/robo/status', { headers: { authorization: 'Bearer ' + ch2.chave } });
   ok('chave de outro professor só vê o robô dele', (await r.json()).aparelhos.length === 0);
+
+  // 6. dados do EdiProf (camada em claro) com o token do conector (tk2)
+  const shared = require('fs').readFileSync(require('path').join(__dirname, '..', 'shared.js'), 'utf8');
+  const listaShared = eval(shared.match(/const CAMPOS_NUVEM = (\[[\s\S]*?\]);/)[1]);
+  const E = await import('../assinatura/edi-dados.mjs');
+  ok('CAMPOS_NUVEM igual ao shared.js', JSON.stringify(listaShared) === JSON.stringify(E.CAMPOS_NUVEM));
+  const dowHoje = new Date(hojeSP + 'T12:00:00Z').getUTCDay();
+  guardar('app_data/app_data_' + uid, {
+    turmas: [{ id: 't7', nome: '7A', disciplina: 'Arte' }, { id: 't9', nome: '9A', disciplina: 'Arte' }],
+    schoolGrade: [{ id: 'b1', diaSemana: dowHoje, inicio: '07:00', fim: '07:50' }, { id: 'b2', diaSemana: dowHoje, inicio: '15:10', fim: '16:00' }],
+    horariosAulas: [{ id_bloco: 'b1', id_turma: 't7', tipo: 'aula' }, { id_bloco: 'b2', id_turma: 't9', tipo: 'aula' }],
+    registrosAula: [{ id: 1, id_turma: 't7', data: hojeSP, conteudo: 'Cores primárias' }],
+    eventos: [], estudantes: [{ id: 'e1', nome: 'Fulano de Tal' }], notas: [{ x: 1 }],
+    googleCalendar: { token: 'segredo' }
+  });
+  const chamarFerr = async (nome, args, token) => {
+    const r = await mcp(token || tk2.access_token, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: nome, arguments: args || {} } });
+    return (await r.json()).result;
+  };
+  let res = await chamarFerr('ler_edi', { campos: ['turmas', 'estudantes', 'notas', 'googleCalendar', 'registrosAula'] });
+  const txt = JSON.stringify(res.structuredContent);
+  ok('ler_edi não entrega estudante, nota nem token do Google', !/Fulano|segredo/.test(txt) && !('estudantes' in res.structuredContent) && /pessoais/.test(res.structuredContent._fora));
+  ok('ler_edi entrega turmas e registros', res.structuredContent.turmas.length === 2 && res.structuredContent.registrosAula.length === 1);
+  res = await chamarFerr('ler_edi', {});
+  ok('ler_edi sem campos: resumo sem campo pessoal', res.structuredContent.turmas.length === 2 && !res.structuredContent.campos.some(c => c.campo === 'estudantes'));
+  res = await chamarFerr('aulas_do_dia', {});
+  ok('aulas_do_dia com registro e id do robô', res.structuredContent.aulas.length === 2 && res.structuredContent.aulas[0].registro === 'Cores primárias' && res.structuredContent.aulas[1].idAulaRobo === hojeSP + '_b2_t9');
+  res = await chamarFerr('salvar_registro_aula', { turma: '9º ano A', dia: hojeSP, conteudo: 'Leitura de imagem' });
+  ok('salvar_registro_aula cria, achando "9º ano A" = 9A', res.structuredContent.ok && res.structuredContent.acao === 'criado' && res.structuredContent.turma === '9A');
+  res = await chamarFerr('salvar_registro_aula', { turma: 'A', dia: hojeSP, conteudo: 'x' });
+  ok('turma ambígua pede o id', res.structuredContent.ok === false && res.structuredContent.turmas.length === 2);
+  res = await chamarFerr('salvar_registro_aula', { turma: '7A', dia: hojeSP, conteudo: 'Mistura de cores', modo: 'acrescentar' });
+  const regs = () => { const v = banco['app_data/app_data_' + uid].registrosAula.arrayValue.values; return v.map(x => ({ t: x.mapValue.fields.id_turma.stringValue, c: x.mapValue.fields.conteudo.stringValue })); };
+  ok('acrescentar junta ao texto', regs().find(r => r.t === 't7').c === 'Cores primárias\nMistura de cores');
+  ok('campos pessoais continuam intactos no documento', banco['app_data/app_data_' + uid].estudantes && banco['app_data/app_data_' + uid].notas);
+  res = await chamarFerr('desfazer_edi', {});
+  ok('desfazer volta o acrescentar', res.structuredContent.ok && regs().find(r => r.t === 't7').c === 'Cores primárias' && regs().length === 2);
+  res = await chamarFerr('alterar_edi', { campo: 'estudantes', valor: [] });
+  ok('alterar campo pessoal é recusado', res.isError === true && banco['app_data/app_data_' + uid].estudantes);
+  res = await chamarFerr('alterar_edi', { campo: 'eventos', valor: [{ id: 'ev1', titulo: 'Conselho', data: hojeSP }], motivo: 'conselho' });
+  ok('alterar eventos', res.structuredContent.ok && banco['app_data/app_data_' + uid].eventos.arrayValue.values.length === 1);
+  res = await chamarFerr('desfazer_edi', {});
+  ok('desfazer eventos', res.structuredContent.ok && (banco['app_data/app_data_' + uid].eventos.arrayValue.values || []).length === 0);
+  res = await chamarFerr('robo_refazer', { aula: hojeSP + '_b1_t7', parte: 'chamada' });
+  const marca = banco['system/robo_sync_' + uid].feitos.mapValue.fields[hojeSP + '_b1_t7'].mapValue.fields;
+  ok('robo_refazer marca v:false mais nova, sem apagar o registro', marca.chamada.mapValue.fields.v.booleanValue === false && marca.registro.mapValue.fields.v.booleanValue === true && Number(marca.chamada.mapValue.fields.em.integerValue) > ms('07:04'));
+  ok('aparelhos e agenda do robô intactos', banco['system/robo_sync_' + uid].aparelhos && banco['system/robo_sync_' + uid].agenda);
+  // permissão só leitura
+  const autId = Object.keys(banco).find(k => k.startsWith('assistentes_autorizacoes/') && banco[k].tipo.stringValue === 'conector').split('/')[1];
+  r = await ger('PATCH', { id: autId, podeAlterar: false });
+  ok('Perfil desliga alterações', r.status === 200);
+  res = await chamarFerr('salvar_registro_aula', { turma: '7A', dia: hojeSP, conteudo: 'x' });
+  ok('sem permissão: escrita recusada', res.isError === true);
+  res = await chamarFerr('aulas_do_dia', {});
+  ok('sem permissão: leitura continua', res.structuredContent.aulas.length === 2);
 
   console.log(falhas.length ? '\n' + falhas.length + ' falha(s)' : '\nTudo certo.');
   process.exit(falhas.length ? 1 : 0);
