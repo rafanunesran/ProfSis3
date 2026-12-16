@@ -220,9 +220,27 @@ service cloud.firestore {
     // Regra, e sim apagando o campo: painel do Super Admin, "Sincronizar UIDs e
     // Remover Senhas". Feito isso, o caminho legado deixa de existir sozinho e
     // esta abertura pode ser fechada com seguranca.
+    //
+    // EXCECAO (pedido do professor, 16/12/2026): os documentos do robo da Sala do
+    // Futuro - system/robo_sync_<uid>, robo_trava_<uid> e robo_log_<uid>[_<aparelho>] -
+    // so' o DONO (o uid do nome) le e escreve. Antes qualquer pessoa lia o status e o
+    // registro do robo, e qualquer logado podia escrever neles. O app Android, o app
+    // Windows e o site ja' gravam com o login do professor; assistentes autorizados
+    // leem pelo servidor (conta de servico, que passa por cima destas Regras).
+    // Os mapas de tela (robo_mapa_*, robo_mapas_sala_futuro) continuam como antes.
+    function ehDocRoboPessoal(docId) {
+      return docId.matches('robo_(sync|trava|log)_.*');
+    }
+    function ehDonoDocRobo(docId) {
+      return isSignedIn()
+             && (docId == 'robo_sync_' + request.auth.uid
+                 || docId == 'robo_trava_' + request.auth.uid
+                 || docId == 'robo_log_' + request.auth.uid
+                 || docId.matches('robo_log_' + request.auth.uid + '_[A-Za-z0-9]+'));
+    }
     match /system/{docId} {
-      allow read: if true;
-      allow write: if isSignedIn();
+      allow read: if !ehDocRoboPessoal(docId) || ehDonoDocRobo(docId);
+      allow write: if isSignedIn() && (!ehDocRoboPessoal(docId) || ehDonoDocRobo(docId));
     }
 
     // --------------------------- assinaturas/* -------------------------------
