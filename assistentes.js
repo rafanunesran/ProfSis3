@@ -6,7 +6,7 @@
 //     abre esta página com ?autorizarAssistente=<pedido>; o professor entra e clica Autorizar.
 //   - CHAVE: aqui no Perfil ele gera uma chave para um assistente e cola nele.
 // A lista (com revogar) fica no Perfil, na seção do robô. O servidor é o mesmo das
-// assinaturas (assinatura/assistente.mjs), cujo endereço vem de carregarLinksAssinatura().
+// assinaturas (assinatura/assistente.mjs).
 
 const _ASSIST_PEDIDO_CHAVE = 'ediprof_autorizar_assistente';
 (function guardarPedidoDaUrl() {
@@ -21,11 +21,10 @@ const _ASSIST_PEDIDO_CHAVE = 'ediprof_autorizar_assistente';
     } catch (e) { }
 })();
 
-async function _assistServico() {
-    let s = '';
-    try { if (typeof carregarLinksAssinatura === 'function') s = (await carregarLinksAssinatura()).servico || ''; } catch (e) { }
-    return (s || 'https://profsis3.vercel.app').replace(/\/$/, '');
-}
+// Endereço canônico do servidor (profsis3.vercel.app redireciona para cá, e o navegador não
+// segue redirecionamento no pedido de CORS).
+const SERVIDOR_ASSISTENTES = 'https://profsis.vercel.app';
+async function _assistServico() { return SERVIDOR_ASSISTENTES; }
 
 async function _assistFetch(caminho, op) {
     const u = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;

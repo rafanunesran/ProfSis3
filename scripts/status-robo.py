@@ -15,7 +15,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-SERVIDOR = os.environ.get('EDIPROF_SERVIDOR', 'https://profsis3.vercel.app').rstrip('/')
+SERVIDOR = os.environ.get('EDIPROF_SERVIDOR', 'https://profsis.vercel.app').rstrip('/')
 
 
 def main():

@@ -74,7 +74,7 @@ const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(
 
   const A = await import('../assinatura/assistente.mjs');
   const amb = { FIREBASE_PROJECT_ID: 'profsis3', FIREBASE_SERVICE_ACCOUNT: JSON.stringify(contaServico), SITE_EDIPROF: 'https://ediprof.vercel.app' };
-  const S = 'https://profsis3.vercel.app';
+  const S = 'https://profsis.vercel.app';
   const chamar = (rota, caminho, op) => A.tratarAssistente(new Request(S + caminho + (caminho.includes('?') ? '&' : '?') + 'rota=' + rota, op), amb);
 
   // ---- dados do robô ----
