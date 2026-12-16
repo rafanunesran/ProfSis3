@@ -14,7 +14,7 @@ cp .nojekyll _site/
 cp index.html Agenda.html documentacao.html termos.html _site/
 cp ref_agenda.html ref_auth.html ref_dashboard.html ref_turmas.html _site/
 cp app.js admin.js core.js gestor.js biblioteca.js ia_estagiario.js _site/
-cp shared.js feriados.js google-calendar.js sw.js _site/
+cp shared.js feriados.js anoletivo.js virada_ano.js google-calendar.js sw.js _site/
 cp localdb.js migracao.js cripto.js espacos.js terminais.js resgate.js _site/
 cp listaescola.js assinatura.js financeiro.js icones.js ux.js _site/
 cp ferramentas.js pdf_operacoes.js pdf_ferramentas.js _site/

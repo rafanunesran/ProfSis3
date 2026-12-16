@@ -2258,7 +2258,7 @@ async function imprimir(arte) {
 function turmasDoProfessor() {
     if (typeof data === 'undefined' || !data) return [];
     const ests = data.estudantes || [];
-    return (data.turmas || []).map(t => ({
+    return turmasDoAnoAtivo().map(t => ({
         id: t.id, nome: [t.nome, t.disciplina].filter(Boolean).join(' - '),
         rotulo: t.nome || '',
         alunos: ests.filter(e => e.id_turma == t.id && (!e.status || e.status === 'Ativo')).map(e => e.nome_completo).filter(Boolean)

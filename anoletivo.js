@@ -1,4 +1,4 @@
-// anoletivo.js — base para a virada de ano letivo (PREPARAÇÃO, ainda NÃO usado)
+// anoletivo.js — funções puras da virada de ano letivo (usadas por virada_ano.js desde 16/12/2026)
 // ============================================================================
 //  POR QUE ISTO EXISTE
 //    Hoje o sistema não sabe de que ano é cada coisa: nota, ocorrência, falta e
@@ -16,9 +16,9 @@
 //
 //  O QUE ESTE ARQUIVO FAZ
 //    Só funções PURAS: recebem dados, devolvem resposta, não gravam nada, não
-//    apagam nada e não mexem na tela. NENHUMA tela chama estas funções ainda, e o
-//    arquivo não é carregado pelo index.html nem copiado por scripts/montar-site.sh.
-//    Ligar cada uma é um passo separado, combinado com o dono.
+//    apagam nada e não mexem na tela. Carregado pelo index.html desde 16/12/2026:
+//    virada_ano.js usa anoDoRegistro para carimbar o ano das turmas antigas. O resto
+//    (retrato do ano, apagar quem saiu há 1 ano) ainda não é chamado por tela nenhuma.
 //
 //  Testes: node testes/teste-ano-letivo.js
 // ============================================================================

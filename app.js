@@ -1861,7 +1861,7 @@ async function renderDashboard() {
     }
 
     // --- AVISOS E ALERTAS POR TURMA ---
-    const turmas = data.turmas || [];
+    const turmas = turmasDoAnoAtivo();
     // Deduplica avisos por ID para evitar repetição visual
     const avisosRaw = data.avisosMural || [];
     const avisosMural = Array.from(new Map(avisosRaw.map(item => [item.id, item])).values());
@@ -1964,7 +1964,10 @@ async function renderDashboard() {
 
 // --- TURMAS ---
 function renderTurmas() {
-    const html = (data.turmas || []).map(t => `
+    // Virada do ano (virada_ano.js): as turmas de anos anteriores vão para um bloco de consulta no fim.
+    const ehProfessor = currentViewMode !== 'gestor';
+    const listaAtiva = ehProfessor ? turmasDoAnoAtivo() : (data.turmas || []);
+    const html = listaAtiva.map(t => `
         <div class="card" style="margin-bottom:10px; border-left: 4px solid #2563c9;">
             <div style="display:flex; justify-content:space-between;">
                 <h3 onclick="abrirTurma(${t.id})" style="cursor:pointer; color:#1b4488;">${t.nome} - ${t.disciplina}${t.tipo === 'eletiva' ? ' <span style="font-size:11px; background:#faf089; color:#744210; padding:1px 6px; border-radius:4px; vertical-align:middle;">🎯 Eletiva</span>' : ''}</h3>
@@ -1990,7 +1993,8 @@ function renderTurmas() {
            </div>` 
         : '';
         
-    document.getElementById('listaTurmas').innerHTML = btnMassa + (html || '<p class="empty-state">Nenhuma turma.</p>');
+    const virada = (ehProfessor && typeof htmlViradaAnoTurmas === 'function') ? htmlViradaAnoTurmas() : { topo: '', arquivo: '' };
+    document.getElementById('listaTurmas').innerHTML = btnMassa + virada.topo + (html || '<p class="empty-state">Nenhuma turma.</p>') + virada.arquivo;
 }
 
 async function abrirModalNovaTurma() {
@@ -2336,13 +2340,16 @@ async function abrirTurma(id) {
     turmaAtual = id;
     const turma = data.turmas.find(t => t.id == id);
     const tituloBase = turma.disciplina ? `${turma.nome} - ${turma.disciplina}` : turma.nome;
-    document.getElementById('turmaDetalheTitulo').textContent = turma.professor_parceiro
+    const arquivada = turmaEstaArquivada(turma);
+    document.getElementById('turmaDetalheTitulo').textContent = (turma.professor_parceiro
         ? `${tituloBase} (👥 ${turma.professor_parceiro})`
-        : tituloBase;
+        : tituloBase) + (arquivada ? ` · 📦 arquivo de ${anoDaTurma(turma)}` : '');
 
     // --- SINCRONIZAÇÃO DE ALUNOS (PROFESSOR) ---
-    // Se for professor e a turma tiver um vínculo (masterId), atualiza a lista de alunos
-    if (currentViewMode !== 'gestor' && turma.masterId && currentUser.schoolId) {
+    // Se for professor e a turma tiver um vínculo (masterId), atualiza a lista de alunos.
+    // Turma arquivada (ano anterior) NÃO sincroniza: a gestão pode reaproveitar a turma
+    // da escola com a lista do ano novo, e isso apagaria a lista que fica para consulta.
+    if (currentViewMode !== 'gestor' && turma.masterId && currentUser.schoolId && !arquivada) {
         // Uma leitura só, das três origens possíveis (ver obterDadosGestor). O que a
         // gestão muda na lista — matrícula nova, transferência, exclusão — entra por
         // aqui, e é isto que faz a alteração dela aparecer para quem adicionou a turma.
@@ -3638,7 +3645,7 @@ function tarefasRoboSalaFuturo(dataStr) {
         const aula = minhas.find(a => a.id_bloco == b.id && a.tipo === 'aula');
         if (!aula) return;
         const turma = (data.turmas || []).find(t => String(t.id) === String(aula.id_turma));
-        if (!turma || turma.tipo === 'eletiva') return;
+        if (!turma || turma.tipo === 'eletiva' || turmaEstaArquivada(turma)) return;
         ordem[turma.id] = (ordem[turma.id] || 0);
         const ordemSemana = (data.registrosAula || []).filter(r => r.id_turma == turma.id && r.data >= _inicioDaSemana(dataStr) && r.data < dataStr).length + ordem[turma.id]++;
         const reg = _conteudoRegistroRobo(turma.id, dataStr, ordemSemana);
@@ -3775,7 +3782,7 @@ function avisoApkRobo() {
 async function atualizarListaTurmaRobo(d) {
     if (!d || !Array.isArray(d.alunos) || !d.alunos.length || typeof aplicarArquivoImportMassa !== 'function') return;
     const alvo = normalizarNomeImportMassa(d.turma);
-    const regulares = (data.turmas || []).filter(t => t.tipo !== 'eletiva');
+    const regulares = turmasDoAnoAtivo().filter(t => t.tipo !== 'eletiva');
     const turma = regulares.find(t => normalizarNomeImportMassa(t.nomeSED || t.nome) === alvo)
         || regulares.find(t => alvo.indexOf(normalizarNomeImportMassa(t.nome)) !== -1);
     if (!turma) { avisoRobo(`Lista da SED: não achei a turma "${d.turma}" no EdiProf.`); return; }
@@ -7515,7 +7522,8 @@ function perfisParaGrupos(t, ids) {
         let caderno = null, participacao = null;
         try { caderno = numeroOuNulo(getNotaCaderno(id, bim)); } catch (e) {}
         try { participacao = numeroOuNulo(getNotaParticipacao(id, bim)); } catch (e) {}
-        const faltas = (data.presencas || []).filter(p => String(p.id_estudante) === String(id) && p.status === 'falta').length;
+        // Faltas só do ano ativo; ocorrências de todos os anos (perfil e comportamento, decisão de nov/2026).
+        const faltas = (data.presencas || []).filter(p => String(p.id_estudante) === String(id) && p.status === 'falta' && dataEhDoAnoAtivo(p.data)).length;
         let ocorrencias = 0;
         (data.ocorrencias || []).forEach(o => {
             if ((o.ids_estudantes || []).some(x => String(x) === String(id))) ocorrencias += (o.tipo === 'rapida' ? 1 : 2);
@@ -10638,19 +10646,33 @@ function renderEstudanteGeral() {
     const todosRegistrosAluno = data.estudantes.filter(e => e.nome_completo.trim().toUpperCase() === nomeNorm);
     const todosIds = todosRegistrosAluno.map(e => e.id);
 
-    // 1. Frequência (Soma de todas as turmas)
+    // 1. Frequência (Soma de todas as turmas DO ANO ATIVO; anos anteriores aparecem à parte)
+    const turmaDe = e => (data.turmas || []).find(t => t.id == e.id_turma);
+    const idsAnoAtivo = todosRegistrosAluno.filter(e => !turmaEstaArquivada(turmaDe(e))).map(e => e.id);
     const faltas = (data.presencas || [])
-        .filter(p => todosIds.includes(p.id_estudante) && p.status === 'falta')
+        .filter(p => idsAnoAtivo.includes(p.id_estudante) && p.status === 'falta' && dataEhDoAnoAtivo(p.data))
         .length;
+    const anosAnteriores = {};
+    todosRegistrosAluno.forEach(e => {
+        const t = turmaDe(e);
+        if (!turmaEstaArquivada(t)) return;
+        const ano = anoDaTurma(t);
+        const r = anosAnteriores[ano] || (anosAnteriores[ano] = { faltas: 0, turmas: [] });
+        r.turmas.push(t.nome);
+        r.faltas += (data.presencas || []).filter(p => p.id_estudante == e.id && p.status === 'falta').length;
+    });
+    const linhaAnteriores = Object.keys(anosAnteriores).sort().reverse()
+        .map(a => `${a} (${anosAnteriores[a].turmas.join(', ')}): ${anosAnteriores[a].faltas} falta(s)`).join('<br>');
     
     document.getElementById('estudanteGeralFrequencia').innerHTML = `
-        <div style="font-size: 24px; color: #e53e3e; font-weight: bold;">${faltas} <span style="font-size:14px; color:#5f6b7f; font-weight:normal;">faltas totais</span></div>
-        <p style="font-size:12px; color:#5f6b7f;">(Soma de todos os registros deste nome)</p>
+        <div style="font-size: 24px; color: #e53e3e; font-weight: bold;">${faltas} <span style="font-size:14px; color:#5f6b7f; font-weight:normal;">faltas ${anoLetivoAtivo() ? 'em ' + anoLetivoAtivo() : 'totais'}</span></div>
+        <p style="font-size:12px; color:#5f6b7f;">(Soma de todos os registros deste nome${anoLetivoAtivo() ? ' no ano' : ''})</p>
+        ${linhaAnteriores ? `<p style="font-size:12px; color:#5f6b7f; margin-top:4px;">📦 Anos anteriores, só consulta:<br>${linhaAnteriores}</p>` : ''}
     `;
 
-    // 2. Atrasos
+    // 2. Atrasos (do ano ativo)
     const atrasos = (data.atrasos || [])
-        .filter(a => todosIds.includes(a.id_estudante))
+        .filter(a => idsAnoAtivo.includes(a.id_estudante) && dataEhDoAnoAtivo(a.data))
         .length;
     
     document.getElementById('estudanteGeralAtrasos').innerHTML = `
@@ -11597,7 +11619,7 @@ async function renderGradeHorariaProfessor() {
 
     // 2. Renderizar a Grade
     const dias = {1: 'Segunda', 2: 'Terça', 3: 'Quarta', 4: 'Quinta', 5: 'Sexta'};
-    const turmas = data.turmas || [];
+    const turmas = turmasDoAnoAtivo();
     const minhasAulas = data.horariosAulas || []; // Onde salvamos as escolhas do professor
     const isAeeMode = currentViewMode === 'aee';
 

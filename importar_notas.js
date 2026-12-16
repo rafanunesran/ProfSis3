@@ -66,7 +66,7 @@ async function lerArquivoImportarPlanilhaNotas() {
             caixa.innerHTML = '<p style="color:#c53030;">Não achei nenhuma tabela de notas. A planilha precisa de uma linha com <strong>Aluno</strong> (ou Nome) seguida das atividades, e um aluno por linha.</p>';
             return;
         }
-        const turmas = (data.turmas || []);
+        const turmas = turmasDoAnoAtivo(); // turmas de anos anteriores não recebem notas novas
         const usadas = new Set();
         const escolhas = blocos.map(b => {
             const r = IMPNOTAS.escolherTurma(b, turmas, _impEstudantesDe);

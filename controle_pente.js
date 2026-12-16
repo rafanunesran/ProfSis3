@@ -158,7 +158,7 @@ function analisarPente(resultado, diasPeriodo) {
                     const t = cand[0] || null;
                     let motivo = '';
                     if (!t) {
-                        const turmaEdi = (data.turmas || []).find(x => serieLetraPente(x.nome || x.ano_serie) === sl && sl && (!disciplina || pontuarDisciplinaPente(x.disciplina, disciplina) > 0));
+                        const turmaEdi = turmasDoAnoAtivo().find(x => serieLetraPente(x.nome || x.ano_serie) === sl && sl && (!disciplina || pontuarDisciplinaPente(x.disciplina, disciplina) > 0));
                         motivo = turmaEdi ? 'sem esta aula na grade do Edi' : 'não está no Edi';
                         if (!turmaEdi) { const k = tsf.nome + ' | ' + (disciplina || '?'); naoNoEdi[k] = { turmaSF: tsf.nome, disciplina, eletiva: !sl }; }
                     }

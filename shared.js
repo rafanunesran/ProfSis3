@@ -6,10 +6,9 @@ function getTodayString() {
 
 // --- VIRADA DE ANO (preparação) ----------------------------------------------
 // Os registros NOVOS (turma, trabalho, ocorrência) passam a nascer com `anoLetivo`,
-// e o estudante que sai ganha `saiuEm`. NADA lê esses campos ainda: nenhuma tela,
-// conta de nota ou média muda por causa deles. Eles existem para, na virada, o
-// sistema saber de que ano é cada coisa (ver anoletivo.js) e quando o estudante
-// que saiu completa o ano de arquivo.
+// e o estudante que sai ganha `saiuEm`. Desde 16/12/2026 o `anoLetivo` da TURMA é
+// lido pela virada do ano (virada_ano.js e as funções de ano ativo logo abaixo); o
+// dos outros registros e o `saiuEm` ainda não mudam nenhuma tela, conta ou média.
 //
 // Ano letivo de hoje: o do calendário, salvo quando hoje cai dentro dos bimestres
 // cadastrados e eles começaram no ano anterior (escola que termina em janeiro).
@@ -23,12 +22,42 @@ function anoLetivoDeHoje(configBimestres) {
     const hoje = getTodayString();
     const bims = (configBimestres || (typeof data !== 'undefined' && data && data.configBimestres) || [])
         .filter(b => b && b.inicio && b.fim);
+    let ano = parseInt(hoje.slice(0, 4), 10);
     if (bims.length) {
         const inicio = bims.reduce((m, b) => (b.inicio < m ? b.inicio : m), bims[0].inicio);
         const fim = bims.reduce((m, b) => (b.fim > m ? b.fim : m), bims[0].fim);
-        if (hoje >= inicio && hoje <= fim) return parseInt(inicio.slice(0, 4), 10);
+        if (hoje >= inicio && hoje <= fim) ano = parseInt(inicio.slice(0, 4), 10);
     }
-    return parseInt(hoje.slice(0, 4), 10);
+    // Depois da virada (em dezembro, por exemplo), o que nasce já é do ano novo.
+    return Math.max(ano, anoLetivoAtivo() || 0);
+}
+
+// --- ANO LETIVO ATIVO (virada_ano.js, 16/12/2026) ------------------------------
+// `data.anoLetivoAtivo` é gravado quando o professor vira o ano. Turma com `anoLetivo`
+// menor que ele está ARQUIVADA: continua inteira em `data` (nada é apagado, porque a
+// junção entre aparelhos traria de volta o que fosse tirado), só sai das listas de uso
+// diário, da grade, do robô e do Controle, e abre só para consulta.
+// Sem virada feita, nada é arquivado e tudo aparece como sempre.
+function anoLetivoAtivo() {
+    const a = parseInt(typeof data !== 'undefined' && data ? data.anoLetivoAtivo : null, 10);
+    return a > 1900 ? a : null;
+}
+function anoDaTurma(t) {
+    const a = parseInt(t && t.anoLetivo, 10);
+    return a > 1900 ? a : null;
+}
+function turmaEstaArquivada(t) {
+    const ativo = anoLetivoAtivo(), ano = anoDaTurma(t);
+    return !!(ativo && ano && ano < ativo);
+}
+function turmasDoAnoAtivo(lista) {
+    const base = lista || (typeof data !== 'undefined' && data && data.turmas) || [];
+    return base.filter(t => t && !turmaEstaArquivada(t));
+}
+// Data (AAAA-MM-DD) que conta no ano ativo: sem virada, todas.
+function dataEhDoAnoAtivo(dataStr) {
+    const ativo = anoLetivoAtivo();
+    return !ativo || String(dataStr || '').slice(0, 4) >= String(ativo);
 }
 
 // Troca o status do estudante e cuida da data de saída: saiu → guarda o dia (e
@@ -244,6 +273,7 @@ const CAMPOS_NUVEM = [
     'registrosEquipeRemovidos',// ids de faltoso/atestado lançados por professor que a gestão excluiu (só ids)
     'registrosAula', 'avisosMural',
     'configBimestres', 'feriadosEscolares', 'opcoesOcorrenciaRapida',
+    'anoLetivoAtivo', 'viradasAno', // virada do ano (virada_ano.js): só o ano e quando virou
     'presencaMinima',          // % mínima de presença da escola (Faltoso A), definida pela gestão
     'configNotasSalaFuturo',   // regras da sugestão de notas (aba Trabalhos) que o professor escolheu
     'controleAgenda',          // datas das checagens da página Controle (só datas e bimestre)

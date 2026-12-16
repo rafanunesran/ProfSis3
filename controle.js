@@ -92,7 +92,8 @@ function bimestreChecagemNotas() {
 function rotuloBimControle(bim) { return bim === 5 ? '5º conceito' : bim + 'º bimestre'; }
 
 function turmasControle() {
-    return (data.turmas || []).filter(t => t && t.tipo !== 'eletiva');
+    // Turmas de anos anteriores (virada_ano.js) não entram nas macros do robô.
+    return turmasDoAnoAtivo().filter(t => t && t.tipo !== 'eletiva');
 }
 
 // As turmas que entram na checagem: todas, menos as que o professor desmarcou (ex.: turmas

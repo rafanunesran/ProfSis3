@@ -311,7 +311,7 @@ function montarPromptAvisoIA(texto, nFotos) {
     const hoje = hojeLocalAviso();
     const [a, m, d] = hoje.split('-').map(Number);
     const semana = DIAS_SEMANA_AVISO[new Date(a, m - 1, d).getDay()];
-    const turmas = ((data && data.turmas) || []).map(t => t.nome).filter(Boolean);
+    const turmas = turmasDoAnoAtivo().map(t => t.nome).filter(Boolean);
     const gestao = ehGestaoAviso();
     return `Você ajuda ${gestao ? 'a gestão (direção/coordenação)' : 'um(a) professor(a)'} de uma escola pública a lançar no sistema escolar o que foi avisado numa mensagem de WhatsApp${nFotos ? ` (junto vão ${nFotos} print(s) da conversa: leia o texto das imagens)` : ''}.
 Hoje é ${semana}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${a} (${hoje}).
