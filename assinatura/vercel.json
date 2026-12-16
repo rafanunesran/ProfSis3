@@ -8,11 +8,77 @@
     }
   ],
   "rewrites": [
-    { "source": "/pix", "destination": "/api/pix" },
-    { "source": "/sincronizar", "destination": "/api/sincronizar" },
-    { "source": "/financeiro", "destination": "/api/financeiro" },
-    { "source": "/cancelar", "destination": "/api/cancelar" },
-    { "source": "/reconciliar", "destination": "/api/reconciliar" },
-    { "source": "/webhook", "destination": "/api/webhook" }
+    {
+      "source": "/pix",
+      "destination": "/api/pix"
+    },
+    {
+      "source": "/sincronizar",
+      "destination": "/api/sincronizar"
+    },
+    {
+      "source": "/financeiro",
+      "destination": "/api/financeiro"
+    },
+    {
+      "source": "/cancelar",
+      "destination": "/api/cancelar"
+    },
+    {
+      "source": "/reconciliar",
+      "destination": "/api/reconciliar"
+    },
+    {
+      "source": "/webhook",
+      "destination": "/api/webhook"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource/:caminho*",
+      "destination": "/api/assistente?rota=meta-recurso"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource",
+      "destination": "/api/assistente?rota=meta-recurso"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server/:caminho*",
+      "destination": "/api/assistente?rota=meta-auth"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server",
+      "destination": "/api/assistente?rota=meta-auth"
+    },
+    {
+      "source": "/.well-known/openid-configuration",
+      "destination": "/api/assistente?rota=meta-auth"
+    },
+    {
+      "source": "/mcp",
+      "destination": "/api/assistente?rota=mcp"
+    },
+    {
+      "source": "/oauth/registrar",
+      "destination": "/api/assistente?rota=registrar"
+    },
+    {
+      "source": "/oauth/autorizar",
+      "destination": "/api/assistente?rota=autorizar"
+    },
+    {
+      "source": "/oauth/aprovar",
+      "destination": "/api/assistente?rota=aprovar"
+    },
+    {
+      "source": "/oauth/token",
+      "destination": "/api/assistente?rota=token"
+    },
+    {
+      "source": "/assistentes",
+      "destination": "/api/assistente?rota=gerenciar"
+    },
+    {
+      "source": "/robo/status",
+      "destination": "/api/assistente?rota=status"
+    }
   ]
 }

@@ -412,3 +412,24 @@ contornar é o documento `assinaturas/<uid>`, e é nele que a cobrança se apoia
 node testes/teste-webhook-mp.js     # regras puras: não abre navegador nem rede
 node testes/teste-assinatura.js     # a tela, num Chromium com Firebase de mentira
 ```
+
+## Assistentes autorizados (status do robô para Claude, ChatGPT, Gemini…)
+
+Desde 16/12/2026 este servidor também atende `assistente.mjs` (entrada `api/assistente.js`,
+rotas no `vercel.json`). O status e o registro do robô da Sala do Futuro deixaram de ser
+públicos nas Regras; um assistente só lê depois que o professor autoriza com o login do EdiProf.
+
+- **Conector (MCP + OAuth):** `https://<servidor>/mcp`. Metadados em
+  `/.well-known/oauth-protected-resource` e `/.well-known/oauth-authorization-server`;
+  registro dinâmico em `/oauth/registrar`, PKCE S256. O `/oauth/autorizar` manda o professor
+  para o EdiProf (`?autorizarAssistente=<pedido>`, tratado por `assistentes.js` do site), que
+  pergunta "Autorizar?" e chama `/oauth/aprovar` com o login.
+- **Chave:** gerada no Perfil (`/assistentes`, com o login). Vale no `/mcp` e em
+  `GET /robo/status?dia=AAAA-MM-DD&formato=texto` com `Authorization: Bearer <chave>`.
+- Ferramentas MCP: `status_robo` e `acoes_robo`. Só leitura.
+- Coleções (só o servidor; as Regras negam tudo): `assistentes_autorizacoes`,
+  `assistentes_tokens` (só o hash do token), `assistentes_clientes`, `assistentes_pedidos`,
+  `assistentes_codigos`. Revogar apaga a autorização e os tokens dela.
+- Variáveis opcionais: `SITE_EDIPROF` (padrão `https://ediprof.vercel.app`) e
+  `ASSISTENTE_BASE` (endereço público deste servidor, se o host da requisição não servir).
+- Teste: `node testes/teste-assistente-mcp.js`.

@@ -3130,7 +3130,8 @@ function renderSecaoRoboPerfil() {
         <a class="btn btn-primary" style="display:block; width:100%; text-align:center;" href="/app-windows/dist/EdiProf-Setup.exe" download onclick="avisoExeRobo()">💻 Baixar o app EdiProf para Windows (com o robô)</a>
         <p style="font-size:11px; color:#5f6b7f; margin:4px 0 0;">O robô roda no app (Android ou Windows), não no navegador. O app do Windows atualiza sozinho.</p>` : `
         <p style="font-size:12px; color:#5f6b7f; margin:0;">O robô roda no app Android ou no app para Windows (abra o EdiProf no celular ou num computador com Windows).</p>`}
-        <div id="roboAparelhos" style="font-size:12px; margin:6px 0 0;">${_roboAparelhosHtml()}</div>`)}`;
+        <div id="roboAparelhos" style="font-size:12px; margin:6px 0 0;">${_roboAparelhosHtml()}</div>`)}
+        ${typeof abrirAssistentesAutorizados === 'function' ? `<button class="btn btn-secondary" style="width:100%; margin-top:8px;" onclick="abrirAssistentesAutorizados()">🔐 Assistentes autorizados (Claude, ChatGPT, Gemini)</button>` : ''}`;
     atualizarAparelhosRobo();
 }
 
