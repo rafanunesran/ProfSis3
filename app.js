@@ -447,6 +447,7 @@ async function abrirModalPerfil() {
         </div>
     `;
 
+    if (typeof renderSecaoViradaPerfil === 'function') renderSecaoViradaPerfil();
     showModal('modalPerfilUsuario');
 }
 

@@ -1,6 +1,6 @@
 // Virada do ano letivo do professor (virada_ano.js + funções de ano ativo em shared.js).
 // Pedido de 16/12/2026. Cobre:
-//  - o cartão "Virar para 2027" aparece em dezembro na aba Turmas;
+//  - o botão "Virar para 2027" fica no Perfil, não na aba Turmas (pedido de 16/12/2026);
 //  - virar carimba o ano das turmas sem carimbo, arquiva as de 2026 e tira os horários delas da grade;
 //  - turma criada depois da virada nasce em 2027 e fica na lista;
 //  - nada é apagado (estudantes, notas, presenças continuam em data);
@@ -44,7 +44,9 @@ const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
     const out = {};
     document.getElementById('listaTurmas') || document.body.insertAdjacentHTML('beforeend', '<div id="listaTurmas"></div>');
     renderTurmas();
-    out.cartao = /Virar para 2027/.test(document.getElementById('listaTurmas').innerText);
+    renderSecaoViradaPerfil();
+    out.cartao = /Virar para 2027/.test(document.getElementById('secaoViradaPerfil').innerText)
+      && !/Virar para/.test(document.getElementById('listaTurmas').innerText);
     out.roboAntes = tarefasRoboSalaFuturo('2026-12-16').length;
 
     await virarAnoLetivo();
@@ -56,7 +58,9 @@ const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
     out.nadaApagado = data.estudantes.length === 1 && data.presencas.length === 2 && data.turmas.length === 2;
     renderTurmas();
     const txt = document.getElementById('listaTurmas').innerText;
-    out.listaArquivo = /2026: 2 turma\(s\), só consulta/.test(txt) && /Ano letivo: 2027/.test(txt) && !/Virar para/.test(txt);
+    out.listaArquivo = /2026: 2 turma\(s\), só consulta/.test(txt) && !/Virar para/.test(txt)
+      && /Ano letivo atual: 2027/.test(document.getElementById('secaoViradaPerfil').innerText)
+      && /Desfazer virada/.test(document.getElementById('secaoViradaPerfil').innerText);
     out.robo = tarefasRoboSalaFuturo('2026-12-16').length;
     out.controle = turmasControle().length;
 
@@ -88,12 +92,12 @@ const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
   await b.close();
   let falhas = 0;
   const cobrar = (ok, t) => { console.log((ok ? '   OK   ' : '   *** FALHOU *** ') + t); if (!ok) falhas++; };
-  cobrar(r.cartao, 'cartão "Virar para 2027" na aba Turmas em dezembro');
+  cobrar(r.cartao, 'botão "Virar para 2027" no Perfil, e não na aba Turmas');
   cobrar(r.roboAntes === 2, 'antes da virada o robô vê as 2 aulas');
   cobrar(r.ativo === 2027 && r.carimbo === 2026, 'virou para 2027 e carimbou 2026 na turma sem carimbo');
   cobrar(r.arquivadas === 2 && r.horarios === 0 && r.guardados === 1, 'turmas de 2026 arquivadas, horários guardados nelas');
   cobrar(r.nadaApagado, 'nada foi apagado');
-  cobrar(r.listaArquivo, 'aba Turmas: bloco "2026, só consulta" e "Ano letivo: 2027"');
+  cobrar(r.listaArquivo, 'aba Turmas: bloco "2026, só consulta"; Perfil: ano 2027 e "Desfazer virada"');
   cobrar(r.robo === 0 && r.controle === 0, 'robô e Controle ignoram as turmas arquivadas');
   cobrar(r.novaNasce && r.doAno === '900', 'turma criada depois da virada é de 2027 e fica na lista');
   cobrar(r.semSync && r.titulo, 'turma arquivada abre para consulta, sem puxar a lista da gestão');

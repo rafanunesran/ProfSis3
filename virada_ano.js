@@ -1,7 +1,9 @@
 // virada_ano.js — virar o ano letivo do professor (pedido de 16/12/2026)
 // ============================================================================
 //  O QUE FAZ
-//    Na aba Turmas, entre novembro e março, aparece o cartão "Virar para <ano>".
+//    No Perfil (👤 Meu Perfil) fica o cartão "Virar para <ano>" e, depois, o "Desfazer
+//    virada". Ficava na aba Turmas; Rafael pediu (16/12/2026) para tirar de lá, porque
+//    um botão tão à mão podia ser tocado sem querer.
 //    Virar o ano:
 //      1. carimba `anoLetivo` nas turmas que ainda não têm (pela data de criação,
 //         ver AnoLetivo.anoDoRegistro em anoletivo.js);
@@ -66,6 +68,7 @@ function _devolverHorariosTurma(t) {
 
 function _redesenharViradaAno() {
     if (typeof renderTurmas === 'function' && document.getElementById('listaTurmas')) renderTurmas();
+    renderSecaoViradaPerfil();
     if (typeof enviarTarefasRoboApp === 'function') { try { enviarTarefasRoboApp(); } catch (e) { } }
 }
 
@@ -128,25 +131,33 @@ async function trazerTurmaParaAnoAtivo(id) {
     if (r.ocupados) alert(`${r.ocupados} horário(s) não voltaram porque o bloco já tem outra aula. Confira a grade.`);
 }
 
-// Pedaços da aba Turmas: o cartão da virada (topo) e o bloco "Anos anteriores" (fim).
-function htmlViradaAnoTurmas() {
-    const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const _escViradaAno = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Seção do Perfil: virar o ano (ou, depois de virado, o ano ativo e o "Desfazer virada").
+// Só para o professor com turmas.
+function renderSecaoViradaPerfil() {
+    const area = document.getElementById('secaoViradaPerfil');
+    if (!area) return;
+    if (currentViewMode === 'gestor' || !(data && (data.turmas || []).length)) { area.innerHTML = ''; return; }
     const ativo = anoLetivoAtivo();
     const anoNovo = anoNovoVirada();
-    const mes = parseInt(getTodayString().slice(5, 7), 10);
-    const epoca = mes >= 11 || mes <= 3;
-    let topo = '';
-    if ((!ativo || ativo < anoNovo) && epoca && (data.turmas || []).length) {
-        topo = `<div class="card" style="margin-bottom:12px; background:#fffaf0; border-left:4px solid #dd6b20;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-                <div><strong>📅 Ano letivo de ${anoNovo}</strong><br>
-                <span style="font-size:13px; color:#5f6b7f;">Quando terminar ${anoNovo - 1}, vire o ano: as turmas antigas vão para um arquivo de consulta e nada é apagado.</span></div>
-                <button class="btn btn-warning" onclick="virarAnoLetivo()">Virar para ${anoNovo}</button>
-            </div></div>`;
-    } else if (ativo) {
-        topo = `<div style="font-size:12px; color:#5f6b7f; margin-bottom:10px;">📅 Ano letivo: <strong>${ativo}</strong>
-            <button class="btn btn-sm btn-secondary" style="margin-left:6px;" onclick="desfazerViradaAno()">Desfazer virada</button></div>`;
+    let corpo;
+    if (!ativo || ativo < anoNovo) {
+        corpo = `<p style="font-size:12px; color:#5f6b7f; margin:0 0 8px;">Quando terminar ${anoNovo - 1}: as turmas antigas vão para um arquivo de consulta na aba Turmas e nada é apagado. Dá para desfazer.</p>
+            <button class="btn btn-warning" style="width:100%;" onclick="virarAnoLetivo()">Virar para ${anoNovo}</button>`;
+    } else {
+        corpo = `<p style="font-size:13px; margin:0 0 8px;">Ano letivo atual: <strong>${ativo}</strong></p>
+            <button class="btn btn-secondary" style="width:100%;" onclick="desfazerViradaAno()">Desfazer virada</button>`;
     }
+    area.innerHTML = `<hr style="border: 0; border-top: 1px solid #e3e8ef; margin: 15px 0;">
+        <h3>📅 Ano letivo</h3>${corpo}`;
+}
+
+// Pedaço da aba Turmas: o bloco "Anos anteriores" (fim da lista). O botão de virar fica no Perfil.
+function htmlViradaAnoTurmas() {
+    const esc = _escViradaAno;
+    const ativo = anoLetivoAtivo();
+    const topo = '';
     const arquivadas = (data.turmas || []).filter(turmaEstaArquivada);
     let arquivo = '';
     if (arquivadas.length) {
