@@ -1417,7 +1417,7 @@ function montarAgendaDoDiaHtml(blocosHoje, minhasAulas, agendamentosHoje, tiposF
             const turma = (data.turmas || []).find(t => t.id == aula.id_turma);
             return { ini, html: `<button class="btn btn-primary agd-aula${ehAgora(ini, fim) ? ' agd-item-agora' : ''}" onclick="abrirTurma(${argOnclick(turma ? turma.id : aula.id_turma)})">
                 <span><strong>${ini}</strong> - ${escDash(turma ? turma.nome + (turma.disciplina ? ' · ' + turma.disciplina : '') : 'Turma Removida')}${seloAgora(ini, fim)}</span>
-                <span>Ir para Turma →</span></button>${turma ? `<div class="agd-equip" data-eq-turma="${escDash(turma.id)}" data-eq-ini="${escDash(ini)}" data-eq-fim="${escDash(fim || '')}"></div>` : ''}` };
+                <span>${turma && currentUser && currentUser.roboSalaFuturo === true && turma.tipo !== 'eletiva' ? `<span class="agd-robo" data-robo-id="${escDash(getTodayString() + '_' + bloco.id + '_' + turma.id)}"></span>` : ''}Ir para Turma →</span></button>${turma ? `<div class="agd-equip" data-eq-turma="${escDash(turma.id)}" data-eq-ini="${escDash(ini)}" data-eq-fim="${escDash(fim || '')}"></div>` : ''}` };
         }
         if (aula.tipo === 'tutoria') return { ini, html: linhaTutoria(ini, fim, '🎓 Tutoria') };
         // Estudo, Reunião, APCG, etc. (escolhidos pelo professor na Minha Agenda)
@@ -1858,6 +1858,9 @@ async function renderDashboard() {
         + (typeof htmlCompromissosDashboard === 'function' ? htmlCompromissosDashboard() : '');
     // Equipamentos reservados para a aula (equipamentos.js): preenche embaixo de cada turma.
     if (typeof equipPreencherAgendaDoDia === 'function') equipPreencherAgendaDoDia(document.getElementById('agendaHoje'));
+    // Robô SF: ícones de chamada e registro já lançados em cada aula (pedido de 16/12).
+    preencherMarcasRoboAgenda();
+    atualizarAparelhosRobo();
     iniciarNovidadesDashboard();
     }
 
@@ -3207,7 +3210,32 @@ async function atualizarAparelhosRobo(forcar) {
         _roboNuvem.logs = logs;
     } catch (e) { console.warn('Robô: situação dos aparelhos não lida', e); }
     const el = document.getElementById('roboAparelhos'); if (el) el.innerHTML = _roboAparelhosHtml();
+    preencherMarcasRoboAgenda();
     if (document.getElementById('modalPainelRobo')?.classList.contains('active')) renderPainelRobo();
+}
+
+// Agenda do Dia: em cada aula, dois ícones (📋 chamada, 📝 registro). Aceso com ✓ verde =
+// o robô já lançou na Sala do Futuro; apagado = ainda não. A marca vem deste aparelho (app)
+// ou de system/robo_sync_<uid> (o que os outros aparelhos lançaram), então aparece também
+// no computador. Pedido do professor, 16/12/2026: só ícones, sem texto.
+function preencherMarcasRoboAgenda() {
+    const alvos = document.querySelectorAll('#agendaHoje .agd-robo[data-robo-id]');
+    if (!alvos.length) return;
+    const local = (window.EdiProfApp && typeof window.EdiProfApp.estadoRoboSalaFuturo === 'function') ? (_painelRoboEstado().feitos || {}) : {};
+    const nuvem = ((_roboNuvem.sync || {}).feitos) || {};
+    const feito = (id, parte) => {
+        const l = (local[id] || {})[parte];
+        if (l != null) return !!l; // o aparelho já juntou as marcas dos outros (e o ↺ desmarca)
+        const n = (nuvem[id] || {})[parte];
+        return !!(n && n.v === true);
+    };
+    alvos.forEach(el => {
+        const id = el.getAttribute('data-robo-id');
+        el.innerHTML = [['chamada', '📋', 'Chamada'], ['registro', '📝', 'Registro de aula']].map(([parte, ic, nome]) => {
+            const ok = feito(id, parte);
+            return `<span class="agd-robo-ic${ok ? ' ok' : ''}" title="${nome}: ${ok ? 'já lançado na Sala do Futuro pelo robô' : 'ainda não lançado na Sala do Futuro'}">${ic}</span>`;
+        }).join('');
+    });
 }
 
 function _haQuanto(ms) {

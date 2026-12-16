@@ -91,6 +91,26 @@ async function abrir(browser, viewport) {
         ok(`"Ir para Turma" da ${nome} abre a turma`, r.tela === 'turmaDetalhe' && r.titulo.indexOf(nome) === 0, JSON.stringify(r));
     }
 
+    console.log('\n2b. Ícones do robô SF (chamada/registro já lançados)');
+    const semRobo = await page.evaluate(() => document.querySelectorAll('#agendaHoje .agd-robo').length);
+    ok('sem o robô ligado, a aula não mostra ícones do robô', semRobo === 0);
+    await page.evaluate(async () => {
+        showScreen('dashboard');
+        currentUser.roboSalaFuturo = true;
+        const id7a = getTodayString() + '_b1_5';
+        _roboNuvem.em = Date.now(); // não buscar na nuvem falsa
+        _roboNuvem.sync = { feitos: { [id7a]: { chamada: { v: true, em: 1, por: 'Celular' }, registro: { v: false } } } };
+        await renderProfessorPanel();
+    });
+    await page.waitForTimeout(700);
+    const icRobo = await page.evaluate(() => Array.from(document.querySelectorAll('#agendaHoje .agd-robo')).map(el =>
+        ({ id: el.getAttribute('data-robo-id'), ok: Array.from(el.querySelectorAll('.agd-robo-ic')).map(i => i.classList.contains('ok')) })));
+    ok('cada aula ganha os 2 ícones (📋 chamada, 📝 registro)', icRobo.length === 2 && icRobo.every(x => x.ok.length === 2), JSON.stringify(icRobo));
+    ok('7A: chamada lançada aceso, registro apagado', icRobo[0] && icRobo[0].ok[0] === true && icRobo[0].ok[1] === false, JSON.stringify(icRobo[0]));
+    ok('7B: nada lançado, os dois apagados', icRobo[1] && icRobo[1].ok.every(v => !v), JSON.stringify(icRobo[1]));
+    await page.evaluate(async () => { currentUser.roboSalaFuturo = false; _roboNuvem.sync = null; await renderProfessorPanel(); });
+    await page.waitForTimeout(400);
+
     console.log('\n3. Card de Ferramentas');
     const cards = await page.evaluate(() => ({
         tutorias: !!document.getElementById('tutoriasHoje') && document.getElementById('tutoriasHoje').offsetParent !== null,
