@@ -3209,9 +3209,39 @@ async function atualizarAparelhosRobo(forcar) {
         }));
         _roboNuvem.logs = logs;
     } catch (e) { console.warn('Robô: situação dos aparelhos não lida', e); }
+    publicarAgendaRobo();
     const el = document.getElementById('roboAparelhos'); if (el) el.innerHTML = _roboAparelhosHtml();
     preencherMarcasRoboAgenda();
     if (document.getElementById('modalPainelRobo')?.classList.contains('active')) renderPainelRobo();
+}
+
+// Agenda do robô na nuvem (pedido do professor, 16/12/2026): para conferir DE FORA (outra
+// conversa, um script) se o robô está em dia, robo_sync_<uid>.agenda.<data> guarda as aulas
+// que o robô deve lançar no dia, com turma e horário legíveis: {em, aulas:[{id, turma,
+// inicio, fim}]}. O id é o mesmo de feitos.<id>.chamada/registro. Sem nomes de estudantes.
+// Grava só quando muda e apaga dias com mais de 7 dias.
+async function publicarAgendaRobo() {
+    const sync = _roboNuvem.sync;
+    if (!sync || !(currentUser && currentUser.roboSalaFuturo === true) || !data) return;
+    if (typeof firebase === 'undefined' || !firebase.auth || !firebase.auth().currentUser) return;
+    try {
+        const hoje = getTodayString();
+        const dias = [hoje].concat(_roboDiasExtras());
+        const atual = sync.agenda || {};
+        const novo = {};
+        dias.forEach(dia => {
+            const aulas = tarefasRoboSalaFuturo(dia).map(t => ({ id: t.id, turma: t.turma, inicio: t.inicio || '', fim: t.fim || '' }));
+            const antes = (atual[dia] || {}).aulas || [];
+            if (JSON.stringify(antes) !== JSON.stringify(aulas)) novo[dia] = { em: Date.now(), aulas };
+        });
+        const limite = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+        Object.keys(atual).filter(d => d < limite).forEach(d => { novo[d] = firebase.firestore.FieldValue.delete(); });
+        if (!Object.keys(novo).length) return;
+        const uid = firebase.auth().currentUser.uid;
+        await db.collection('system').doc('robo_sync_' + uid).set({ agenda: novo }, { merge: true });
+        Object.keys(novo).forEach(d => { if (d >= limite) atual[d] = novo[d]; else delete atual[d]; });
+        sync.agenda = atual;
+    } catch (e) { console.warn('Robô: agenda não publicada', e); }
 }
 
 // Agenda do Dia: em cada aula, dois ícones (📋 chamada, 📝 registro). Aceso com ✓ verde =
