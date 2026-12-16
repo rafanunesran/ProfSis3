@@ -99,7 +99,7 @@ const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(
   // 1. sem token
   let r = await chamar('mcp', '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) });
   ok('sem token: 401', r.status === 401);
-  ok('401 aponta os metadados', /resource_metadata="https:\/\/profsis3\.vercel\.app\/\.well-known\/oauth-protected-resource"/.test(r.headers.get('www-authenticate') || ''));
+  ok('401 aponta os metadados', /resource_metadata="https:\/\/profsis\.vercel\.app\/\.well-known\/oauth-protected-resource"/.test(r.headers.get('www-authenticate') || ''));
   r = await chamar('meta-auth', '/.well-known/oauth-authorization-server', {});
   const meta = await r.json();
   ok('metadados com registro, PKCE e token', meta.registration_endpoint === S + '/oauth/registrar' && meta.code_challenge_methods_supported[0] === 'S256' && meta.token_endpoint === S + '/oauth/token');
