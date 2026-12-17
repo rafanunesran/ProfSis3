@@ -15,7 +15,7 @@ const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
   p.on('pageerror', e => console.log('ERRO NA PÁGINA:', e.message));
   await p.goto(URL, { waitUntil: 'domcontentloaded' });
   await p.waitForTimeout(1800);
-  const r = await p.evaluate(() => {
+  const r = await p.evaluate(async () => {
     persistirDados = async () => {};
     const grade = [1, 2, 3, 4, 5].map(d => ({ id: 'b' + d, diaSemana: d, inicio: '07:00', fim: '07:50' }));
     data = Object.assign(getInitialData(), {
@@ -39,6 +39,17 @@ const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
     out.excecaoEmFeriado = n('2026-12-17');
     data.configBimestres = [];
     out.semBimestres = n('2027-02-03');
+
+    // 17/12/2026: a gestão corrige o fim do 4º bimestre e o professor só abre o painel
+    // (sem abrir turma). O robô tem de ver a data nova.
+    data.schoolExceptions = [];
+    data.configBimestres = [{ bim: 4, inicio: '2026-10-05', fim: '2026-12-17' }];
+    out.antesDaCorrecao = n('2026-12-18');
+    currentViewMode = 'professor';
+    currentUser = { uid: 'p1', nome: 'Prof', schoolId: 'esc1' };
+    obterDadosGestor = async () => ({ gradeHoraria: grade, gradeHorariaExcecoes: [], configBimestres: [{ bim: 4, inicio: '2026-10-05', fim: '2026-12-18' }], feriadosEscolares: [] });
+    try { await renderDashboard(); } catch (e) { out.erroDash = e.message; }
+    out.depoisDoPainel = n('2026-12-18');
     return out;
   });
   await b.close();
@@ -50,6 +61,7 @@ const CHROME = process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium';
   cobrar(r.consciencia === 0, 'feriado nacional: nada');
   cobrar(r.feriadoGestao === 0, 'feriado cadastrado pela gestão: nada');
   cobrar(r.excecaoEmFeriado === 1, 'exceção de grade com aula vale mesmo em feriado');
+  cobrar(r.antesDaCorrecao === 0 && r.depoisDoPainel === 1, 'fim do 4º bimestre corrigido pela gestão chega ao robô só abrindo o painel' + (r.erroDash ? ' (erro: ' + r.erroDash + ')' : ''));
   cobrar(r.semBimestres === 1, 'sem bimestres cadastrados segue a grade, como antes');
   console.log(falhas ? `\n${falhas} FALHA(S)` : '\nTudo certo.');
   process.exit(falhas ? 1 : 0);

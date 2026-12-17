@@ -1825,13 +1825,27 @@ async function renderDashboard() {
             // Presença mínima da escola (Faltoso A), definida pela gestão em Configurações.
             const presencaMinimaMudou = gestorData.presencaMinima != null && data.presencaMinima !== gestorData.presencaMinima;
             if (presencaMinimaMudou) data.presencaMinima = gestorData.presencaMinima;
+            // Bimestres e feriados da escola (17/12/2026): antes só eram copiados ao abrir uma turma,
+            // e o robô (que só lança dentro dos bimestres) ficava com a data velha do fim do 4º
+            // bimestre mesmo depois de a gestão corrigir.
+            const bimsMudou = Array.isArray(gestorData.configBimestres)
+                && JSON.stringify(data.configBimestres || []) !== JSON.stringify(gestorData.configBimestres);
+            if (bimsMudou) data.configBimestres = gestorData.configBimestres;
+            const feriadosMudou = Array.isArray(gestorData.feriadosEscolares)
+                && JSON.stringify(data.feriadosEscolares || []) !== JSON.stringify(gestorData.feriadosEscolares);
+            if (feriadosMudou) data.feriadosEscolares = gestorData.feriadosEscolares;
+            if (gestorData.escolaUF != null) data.escolaUF = gestorData.escolaUF;
+            if (gestorData.escolaCidade != null) data.escolaCidade = gestorData.escolaCidade;
             data.schoolGrade = gradeEscola;
             data.schoolExceptions = excecoesGrade;
             if (gestorData.avisosMural) data.avisosMural = gestorData.avisosMural;
             // Compromissos que a gestão publicou para todos (📥 Aviso da gestão, avisos_ia.js).
             if (Array.isArray(gestorData.eventosEscola)) data.eventosEscola = gestorData.eventosEscola;
             if (registrosGestorEnriquecidos) data.registrosAdministrativos = registrosGestorEnriquecidos;
-            if (gradeMudou || registrosMudou || avisosMudou || presencaMinimaMudou) persistirDados();
+            if (gradeMudou || registrosMudou || avisosMudou || presencaMinimaMudou || bimsMudou || feriadosMudou) persistirDados();
+            if ((bimsMudou || feriadosMudou || gradeMudou) && typeof enviarTarefasRoboApp === 'function') {
+                try { enviarTarefasRoboApp(); } catch (e) { console.warn('Robô: tarefas não reenviadas', e); }
+            }
             // Faltoso A: conta do dia no próprio aparelho, em segundo plano, 1 vez por dia
             // (não depende de a gestão abrir o painel).
             if (typeof atualizarFaltososDoDiaProfessor === 'function') atualizarFaltososDoDiaProfessor();
