@@ -28,7 +28,8 @@ import com.profsis3.sed.webview.ProfSisWebViewClient
  * na SalaFuturoActivity, e roda assets/robo/sala-futuro-acoes.js. O professor pode usar outros
  * apps ou bloquear o celular. Se a Sala do Futuro pedir login, o serviço para e a notificação
  * pede para entrar (abre a SalaFuturoActivity); depois do login o robô recomeça sozinho.
- * Chave de parada: botão "Parar" na notificação. Tempo máximo: 20 minutos por rodada.
+ * Chave de parada: botão "Parar" na notificação. Sem tempo máximo por rodada (o pente fino de
+ * várias turmas passa de 20 min): só para se ficar SEM_AVANCO_MS sem nenhum passo novo (travado).
  */
 class RoboServico : Service() {
 
@@ -124,11 +125,9 @@ class RoboServico : Service() {
         if (temTrava) handler.postDelayed(renovar, RoboSync.RENOVA_MS)
         atualizar("Abrindo a Sala do Futuro…")
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ediprof:robo").apply { acquire(LIMITE_MS) }
-        handler.postDelayed({
-            RoboSync.guardarErro(this, "Tempo máximo da rodada (20 min) neste aparelho")
-            encerrar("Tempo máximo da rodada (20 min). O que faltou fica para a próxima.")
-        }, LIMITE_MS)
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ediprof:robo").apply { setReferenceCounted(false); acquire(VIGIA_MS * 3) }
+        ultimoAvanco = System.currentTimeMillis()
+        handler.postDelayed(vigia, VIGIA_MS)
         criarWebView()
     }
 
@@ -150,6 +149,25 @@ class RoboServico : Service() {
     }
 
     @Volatile private var ultimaAcao = ""
+    /** Última vez que o robô deu um passo (log, página carregada, parte concluída ou falha). */
+    @Volatile private var ultimoAvanco = 0L
+
+    /** Antes havia um limite fixo de 20 min por rodada, que cortava o pente fino no meio. Agora a
+     *  rodada segue enquanto houver avanço; só para se ficar SEM_AVANCO_MS parada (travada). */
+    private val vigia: Runnable = object : Runnable {
+        override fun run() {
+            if (!rodando) return
+            val parado = System.currentTimeMillis() - ultimoAvanco
+            if (parado > SEM_AVANCO_MS) {
+                val min = SEM_AVANCO_MS / 60_000
+                RoboSync.guardarErro(this@RoboServico, "Robô travado ($min min sem avançar) neste aparelho")
+                encerrar("O robô ficou $min min sem avançar (\"$ultimaAcao\"). Parei esta rodada; o que faltou fica para a próxima.")
+                return
+            }
+            try { wakeLock?.acquire(VIGIA_MS * 3) } catch (e: Exception) { }
+            handler.postDelayed(this, VIGIA_MS)
+        }
+    }
 
     /** Notificação de cada chamada e registro, deu certo ou não (pedido do professor, 09/12). */
     private fun avisarParte(id: String, parte: String, motivo: String?) {
@@ -206,6 +224,7 @@ class RoboServico : Service() {
     private fun aoCarregar(v: WebView, url: String) {
         val host = android.net.Uri.parse(url).host ?: ""
         if (!host.contains("saladofuturoprofessor") && !host.contains("acesso.gov.br")) return
+        ultimoAvanco = System.currentTimeMillis()
         val minha = ++geracao
         verificar(minha, 0)
     }
@@ -347,21 +366,26 @@ class RoboServico : Service() {
         @JavascriptInterface fun log(texto: String) {
             RoboSalaFuturo.log(this@RoboServico, texto)
             ultimaAcao = texto.take(150)
+            ultimoAvanco = System.currentTimeMillis()
             handler.post { atualizar(texto.take(120)) }
         }
         @JavascriptInterface fun concluir(id: String, parte: String) {
             RoboSalaFuturo.concluir(this@RoboServico, id, parte)
+            ultimoAvanco = System.currentTimeMillis()
             avisarParte(id, parte, null)
         }
         @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) {
             avisarParte(id, parte, motivo)
+            ultimoAvanco = System.currentTimeMillis()
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
             RoboSync.guardarErro(this@RoboServico, "$parte ($id): $motivo")
         }
         @JavascriptInterface fun diagnostico(texto: String) = RoboSalaFuturo.diagnostico(this@RoboServico, texto)
         @JavascriptInterface fun notas(): String = RoboSalaFuturo.notasPendentes(this@RoboServico).toString()
-        @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) =
+        @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) {
+            ultimoAvanco = System.currentTimeMillis()
             RoboSalaFuturo.marcarNotas(this@RoboServico, id, indice, campo)
+        }
         @JavascriptInterface fun concluirNotas(id: String, resultado: String) =
             RoboSalaFuturo.concluirNotas(this@RoboServico, id, resultado)
         @JavascriptInterface fun terminou(resumo: String) {
@@ -380,7 +404,9 @@ class RoboServico : Service() {
         private const val NOTIF_FIM = 7322
         private const val NOTIF_AVISO = 7323
         private const val CANAL_RESULTADO = "robo_sala_futuro_resultado"
-        private const val LIMITE_MS = 20L * 60 * 1000
+        /** Sem nenhum passo novo por este tempo = travado; a rodada para. */
+        private const val SEM_AVANCO_MS = 8L * 60 * 1000
+        private const val VIGIA_MS = 60_000L
 
         @Volatile var rodando = false
 

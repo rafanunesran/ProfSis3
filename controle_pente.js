@@ -119,16 +119,20 @@ function pontuarDisciplinaPente(discEdi, textoSed) {
     if (edi.length === 1 && siglaEdi.length >= 2 && siglaEdi.length <= 6 && sigla.startsWith(siglaEdi)) p += 4;
     return p;
 }
+function _minPente(h) { const m = String(h || '').match(/(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : NaN; }
+// Mesmo horário de início, com folga de 10 min (a grade do Edi e a da SF podem diferir um pouco).
+function _mesmoInicioPente(a, b) { const x = _minPente(a), y = _minPente(b); return !isNaN(x) && !isNaN(y) && Math.abs(x - y) <= 10; }
 function _horaPente(texto) {
     const m = String(texto || '').match(/(\d{1,2})[:h](\d{2})/);
     return m ? m[1].padStart(2, '0') + ':' + m[2] : '';
 }
 
-// Uma linha por aula achada no relatório:
-// { turmaSF, data, horario, inicio, disciplina, chamada, registro, edi:{id, turma}|null, motivo }
+// Uma linha por aula DA AGENDA DO PROFESSOR achada no relatório (pedido de 19/12: o relatório
+// da SF traz a turma inteira, com as aulas dos outros professores; essas ficam fora):
+// { turmaSF, data, horario, inicio, disciplina, chamada, registro, edi:{id, turma} }
 function analisarPente(resultado, diasPeriodo) {
     const aulas = [];
-    const naoNoEdi = {};
+    const foraAgenda = {};
     const hoje = _hojeControle();
     const periodo = new Set(diasPeriodo);
     const tarefasDoDia = {};
@@ -152,24 +156,22 @@ function analisarPente(resultado, diasPeriodo) {
                     const disciplina = String(c.texto || '').replace(/[✓✔✗✘×]/g, '').trim();
                     const chamada = completo(disciplina, 'frequencias') ? true : c.chamada;
                     const registro = completo(disciplina, 'registros') ? true : c.registro;
-                    // Aula do EdiProf no mesmo dia, mesma série/letra e mesmo horário.
-                    let cand = tarefas(c.data).filter(t => serieLetraPente(t.turma) === sl && sl && (!inicio || t.inicio === inicio));
+                    // Aula da agenda do professor no Edi: mesmo dia, mesma série/letra e mesmo horário.
+                    // Sem horário legível, só vale se a disciplina bater.
+                    let cand = !sl ? [] : tarefas(c.data).filter(t => serieLetraPente(t.turma) === sl &&
+                        (inicio ? _mesmoInicioPente(t.inicio, inicio) : (disciplina && pontuarDisciplinaPente(t.disciplina, disciplina) > 0)));
                     if (cand.length > 1 && disciplina) cand = cand.sort((a, b) => pontuarDisciplinaPente(b.disciplina, disciplina) - pontuarDisciplinaPente(a.disciplina, disciplina));
                     const t = cand[0] || null;
-                    let motivo = '';
-                    if (!t) {
-                        const turmaEdi = turmasDoAnoAtivo().find(x => serieLetraPente(x.nome || x.ano_serie) === sl && sl && (!disciplina || pontuarDisciplinaPente(x.disciplina, disciplina) > 0));
-                        motivo = turmaEdi ? 'sem esta aula na grade do Edi' : 'não está no Edi';
-                        if (!turmaEdi) { const k = tsf.nome + ' | ' + (disciplina || '?'); naoNoEdi[k] = { turmaSF: tsf.nome, disciplina, eletiva: !sl }; }
-                    }
+                    if (!t) { foraAgenda[tsf.nome] = (foraAgenda[tsf.nome] || 0) + 1; return; }
                     aulas.push({ turmaSF: tsf.nome, data: c.data, horario: l.horario, inicio, disciplina, chamada, registro,
-                        edi: t ? { id: t.id, turma: `${t.turma} ${t.disciplina}`.trim() } : null, motivo });
+                        edi: { id: t.id, turma: `${t.turma} ${t.disciplina}`.trim() } });
                 });
             });
         });
     });
     aulas.sort((a, b) => (a.turmaSF + a.data + a.inicio).localeCompare(b.turmaSF + b.data + b.inicio));
-    return { aulas, naoNoEdi: Object.values(naoNoEdi), turmasLidas: ((resultado && resultado.turmas) || []).map(t => ({ nome: t.nome, erro: t.erro || ((t.semanas || []).find(s => s.erro) || {}).erro || '' })) };
+    const ocultas = Object.values(foraAgenda).reduce((a, b) => a + b, 0);
+    return { aulas, naoNoEdi: [], ocultas, turmasLidas: ((resultado && resultado.turmas) || []).map(t => ({ nome: t.nome, erro: t.erro || ((t.semanas || []).find(s => s.erro) || {}).erro || '' })) };
 }
 
 // Manda o robô lançar as partes que o relatório confirmou que faltam. As outras aulas dos
@@ -201,7 +203,7 @@ function resumoPente(r) {
     const ok = an.aulas.filter(a => a.chamada === true && a.registro === true).length;
     const faltam = an.aulas.filter(a => a.chamada === false || a.registro === false);
     const conferir = an.aulas.filter(a => (a.chamada === null || a.registro === null) && a.chamada !== false && a.registro !== false).length;
-    return { total: an.aulas.length, ok, faltam: faltam.length, lancando: faltam.filter(a => a.edi).length, semEdi: faltam.filter(a => !a.edi).length, conferir };
+    return { total: an.aulas.length, ok, faltam: faltam.length, lancando: faltam.filter(a => a.edi).length, semEdi: faltam.filter(a => !a.edi).length, conferir, ocultas: an.ocultas || 0 };
 }
 
 function avisarFimPente(r) {
@@ -312,6 +314,8 @@ function htmlMacroPente() {
     else if (r && r.erro) estado = `<p style="font-size:12px; color:#c53030; margin:8px 0;">❌ Último pente fino não terminou: ${escapeHtmlColar(r.erro)}</p>`;
 
     let relatorio = '';
+    // Relatório salvo antes de 19/12 (trazia as aulas dos outros professores): refaz a análise.
+    if (r && r.analise && r.analise.ocultas === undefined && r.resultado) r.analise = analisarPente(r.resultado, r.dias || []);
     if (r && r.analise && !ativa) {
         const s = resumoPente(r);
         const an = r.analise;
@@ -321,7 +325,6 @@ function htmlMacroPente() {
         const situacao = a => {
             if (a.chamada === true && a.registro === true) return '<span style="color:#276749;">ok</span>';
             if (a.chamada === false || a.registro === false) {
-                if (!a.edi) return `<span style="color:#c53030;">falta · ${escapeHtmlColar(a.motivo)}</span>`;
                 const vai = lancados.has(a.edi.id + ':chamada') || lancados.has(a.edi.id + ':registro');
                 return vai ? '<span style="color:#2b6cb0;">🤖 lançando</span>' : '<span style="color:#c53030;">falta</span>';
             }
@@ -345,12 +348,13 @@ function htmlMacroPente() {
                 ${linhas ? `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;"><thead><tr style="color:#5f6b7f;"><th style="text-align:left; padding:4px 6px;">Dia</th><th style="text-align:left; padding:4px 6px;">Hora</th><th style="text-align:left; padding:4px 6px;">Disciplina</th><th style="padding:4px 6px;">Chamada</th><th style="padding:4px 6px;">Registro</th><th style="text-align:left; padding:4px 6px;"></th></tr></thead><tbody>${linhas}</tbody></table></div>` : ''}
             </div>`;
         }).join('');
-        const semAula = (an.turmasLidas || []).filter(t => !porTurma[t.nome]).map(t => `<div style="font-size:12px; color:#7a869a; margin:4px 0;">${escapeHtmlColar(t.nome)}: ${t.erro ? '❌ ' + escapeHtmlColar(t.erro) : 'nenhuma aula no período'}</div>`).join('');
-        const naoEdi = an.naoNoEdi.length
-            ? `<div style="margin-top:10px; padding:8px; background:#fff5f5; border:1px solid #fed7d7; border-radius:8px; font-size:12px;"><strong>Na Sala do Futuro, mas não no Edi:</strong><br>${an.naoNoEdi.map(x => `• ${escapeHtmlColar(x.turmaSF)} — ${escapeHtmlColar(x.disciplina || '?')}${x.eletiva ? ' (eletiva)' : ''}`).join('<br>')}</div>`
+        // Turma sem aula da agenda no período só aparece se deu erro na leitura.
+        const semAula = (an.turmasLidas || []).filter(t => !porTurma[t.nome] && t.erro).map(t => `<div style="font-size:12px; color:#c53030; margin:4px 0;">${escapeHtmlColar(_nomeCurtoPente(t.nome))}: ❌ ${escapeHtmlColar(t.erro)}</div>`).join('');
+        const naoEdi = s.ocultas
+            ? `<p style="font-size:11px; color:#7a869a; margin:8px 0 0;">Só aparecem as aulas da sua agenda no Edi. ${s.ocultas} aula(s) de outros professores (ou fora da sua grade) no relatório da Sala do Futuro ficaram de fora.</p>`
             : '';
         relatorio = `
-            <p style="font-size:13px; margin:10px 0 4px;">Pente fino de ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${_dataBR(r.dias[0] || '')} a ${_dataBR(r.dias[r.dias.length - 1] || '')}): <strong>${s.ok}</strong> de ${s.total} aula(s) em dia${s.lancando ? ` · <strong>${s.lancando}</strong> sendo lançada(s) pelo robô` : ''}${s.semEdi ? ` · <strong>${s.semEdi}</strong> faltando fora da sua grade` : ''}${s.conferir ? ` · <strong>${s.conferir}</strong> para conferir` : ''}.
+            <p style="font-size:13px; margin:10px 0 4px;">Pente fino de ${new Date(r.fim).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} (${_dataBR(r.dias[0] || '')} a ${_dataBR(r.dias[r.dias.length - 1] || '')}): <strong>${s.ok}</strong> de ${s.total} aula(s) em dia${s.lancando ? ` · <strong>${s.lancando}</strong> sendo lançada(s) pelo robô` : ''}${s.conferir ? ` · <strong>${s.conferir}</strong> para conferir` : ''}.
             <a href="#" onclick="alternarPenteTudo(); return false;" style="font-size:12px;">${_penteMostrarTudo ? 'mostrar só o que falta' : 'mostrar todas as aulas'}</a></p>
             ${blocos}${semAula}${naoEdi}`;
     }

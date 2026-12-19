@@ -4,7 +4,7 @@
 // uma Data Base por semana); o resultado do robô vira o relatório por turma; o que falta numa
 // aula da grade do Edi é mandado lançar (refazer só a parte que falta) e as outras aulas dos
 // mesmos dias ficam marcadas como feitas (o robô não lança às cegas); disciplina que não
-// está no Edi e célula ilegível aparecem no relatório e não são lançadas.
+// está na agenda do professor fica fora do relatório; célula ilegível aparece e não é lançada.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 
@@ -93,7 +93,7 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
     const an = data.controlePente.analise;
     out.total = an.aulas.length;
     out.faltasEdi = an.aulas.filter(a => a.edi && (a.chamada === false || a.registro === false)).map(a => a.data + ':' + a.edi.id + ':' + a.chamada + '/' + a.registro);
-    out.naoNoEdi = an.naoNoEdi.map(x => x.turmaSF.slice(0, 8) + '|' + x.disciplina);
+    out.ocultas = an.ocultas; out.semEdi = an.aulas.filter(a => !a.edi).length;
     out.conferir = an.aulas.filter(a => a.chamada === null).map(a => a.data + ':' + a.disciplina);
     out.chamadas = window.__chamadas.slice();
     out.diasExtras = _roboDiasExtras().sort();
@@ -109,16 +109,16 @@ const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'teste-robo-notas-sf.js'),
   ok(r.lendo, 'aba mostra o robô lendo');
   ok(r.naoDisparaNaHora && r.proximo, 'horário semanal novo não dispara por hora já passada; mostra o próximo (dia e hora)');
   ok(r.umaVez, 'cada horário roda uma vez só');
-  ok(r.total === r.dias.length * 2 + 1, 'uma linha por aula do relatório: ' + r.total);
+  ok(r.total === r.dias.length * 2, 'uma linha por aula da agenda do professor (outras ficam fora): ' + r.total);
   ok(JSON.stringify(r.faltasEdi) === JSON.stringify([`${pen}:${idA(pen)}:true/false`, `${ult}:${idA(ult)}:false/true`]), 'faltas casadas com a aula do Edi (dia, horário, turma): ' + r.faltasEdi);
-  ok(r.naoNoEdi.length === 1 && /Geografia/.test(r.naoNoEdi[0]), 'disciplina que não está no Edi: ' + r.naoNoEdi);
+  ok(r.ocultas === 1 && r.semEdi === 0, 'aula fora da agenda (Geografia de outro professor) não entra no relatório: ' + r.ocultas);
   ok(r.conferir.length === 1 && r.conferir[0] === ant + ':Tecnologia', 'célula ilegível fica para conferir: ' + r.conferir);
   const esperado = [`refazer ${idA(pen)} registro`, `refazer ${idA(ult)} chamada`];
   ok(esperado.every(x => r.chamadas.includes(x)) && r.chamadas.filter(x => /^refazer/.test(x)).length === 2, 'refaz só as partes que faltam: ' + r.chamadas.filter(x => /^refazer/.test(x)));
   ok([`feito ${idA(pen)} chamada`, `feito ${idA(ult)} registro`, `feito ${idB(pen)} chamada`, `feito ${idB(ult)} registro`].every(x => r.chamadas.includes(x)), 'as outras aulas desses dias ficam marcadas como feitas');
   ok(!r.chamadas.some(x => x.includes(ant)), 'dia sem falta confirmada não é tocado (nem a célula ilegível)');
   ok(r.chamadas[r.chamadas.length - 1] === 'rodar' && JSON.stringify(r.diasExtras) === JSON.stringify([pen, ult].sort()), 'dias entram na fila do robô e ele roda');
-  ok(/2 sendo lançada\(s\) pelo robô/.test(r.texto) && /não está no Edi/.test(r.texto) && /Na Sala do Futuro, mas não no Edi/.test(r.texto), 'relatório na aba');
+  ok(/2 sendo lançada\(s\) pelo robô/.test(r.texto) && /1 aula\(s\) de outros professores/.test(r.texto) && !/Geografia/.test(r.texto) && !/7° Ano B/.test(r.texto), 'relatório na aba');
   ok(dialogos.some(d => /Pente fino terminou/.test(d) && /o robô vai lançar/.test(d)), 'aviso no fim: ' + JSON.stringify(dialogos));
   await b.close();
 })();

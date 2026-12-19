@@ -2,7 +2,8 @@
 // com a mesma sessão (cookies) do login feito na janela da Sala do Futuro, e roda o script do
 // robô (sala-futuro-acoes.js). O professor pode usar o computador normalmente. Se a Sala do
 // Futuro pedir login, a rodada para e a janela de login abre; depois do login o robô recomeça.
-// Parada: menu da bandeja (⛔ Parar). Tempo máximo: 20 minutos por rodada.
+// Parada: menu da bandeja (⛔ Parar). Sem tempo máximo por rodada (o pente fino passa de 20 min):
+// só para se ficar SEM_AVANCO_MS sem nenhum passo novo (travado).
 'use strict';
 const path = require('path');
 const { BrowserWindow, powerSaveBlocker } = require('electron');
@@ -13,7 +14,10 @@ const avisos = require('./avisos');
 const pontes = require('./pontes');
 
 const INICIO = 'https://saladofuturoprofessor.educacao.sp.gov.br/';
-const LIMITE_MS = 20 * 60 * 1000;
+const SEM_AVANCO_MS = 8 * 60 * 1000;
+const VIGIA_MS = 60 * 1000;
+let ultimoAvanco = 0;
+function avancou() { ultimoAvanco = Date.now(); }
 
 const estado = { rodando: false, ultimaAcao: '' };
 let janela = null;
@@ -80,11 +84,21 @@ function comecar(vez, temNotas) {
   if (temTrava) depois(sync.RENOVA_MS, renovar);
   mudou('Abrindo a Sala do Futuro…');
   try { bloqueio = powerSaveBlocker.start('prevent-app-suspension'); } catch (e) { bloqueio = null; }
-  depois(LIMITE_MS, () => {
-    sync.guardarErro('Tempo máximo da rodada (20 min) neste aparelho');
-    encerrar('Tempo máximo da rodada (20 min). O que faltou fica para a próxima.');
-  });
+  avancou();
+  depois(VIGIA_MS, vigia);
   criarJanela();
+}
+
+// Antes: limite fixo de 20 min por rodada (cortava o pente fino). Agora só para se travar.
+function vigia() {
+  if (!estado.rodando) return;
+  if (Date.now() - ultimoAvanco > SEM_AVANCO_MS) {
+    const min = SEM_AVANCO_MS / 60000;
+    sync.guardarErro('Robô travado (' + min + ' min sem avançar) neste aparelho');
+    encerrar('O robô ficou ' + min + ' min sem avançar ("' + estado.ultimaAcao + '"). Parei esta rodada; o que faltou fica para a próxima.');
+    return;
+  }
+  depois(VIGIA_MS, vigia);
 }
 
 async function renovar() {
@@ -125,6 +139,7 @@ function criarJanela() {
 
 function aoCarregar() {
   if (!janela) return;
+  avancou();
   let host = '';
   try { host = new URL(janela.webContents.getURL()).host; } catch (e) { }
   if (!host.includes('saladofuturoprofessor') && !host.includes('acesso.gov.br')) return;
@@ -218,12 +233,12 @@ function cancelar() {
 const ponte = {
   tarefas: () => soNotas ? '[]' : JSON.stringify(robo.pendentes()),
   parado: () => robo.parado(),
-  log: (texto) => { robo.log(texto); mudou(String(texto).slice(0, 150)); },
-  concluir: (id, parte) => { robo.concluir(id, parte); avisarParte(id, parte, null); },
-  falhou: (id, parte, motivo) => { avisarParte(id, parte, motivo); robo.log('FALHA ' + parte + ' ' + id + ': ' + motivo); sync.guardarErro(parte + ' (' + id + '): ' + motivo); },
+  log: (texto) => { avancou(); robo.log(texto); mudou(String(texto).slice(0, 150)); },
+  concluir: (id, parte) => { avancou(); robo.concluir(id, parte); avisarParte(id, parte, null); },
+  falhou: (id, parte, motivo) => { avancou(); avisarParte(id, parte, motivo); robo.log('FALHA ' + parte + ' ' + id + ': ' + motivo); sync.guardarErro(parte + ' (' + id + '): ' + motivo); },
   diagnostico: (texto) => robo.diagnostico(texto),
   notas: () => JSON.stringify(robo.notasPendentes()),
-  marcarNotas: (id, indice, campo) => robo.marcarNotas(id, indice, campo),
+  marcarNotas: (id, indice, campo) => { avancou(); return robo.marcarNotas(id, indice, campo); },
   concluirNotas: (id, resultado) => robo.concluirNotas(id, resultado),
   terminou: (resumo) => {
     resumo = String(resumo || '');
