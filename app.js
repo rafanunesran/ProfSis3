@@ -2518,7 +2518,8 @@ function showTurmaTab(tab, evt) {
         tabEl.id = tabId;
         tabEl.className = 'turma-tab';
         tabEl.style.display = 'none';
-        const container = document.querySelector('#turmaDetalhe .container') || document.getElementById('turmaDetalhe');
+        // Dentro do cartão da turma, junto das outras abas (antes caía fora do cartão).
+        const container = document.querySelector('#turmaDetalhe > .card') || document.getElementById('turmaDetalhe');
         if (container) container.appendChild(tabEl);
     }
 
@@ -4835,9 +4836,9 @@ function renderAtrasos() {
             </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; flex-wrap:wrap; gap:10px;">
             <h3 style="margin:0;">Histórico de Atrasos</h3>
-            <div style="display: flex; gap: 10px; align-items: center; font-size:13px;">
+            <div style="display: flex; gap: 10px; align-items: center; font-size:13px; flex-wrap:wrap;">
                 <label>De: <select id="filtroAtrasoMesInicio" onchange="renderAtrasos()">${meses.map((m, i) => `<option value="${i}" ${i === mesInicio ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
                 <label>Até: <select id="filtroAtrasoMesFim" onchange="renderAtrasos()">${meses.map((m, i) => `<option value="${i}" ${i === mesFim ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
             </div>
@@ -6455,12 +6456,12 @@ function renderTrabalhos() {
             ${mostrarSugestaoSalaFuturo ? `<div id="painelSugestaoSalaFuturo" style="margin-top:10px; background:white; border:1px solid #e3e8ef; border-radius:8px; padding:12px;">${renderSugestaoSalaFuturo(estudantes, trabalhos)}</div>` : ''}
         </div>
 
-        <div style="margin-bottom:15px; display:flex; justify-content:space-between; align-items:center;">
+        <div style="margin-bottom:15px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
                 <h3 style="margin:0;">📊 Planilha de Notas - ${currentBimestreTrabalhos}º Bimestre</h3>
                 ${totalAulasBim > 0 ? `<div style="font-size:12px; color:#5f6b7f; margin-top:2px;">📅 Total de aulas previstas no período: <strong>${totalAulasBim}</strong></div>` : ''}
             </div>
-            <div style="display:flex; gap:8px;" class="no-print">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;" class="no-print">
                 <button class="btn btn-secondary btn-sm" onclick="abrirEntregasEtiquetas()" title="Etiquetas com QR para pesquisa, compensação e advertência; lançar notas pelas fotos das folhas">🏷️ Etiquetas e entregas</button>
                 <button class="btn btn-secondary btn-sm" onclick="abrirModalImportarPlanilhaNotas()" title="Lançar as notas de uma planilha (uma aba por turma): cria as atividades e atribui as notas">📊 Importar planilha</button>
                 <button class="btn btn-secondary btn-sm" onclick="abrirModalImportarAtividades()" title="Copiar atividades (nome, tipo, peso e critérios) de outra turma, sem as notas">📥 Importar de outra turma</button>
@@ -11272,7 +11273,7 @@ async function renderMapeamento() {
         <style>.is-dragging select { pointer-events: none !important; opacity: 0.5; } .is-dragging .card-assento { border: 2px dashed #2563c9 !important; background: #edf3fd !important; }</style>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; flex-wrap:wrap; gap:10px;">
             <h3 style="margin:0;">🗺️ Mapeamento da Sala</h3>
-            <div style="display:flex; gap:5px;">
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
                 <button class="btn btn-sm btn-secondary" onclick="ajustarMapeamento('addLinha')" title="Adicionar Linha (Fundo)">+ Linha</button>
                 <button class="btn btn-sm btn-secondary" onclick="ajustarMapeamento('remLinha')" title="Remover Linha">- Linha</button>
                 <button class="btn btn-sm btn-secondary" onclick="ajustarMapeamento('addCol')" title="Adicionar Fileira (Lateral)">+ Fileira</button>

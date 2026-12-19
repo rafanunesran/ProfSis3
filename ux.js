@@ -765,6 +765,15 @@
             marcar(n);
         });
     }
+    // Aba tocada que ficou cortada na borda: rola a barra para ela aparecer inteira.
+    document.addEventListener('click', ev => {
+        const b = ev.target && ev.target.closest ? ev.target.closest('.tab-nav button') : null;
+        const n = b && b.closest('.tab-nav');
+        if (!n || n.scrollWidth <= n.clientWidth) return;
+        const rn = n.getBoundingClientRect(), rb = b.getBoundingClientRect();
+        const alvo = rb.right > rn.right - 40 ? rb.right - rn.right + 48 : rb.left < rn.left + 40 ? rb.left - rn.left - 48 : 0;
+        if (alvo) { try { n.scrollBy({ left: alvo, behavior: 'smooth' }); } catch (e) { n.scrollLeft += alvo; } }
+    }, true);
     let pendente = false;
     const agendar = () => { if (pendente) return; pendente = true; requestAnimationFrame(() => { pendente = false; varrer(); }); };
     const iniciar = () => { new MutationObserver(agendar).observe(document.body, { childList: true, subtree: true }); window.addEventListener('resize', agendar); agendar(); };

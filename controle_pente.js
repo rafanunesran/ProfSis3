@@ -90,6 +90,18 @@ async function rodarPenteAgora() {
     await iniciarPente('manual');
 }
 
+// Rodada que ficou presa (o robô parou no meio e o resultado não volta): libera para rodar de
+// novo, sem esperar as 3 h de validade.
+async function liberarPente() {
+    const r = rodadaPenteAtiva();
+    if (!r) return rerenderControle();
+    if (!confirm('Dar este pente fino por encerrado? Use se o robô parou no meio. Depois é só tocar em ▶ Rodar agora.')) return;
+    r.fim = Date.now();
+    r.erro = 'Liberado pelo professor (o robô não terminou a leitura).';
+    await persistirDados();
+    rerenderControle();
+}
+
 // Chamado por controleResultadoNotas (controle.js) quando o robô termina o pedido.
 function controleResultadoPente(pedido, res) {
     const r = rodadaPente();
@@ -310,7 +322,8 @@ function htmlMacroPente() {
         : '<span style="font-size:12px; color:#7a869a;">Nenhum horário marcado.</span>';
 
     let estado = '';
-    if (ativa) estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ O robô está lendo o relatório da Sala do Futuro (${ativa.bases.length} semana(s) por turma). ${ativa.aparelho === _aparelhoControle() ? '' : '(em outro aparelho)'}</div>`;
+    if (ativa) estado = `<div style="padding:8px; background:#fffbeb; border:1px solid #fbd38d; border-radius:8px; font-size:13px; margin:8px 0;">⏳ O robô está lendo o relatório da Sala do Futuro (${ativa.bases.length} semana(s) por turma), desde ${new Date(ativa.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. ${ativa.aparelho === _aparelhoControle() ? '' : '(em outro aparelho)'}
+        <a href="#" onclick="liberarPente(); return false;" style="font-size:12px; white-space:nowrap;">Travou? liberar</a></div>`;
     else if (r && r.erro) estado = `<p style="font-size:12px; color:#c53030; margin:8px 0;">❌ Último pente fino não terminou: ${escapeHtmlColar(r.erro)}</p>`;
 
     let relatorio = '';
