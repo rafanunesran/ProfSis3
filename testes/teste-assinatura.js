@@ -98,7 +98,7 @@ const ok = (nome, cond) => { console.log((cond ? '  ok   ' : '  FALHA') + ' - ' 
   const ATIVA = (plano, extra) => Object.assign({
     uid: 'uid-ana', plano: plano, planoContratado: plano, status: 'ativa',
     valor: plano === 'professor' ? 20 : 10, legado: false, origem: 'mercadopago',
-    proximaCobranca: '2026-10-21T12:00:00.000-03:00', versaoMs: 1
+    proximaCobranca: '2099-10-21T12:00:00.000-03:00', versaoMs: 1
   }, extra || {});
 
   const LINKS = {

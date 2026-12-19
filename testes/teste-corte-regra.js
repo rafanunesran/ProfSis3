@@ -28,7 +28,7 @@ const FAKE = () => {
   const r1 = await p.evaluate(() => {
     window.usuarioOnlineCompleto = false;
     window.dadosMigradosLocalmente = false;
-    _dataCorte = new Date('2026-12-01T00:00:00Z');     // corte adiado so' no cliente
+    _dataCorte = new Date('2099-12-01T00:00:00Z');     // corte adiado so' no cliente
     return { estado: estadoCorte(), podeEnviar: podeEnviarDadoPessoal(),
              regraBloqueia: regraDoServidorBloqueiaPessoal() };
   });

@@ -1332,6 +1332,20 @@ label {
     flex: none;
 }
 
+/* Dica de que há mais abas (ux.js marca o lado que ainda rola). */
+.tab-nav.tab-mais-dir {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+.tab-nav.tab-mais-esq {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+}
+.tab-nav.tab-mais-esq.tab-mais-dir {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+
 /* ==========================================================================
    Família âmbar: três temas (Perfil → Tema do Sistema)
    --------------------------------------------------------------------------

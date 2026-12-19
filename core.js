@@ -598,7 +598,8 @@ function aguardarAuthPronto(timeoutMs) {
         let resolvido = false;
         const done = () => { if (!resolvido) { resolvido = true; resolve(); } };
         try {
-            const unsub = firebase.auth().onAuthStateChanged(() => { if (unsub) unsub(); done(); });
+            let unsub = null;
+            unsub = firebase.auth().onAuthStateChanged(() => { if (typeof unsub === 'function') unsub(); done(); });
         } catch (e) {
             console.warn('[EdiProf] Falha ao aguardar o Auth:', e);
             return done();

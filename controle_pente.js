@@ -323,29 +323,29 @@ function htmlMacroPente() {
         an.aulas.forEach(a => { (porTurma[a.turmaSF] || (porTurma[a.turmaSF] = [])).push(a); });
         const lancados = new Set(r.lancados || []);
         const situacao = a => {
-            if (a.chamada === true && a.registro === true) return '<span style="color:#276749;">ok</span>';
+            if (a.chamada === true && a.registro === true) return '<span style="color:#276749;" title="Em dia">ok</span>';
             if (a.chamada === false || a.registro === false) {
                 const vai = lancados.has(a.edi.id + ':chamada') || lancados.has(a.edi.id + ':registro');
-                return vai ? '<span style="color:#2b6cb0;">🤖 lançando</span>' : '<span style="color:#c53030;">falta</span>';
+                return vai ? '<span style="color:#2b6cb0;" title="O robô está lançando">🤖</span>' : '<span style="color:#c53030;" title="Falta lançar">falta</span>';
             }
-            return '<span style="color:#b7791f;">conferir</span>';
+            return '<span style="color:#b7791f;" title="Não consegui ler: confira na Sala do Futuro">?</span>';
         };
         const blocos = Object.keys(porTurma).map(nome => {
             const lista = porTurma[nome];
             const problemas = lista.filter(a => !(a.chamada === true && a.registro === true));
             const mostrar = _penteMostrarTudo ? lista : problemas;
+            // Celular: dia e hora juntos, e a disciplina só quando a turma tem mais de uma sua.
+            const variasDisc = new Set(lista.map(a => _normRobo(a.disciplina || ''))).size > 1;
             const linhas = mostrar.map(a => `<tr style="border-top:1px solid #edf2f7;">
-                <td style="padding:4px 6px; white-space:nowrap;">${_dataBR(a.data).slice(0, 5)}</td>
-                <td style="padding:4px 6px; white-space:nowrap;">${escapeHtmlColar(a.inicio || a.horario)}</td>
-                <td style="padding:4px 6px;">${escapeHtmlColar(a.disciplina || '-')}</td>
+                <td style="padding:4px 6px; white-space:nowrap;">${_dataBR(a.data).slice(0, 5)} <span style="color:#7a869a;">${escapeHtmlColar(a.inicio || a.horario)}</span>${variasDisc ? `<div style="font-size:11px; color:#5f6b7f; white-space:normal;">${escapeHtmlColar(a.disciplina || '-')}</div>` : ''}</td>
                 <td style="padding:4px 6px; text-align:center;">${_marcaPente(a.chamada)}</td>
                 <td style="padding:4px 6px; text-align:center;">${_marcaPente(a.registro)}</td>
-                <td style="padding:4px 6px; font-size:12px;">${situacao(a)}</td></tr>`).join('');
+                <td style="padding:4px 6px; font-size:12px; text-align:right;">${situacao(a)}</td></tr>`).join('');
             const turmaErro = (an.turmasLidas || []).find(t => t.nome === nome && t.erro);
             return `<div style="margin:10px 0;">
                 <div style="font-weight:bold; font-size:13px;">${problemas.length ? '⚠️' : '✅'} ${escapeHtmlColar(_nomeCurtoPente(nome))} <span style="font-weight:normal; color:#7a869a; font-size:12px;">${lista.length - problemas.length}/${lista.length} aula(s) em dia</span></div>
                 ${turmaErro ? `<div style="font-size:11px; color:#c53030;">❌ ${escapeHtmlColar(turmaErro.erro)}</div>` : ''}
-                ${linhas ? `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;"><thead><tr style="color:#5f6b7f;"><th style="text-align:left; padding:4px 6px;">Dia</th><th style="text-align:left; padding:4px 6px;">Hora</th><th style="text-align:left; padding:4px 6px;">Disciplina</th><th style="padding:4px 6px;">Chamada</th><th style="padding:4px 6px;">Registro</th><th style="text-align:left; padding:4px 6px;"></th></tr></thead><tbody>${linhas}</tbody></table></div>` : ''}
+                ${linhas ? `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;"><thead><tr style="color:#5f6b7f;"><th style="text-align:left; padding:4px 6px;">Aula</th><th style="padding:4px 6px;">Chamada</th><th style="padding:4px 6px;">Registro</th><th style="text-align:left; padding:4px 6px;"></th></tr></thead><tbody>${linhas}</tbody></table></div>` : ''}
             </div>`;
         }).join('');
         // Turma sem aula da agenda no período só aparece se deu erro na leitura.

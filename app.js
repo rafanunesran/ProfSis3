@@ -1977,7 +1977,8 @@ async function renderDashboard() {
     if (temAvisosTurma) htmlAvisos += htmlTurmas;
     if (htmlAvisos === '') htmlAvisos = '<p class="empty-state">Nenhum aviso ou alerta para suas turmas.</p>';
     
-    document.getElementById('avisosGerais').innerHTML = htmlAvisos;
+    const elAvisos = document.getElementById('avisosGerais');
+    if (elAvisos) elAvisos.innerHTML = htmlAvisos;
 }
 
 // --- TURMAS ---

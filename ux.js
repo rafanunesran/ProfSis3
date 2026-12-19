@@ -741,3 +741,32 @@
 
     window.abrirBuscaRapida = abrirPaleta;
 })();
+
+// 6. Abas que não cabem na tela (celular): a barra rola de lado, mas sem barra de rolagem não se
+//    via que havia mais abas (ex.: "Dias especiais" no Controle). Agora a borda esmaece do lado
+//    em que há mais abas, e a aba ativa aparece inteira quando a barra é montada.
+(function () {
+    function marcar(n) {
+        const mais = n.scrollWidth - n.clientWidth;
+        n.classList.toggle('tab-mais-dir', mais > 4 && n.scrollLeft < mais - 4);
+        n.classList.toggle('tab-mais-esq', mais > 4 && n.scrollLeft > 4);
+    }
+    function varrer() {
+        document.querySelectorAll('.tab-nav').forEach(n => {
+            if (!n.__dicaAbas) {
+                n.__dicaAbas = true;
+                n.addEventListener('scroll', () => marcar(n), { passive: true });
+                const a = n.querySelector('button.active');
+                if (a && n.scrollWidth > n.clientWidth) {
+                    const rn = n.getBoundingClientRect(), ra = a.getBoundingClientRect();
+                    if (ra.right > rn.right || ra.left < rn.left) n.scrollLeft += ra.left - rn.left - 16;
+                }
+            }
+            marcar(n);
+        });
+    }
+    let pendente = false;
+    const agendar = () => { if (pendente) return; pendente = true; requestAnimationFrame(() => { pendente = false; varrer(); }); };
+    const iniciar = () => { new MutationObserver(agendar).observe(document.body, { childList: true, subtree: true }); window.addEventListener('resize', agendar); agendar(); };
+    if (document.body) iniciar(); else document.addEventListener('DOMContentLoaded', iniciar);
+})();

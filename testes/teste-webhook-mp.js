@@ -31,7 +31,7 @@ const assinaturaMp = (extra) => Object.assign({
   external_reference: 'uid-professor',
   preapproval_plan_id: 'PLANO-PROF',
   auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: 20, currency_id: 'BRL' },
-  next_payment_date: '2026-10-21T12:00:00.000-03:00',
+  next_payment_date: '2099-10-21T12:00:00.000-03:00',
   last_modified: '2026-09-21T12:00:00.000-03:00'
 }, extra || {});
 
@@ -75,7 +75,7 @@ const assinaturaMp = (extra) => Object.assign({
   ok('assinatura ativa vira documento completo',
       ativa.plano === 'professor' && ativa.status === 'ativa' && ativa.valor === 20
       && ativa.preapprovalId === 'PRE-1' && ativa.origem === 'mercadopago'
-      && ativa.proximaCobranca.indexOf('2026-10-21') === 0 && ativa.legado === false);
+      && ativa.proximaCobranca.indexOf('2099-10-21') === 0 && ativa.legado === false);
 
   // ================= 3. DE QUEM E' ESTE PAGAMENTO =================
   console.log('\n3. Achar o dono do pagamento');
@@ -394,7 +394,7 @@ const assinaturaMp = (extra) => Object.assign({
   // `ativa` para sempre e a pessoa usa premium sem pagar, sem ninguem descobrir.
   console.log('\n10. Corte por atraso (o silencio deixa de valer acesso)');
 
-  const HOJE = Date.parse('2026-09-22T12:00:00Z');
+  const HOJE = Date.now(); // a varredura usa o relógio de verdade
   const emDias = (n) => new Date(HOJE + n * 86400000).toISOString();
   const noPlanoProfessor = (extra) => Object.assign({ status: 'ativa', plano: 'professor' }, extra || {});
 
