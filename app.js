@@ -8510,10 +8510,11 @@ function renderTutoria() {
         // Visualização Professor (Tutoria) - Lógica Original
         if (title) title.textContent = 'Tutoria';
 
-        // Restaura o grid para duas colunas
+        // Volta ao grid padrão (.grid: duas colunas no computador, uma no celular). Antes forçava
+        // '1fr 1fr' e no celular a agenda ficava espremida e cortada ao lado da lista.
         const gridContainer = screen.querySelector('.grid');
         if (gridContainer) {
-            gridContainer.style.gridTemplateColumns = '1fr 1fr';
+            gridContainer.style.gridTemplateColumns = '';
         }
 
         const htmlTop = `
