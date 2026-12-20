@@ -1825,6 +1825,9 @@ async function renderDashboard() {
             // Presença mínima da escola (Faltoso A), definida pela gestão em Configurações.
             const presencaMinimaMudou = gestorData.presencaMinima != null && data.presencaMinima !== gestorData.presencaMinima;
             if (presencaMinimaMudou) data.presencaMinima = gestorData.presencaMinima;
+            // Limites do radar de acompanhamento (aba 🧭), definidos pela gestão em Configurações.
+            const limitesRadarMudou = gestorData.limitesRadar !== undefined && JSON.stringify(data.limitesRadar || null) !== JSON.stringify(gestorData.limitesRadar || null);
+            if (limitesRadarMudou) data.limitesRadar = gestorData.limitesRadar || null;
             // Bimestres e feriados da escola (17/12/2026): antes só eram copiados ao abrir uma turma,
             // e o robô (que só lança dentro dos bimestres) ficava com a data velha do fim do 4º
             // bimestre mesmo depois de a gestão corrigir.
@@ -1842,7 +1845,7 @@ async function renderDashboard() {
             // Compromissos que a gestão publicou para todos (📥 Aviso da gestão, avisos_ia.js).
             if (Array.isArray(gestorData.eventosEscola)) data.eventosEscola = gestorData.eventosEscola;
             if (registrosGestorEnriquecidos) data.registrosAdministrativos = registrosGestorEnriquecidos;
-            if (gradeMudou || registrosMudou || avisosMudou || presencaMinimaMudou || bimsMudou || feriadosMudou) persistirDados();
+            if (gradeMudou || registrosMudou || avisosMudou || presencaMinimaMudou || limitesRadarMudou || bimsMudou || feriadosMudou) persistirDados();
             if ((bimsMudou || feriadosMudou || gradeMudou) && typeof enviarTarefasRoboApp === 'function') {
                 try { enviarTarefasRoboApp(); } catch (e) { console.warn('Robô: tarefas não reenviadas', e); }
             }
@@ -2443,6 +2446,7 @@ async function abrirTurma(id) {
             if (gestorData.escolaUF != null) data.escolaUF = gestorData.escolaUF;
             if (gestorData.escolaCidade != null) data.escolaCidade = gestorData.escolaCidade;
             if (gestorData.presencaMinima != null) data.presencaMinima = gestorData.presencaMinima;
+            if (gestorData.limitesRadar !== undefined) data.limitesRadar = gestorData.limitesRadar || null;
             
             // [NOVO] Sincroniza Status e Devolutivas das Ocorrências
             if (gestorData.ocorrencias) {

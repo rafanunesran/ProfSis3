@@ -91,6 +91,10 @@ function renderRegistrosGestor() {
                         onclick="currentRegistrosTab='busca_ativa'; renderRegistrosGestor()">
                     🚨 Alertas Busca Ativa
                 </button>
+                ${typeof renderConselhoClasseGestor === 'function' ? `<button class="btn ${currentRegistrosTab === 'conselho' ? 'btn-primary' : 'btn-secondary'}"
+                        onclick="currentRegistrosTab='conselho'; renderRegistrosGestor()">
+                    🗳️ Conselho de classe
+                </button>` : ''}
                 <button class="btn ${currentRegistrosTab === 'configuracoes' ? 'btn-primary' : 'btn-secondary'}"
                         onclick="currentRegistrosTab='configuracoes'; renderRegistrosGestor()">
                     ⚙️ Configurações
@@ -116,6 +120,8 @@ function renderRegistrosGestor() {
         renderAbaConfiguracoes();
     } else if (currentRegistrosTab === 'arquivados') {
         renderAbaRegistrosArquivados();
+    } else if (currentRegistrosTab === 'conselho' && typeof renderConselhoClasseGestor === 'function') {
+        renderConselhoClasseGestor();
     }
 }
 
@@ -134,6 +140,7 @@ function irParaSecaoConfig(idSecao) {
 function renderAbaConfiguracoes() {
     const secoes = [
         ['cfgPresenca', '📊 Presença mínima'],
+        ['cfgRadar', '🧭 Radar dos professores'],
         ['cfgBimestres', '📅 Bimestres'],
         ['cfgFeriados', '🎉 Feriados e Recessos'],
         ['cfgLimpeza', '🧹 Limpeza de Duplicados']
@@ -149,6 +156,7 @@ function renderAbaConfiguracoes() {
         </div>
     `;
     renderSecaoPresencaMinima();
+    if (typeof renderSecaoLimitesRadar === 'function') renderSecaoLimitesRadar(); // acompanhamento.js
     renderAbaConfigBimestres();
     renderAbaFeriados();
     renderAbaLimpezaDados();

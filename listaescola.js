@@ -446,9 +446,20 @@ function recorteDoProfessor(dados, autor) {
         .filter(o => o && masterDe[String(o.id_turma)] != null)
         .map(o => Object.assign({}, o, { id_turma: masterDe[String(o.id_turma)], id_turma_professor: o.id_turma }));
 
+    // Pré-conselho (aba 🧭 Acompanhamento): só das turmas ligadas à gestão, com a turma
+    // trocada pela da gestão, para o painel 🗳️ Conselho de classe juntar as disciplinas.
+    const discDe = {};
+    (d.turmas || []).forEach(t => { if (t) discDe[String(t.id)] = t.disciplina || ''; });
+    const preConselho = (d.preConselho || [])
+        .filter(p => p && masterDe[String(p.id_turma)] != null && (p.situacao || p.parecer || (p.encaminhamentos || []).length))
+        .map(p => ({ id: p.id, id_turma: masterDe[String(p.id_turma)], disciplina: discDe[String(p.id_turma)] || '',
+            bimestre: p.bimestre, id_estudante: p.id_estudante, situacao: p.situacao || '', parecer: p.parecer || '',
+            encaminhamentos: p.encaminhamentos || [] }));
+
     const a = autor || {};
     return {
         v: 1, painel: 'prof',
+        preConselho: preConselho,
         autorId: a.id != null ? a.id : null,
         autorNome: a.nome || '',
         geradoEm: new Date().toISOString(),
@@ -463,6 +474,7 @@ function recorteDoProfessor(dados, autor) {
 
 function _contribuicaoVazia(r) {
     return !r || (!(r.ocorrencias || []).length && !Object.keys(r.faltas || {}).length && !Object.keys(r.chamadas || {}).length
+        && !(r.preConselho || []).length
         && !(r.compromissosEquipe || []).length && !(r.registrosEquipe || []).length);
 }
 

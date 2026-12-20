@@ -30,6 +30,30 @@ const ACOMP_LIMITES = {
     atencoesViramRisco: 3
 };
 
+// Limites que a gestão pode mudar em Registros › Configurações (data.limitesRadar, documento
+// em claro: só números). O que faltar ou vier fora da faixa volta ao padrão acima.
+const ACOMP_LIMITES_FAIXA = {
+    presencaRisco: [1, 100], presencaAtencao: [1, 100],
+    consecRisco: [1, 30], consecAtencao: [1, 30],
+    mediaRisco: [0, 10], mediaAtencao: [0, 10],
+    ocorrRisco: [1, 30], compAtencao: [1, 30], semNotaAtencao: [1, 30],
+    atencoesViramRisco: [2, 6]
+};
+function acompNormalizarLimites(bruto) {
+    const o = Object.assign({}, ACOMP_LIMITES);
+    if (!bruto || typeof bruto !== 'object') return o;
+    Object.keys(ACOMP_LIMITES_FAIXA).forEach(k => {
+        const n = acompNumero(bruto[k]);
+        const f = ACOMP_LIMITES_FAIXA[k];
+        if (n !== null && n >= f[0] && n <= f[1]) o[k] = n;
+    });
+    // A faixa de atenção nunca fica mais apertada que a de risco.
+    if (o.presencaAtencao < o.presencaRisco) o.presencaAtencao = o.presencaRisco;
+    if (o.mediaAtencao < o.mediaRisco) o.mediaAtencao = o.mediaRisco;
+    if (o.consecAtencao > o.consecRisco) o.consecAtencao = o.consecRisco;
+    return o;
+}
+
 const ACOMP_NIVEIS = {
     risco:   { rotulo: 'Risco',   icone: '🔴', ordem: 0 },
     atencao: { rotulo: 'Atenção', icone: '🟡', ordem: 1 },
@@ -73,7 +97,7 @@ function acompNumero(v) {
 // Classifica o estudante. `ind` = { presencaPct, faltasConsec, media, ocorrDisc, compPendentes, semNota }.
 // Campo null/undefined = sem dado (não conta). Devolve { nivel, motivos: [{nivel, texto}] }.
 function acompClassificar(ind, limites) {
-    const L = Object.assign({}, ACOMP_LIMITES, limites || {});
+    const L = acompNormalizarLimites(limites);
     const i = ind || {};
     const motivos = [];
     const add = (nivel, texto) => motivos.push({ nivel, texto });
@@ -94,7 +118,7 @@ function acompClassificar(ind, limites) {
         else if (m < L.mediaAtencao) add('atencao', `média parcial ${mt}`);
     }
     const o = acompNumero(i.ocorrDisc) || 0;
-    if (o >= L.ocorrRisco) add('risco', `${o} ocorrências disciplinares no bimestre`);
+    if (o >= L.ocorrRisco) add('risco', `${o} ocorrência${o > 1 ? 's' : ''} disciplinar${o > 1 ? 'es' : ''} no bimestre`);
     else if (o >= 1) add('atencao', `${o} ocorrência${o > 1 ? 's' : ''} disciplinar${o > 1 ? 'es' : ''} no bimestre`);
 
     const cp = acompNumero(i.compPendentes) || 0;
@@ -161,7 +185,8 @@ function _acompNum1(n) { return String((Math.round(n * 10) / 10).toFixed(1)).rep
 // Parecer do pré-conselho montado só com os dados (sem IA). Texto sem marca de gênero:
 // usa o primeiro nome e frases neutras. `ind` como em acompClassificar, mais
 // { faltasBim, atrasosBim, ocorrRapidas, elogios, contatosFamilia, nivel }.
-function acompSugerirParecer(nome, ind, bim) {
+function acompSugerirParecer(nome, ind, bim, limites) {
+    const L = acompNormalizarLimites(limites);
     const i = ind || {};
     const pn = acompPrimeiroNome(nome) || 'Estudante';
     const frases = [];
@@ -169,22 +194,23 @@ function acompSugerirParecer(nome, ind, bim) {
     const fb = acompNumero(i.faltasBim) || 0;
     if (p !== null) {
         let f = `${pn} tem ${Math.round(p)}% de presença no ano`;
-        if (p < ACOMP_LIMITES.presencaRisco) f += ' (abaixo do mínimo de 75% exigido para aprovação)';
+        if (p < 75) f += ' (abaixo do mínimo de 75% exigido para aprovação)';
+        else if (p < L.presencaRisco) f += ` (abaixo dos ${L.presencaRisco}% que a escola usa como alerta)`;
         f += fb ? ` e ${fb} falta${fb > 1 ? 's' : ''} no ${bim}º bimestre` : `, sem faltas no ${bim}º bimestre`;
         frases.push(f + '.');
     } else if (fb) {
         frases.push(`${pn} tem ${fb} falta${fb > 1 ? 's' : ''} no ${bim}º bimestre.`);
     }
     const c = acompNumero(i.faltasConsec) || 0;
-    if (c >= ACOMP_LIMITES.consecRisco) frases.push(`Está há ${c} aulas seguidas sem comparecer, o que pede busca ativa.`);
+    if (c >= L.consecRisco) frases.push(`Faltou às últimas ${c} aulas seguidas, o que pede busca ativa.`);
 
     const m = acompNumero(i.media);
     const sn = acompNumero(i.semNota) || 0;
     if (m !== null) {
         let f;
         if (m >= 8) f = `O desempenho nas atividades é muito bom (média parcial ${_acompNum1(m)})`;
-        else if (m >= 6) f = `O desempenho nas atividades é satisfatório (média parcial ${_acompNum1(m)})`;
-        else if (m >= 5) f = `O desempenho está no limite (média parcial ${_acompNum1(m)}) e pede acompanhamento`;
+        else if (m >= L.mediaAtencao) f = `O desempenho nas atividades é satisfatório (média parcial ${_acompNum1(m)})`;
+        else if (m >= L.mediaRisco) f = `O desempenho está no limite (média parcial ${_acompNum1(m)}) e pede acompanhamento`;
         else f = `O desempenho está abaixo do esperado (média parcial ${_acompNum1(m)}) e pede recuperação contínua`;
         if (sn) f += `; ${sn} atividade${sn > 1 ? 's' : ''} ainda sem nota`;
         frases.push(f + '.');
@@ -198,6 +224,8 @@ function acompSugerirParecer(nome, ind, bim) {
     else frases.push('Não teve ocorrência disciplinar no bimestre.');
     const at = acompNumero(i.atrasosBim) || 0;
     if (at >= 3) frases.push(`Registrou atraso em ${at} aulas no bimestre.`);
+    const cp = acompNumero(i.compPendentes) || 0;
+    if (cp) frases.push(`Tem ${cp} ${cp > 1 ? 'compensações' : 'compensação'} de ausência por entregar.`);
     const el = acompNumero(i.elogios) || 0;
     if (el) frases.push(`Recebeu ${el} registro${el > 1 ? 's' : ''} de elogio ou avanço.`);
     const cf = acompNumero(i.contatosFamilia) || 0;
@@ -206,17 +234,18 @@ function acompSugerirParecer(nome, ind, bim) {
 }
 
 // Encaminhamentos sugeridos a partir dos indicadores (o professor confirma).
-function acompSugerirEncaminhamentos(ind) {
+function acompSugerirEncaminhamentos(ind, limites) {
+    const L = acompNormalizarLimites(limites);
     const i = ind || {};
     const s = [];
     const p = acompNumero(i.presencaPct);
     const c = acompNumero(i.faltasConsec) || 0;
     const m = acompNumero(i.media);
     const od = acompNumero(i.ocorrDisc) || 0;
-    if ((p !== null && p < ACOMP_LIMITES.presencaRisco) || c >= ACOMP_LIMITES.consecRisco) s.push('buscaAtiva');
-    if (m !== null && m < ACOMP_LIMITES.mediaAtencao) s.push('recuperacao');
-    if (od >= ACOMP_LIMITES.ocorrRisco) s.push('coordenacao');
-    if (s.length >= 2 || od >= ACOMP_LIMITES.ocorrRisco) s.push('familia');
+    if ((p !== null && p < L.presencaRisco) || c >= L.consecRisco) s.push('buscaAtiva');
+    if (m !== null && m < L.mediaAtencao) s.push('recuperacao');
+    if (od >= L.ocorrRisco) s.push('coordenacao');
+    if (s.length >= 2 || od >= L.ocorrRisco) s.push('familia');
     if (m !== null && m >= 8.5 && od === 0 && (p === null || p >= 90)) s.push('elogio');
     return Array.from(new Set(s));
 }
@@ -253,11 +282,43 @@ function acompRetornoPendente(reg, hoje) {
     return !!(reg && !reg.removido && reg.retomarEm && !reg.concluido && String(reg.retomarEm) <= String(hoje));
 }
 
+// Junta os pré-conselhos que os professores publicaram para a escola (recorte de cada um,
+// listaescola.js) numa turma da gestão e bimestre: { idEstudante: [{ disciplina, autorNome,
+// situacao, parecer, encaminhamentos }] }, mais a contagem de encaminhamentos da turma.
+function acompConsolidarConselho(contribuicoes, turmaGestaoId, bim) {
+    const porEst = {};
+    const enc = {};
+    (contribuicoes || []).forEach(c => {
+        const lista = (c && c.dados && c.dados.preConselho) || [];
+        lista.forEach(p => {
+            if (!p || String(p.id_turma) !== String(turmaGestaoId) || parseInt(p.bimestre) !== parseInt(bim)) return;
+            if (!p.situacao && !p.parecer && !(p.encaminhamentos || []).length) return;
+            const k = String(p.id_estudante);
+            (porEst[k] = porEst[k] || []).push({
+                disciplina: p.disciplina || '', autorNome: c.autorNome || p.autorNome || '',
+                situacao: p.situacao || '', parecer: p.parecer || '', encaminhamentos: p.encaminhamentos || []
+            });
+            (p.encaminhamentos || []).forEach(e => { enc[e] = (enc[e] || 0) + 1; });
+        });
+    });
+    Object.keys(porEst).forEach(k => porEst[k].sort((a, b) => String(a.disciplina).localeCompare(String(b.disciplina), 'pt-BR')));
+    return { porEstudante: porEst, encaminhamentos: enc };
+}
+
+// Situação mais grave entre as disciplinas (para a coluna da gestão).
+function acompPiorSituacao(itens) {
+    const ordem = { critico: 0, atencao: 1, adequado: 2, '': 3 };
+    let pior = '';
+    (itens || []).forEach(x => { if ((ordem[x.situacao || ''] ?? 3) < (ordem[pior] ?? 3)) pior = x.situacao; });
+    return pior;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         ACOMP_LIMITES, ACOMP_NIVEIS, ACOMP_ENCAMINHAMENTOS, ACOMP_SITUACOES, ACOMP_TIPOS_REGISTRO, ACOMP_MEIOS,
         acompNumero, acompClassificar, acompFaltasConsecutivas, acompMaiorSequencia, acompOrdenar,
         acompPrimeiroNome, acompSugerirParecer, acompSugerirEncaminhamentos, acompSituacaoSugerida,
-        acompSortear, acompFormatarTempo, acompRetornoPendente
+        acompSortear, acompFormatarTempo, acompRetornoPendente,
+        ACOMP_LIMITES_FAIXA, acompNormalizarLimites, acompConsolidarConselho, acompPiorSituacao
     };
 }

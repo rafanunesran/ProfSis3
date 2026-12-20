@@ -29,6 +29,14 @@ function _acId() {
     return (typeof novoId === 'function') ? novoId() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 function _acHoje() { return getTodayString(); }
+// Limites do radar: os da gestão (data.limitesRadar, copiado do painel da gestão) ou o padrão.
+function _acLimites() { return acompNormalizarLimites(typeof data !== 'undefined' && data ? data.limitesRadar : null); }
+function _acN(n) { return String(n).replace('.', ','); }
+function _acTextoCriterios(L) {
+    return `🔴 presença &lt; ${_acN(L.presencaRisco)}%, ${L.consecRisco}+ aulas seguidas com falta, média &lt; ${_acN(L.mediaRisco)} ou ${L.ocorrRisco}+ ocorrências; `
+        + `🟡 presença &lt; ${_acN(L.presencaAtencao)}%, ${L.consecAtencao}+ aulas seguidas, média &lt; ${_acN(L.mediaAtencao)}, ocorrência, `
+        + `${L.compAtencao}+ compensações pendentes ou ${L.semNotaAtencao}+ atividades sem nota. ${L.atencoesViramRisco} pontos de atenção juntos viram risco.`;
+}
 
 // --- Calendário ------------------------------------------------------------
 function _acBimestres() {
@@ -161,7 +169,7 @@ function _acIndicadoresTurma(turmaId, bim) {
             const contatosFamilia = regs.filter(r => r.tipo === 'familia').length;
 
             const ind = { presencaPct, faltasConsec, maiorSeq, media, ocorrDisc, ocorrRapidas, compPendentes, semNota, faltasBim, atrasosBim, elogios, contatosFamilia, nAtividades: trabalhos.length };
-            const cl = acompClassificar(ind);
+            const cl = acompClassificar(ind, _acLimites());
             linhas.push(Object.assign({ id: e.id, nome: e.nome_completo, estudante: e }, ind, cl));
         });
     } finally {
@@ -255,8 +263,7 @@ function _acHtmlRadar() {
         </div>
         ${!vis.length ? '<p class="empty-state">Nenhum estudante neste filtro.</p>' : ''}
         <p style="font-size:11px; color:#5f6b7f; margin-top:8px;">
-            Critérios: 🔴 presença &lt; 75% (mínimo legal), 3+ aulas seguidas com falta, média &lt; 5 ou 3+ ocorrências; 🟡 presença &lt; 85%, 2 aulas seguidas, média &lt; 6,
-            ocorrência, 2+ compensações pendentes ou 2+ atividades sem nota. Três pontos de atenção juntos viram risco.
+            Critérios${data.limitesRadar ? ' (definidos pela gestão)' : ''}: ${_acTextoCriterios(_acLimites())}
             ${r.diasChamada ? `Chamadas consideradas no ano: ${r.diasChamada}.` : 'Ainda não há chamadas gravadas nesta turma.'}
         </p>`;
 }
@@ -275,10 +282,17 @@ function imprimirRadarAcomp() {
     _acAbrirImpressao(corpo);
 }
 
-function _acAbrirImpressao(html) {
+function _acAbrirImpressao(html, voltarPara) {
     const el = document.getElementById('conteudoRelatorio');
     if (!el) return;
     el.innerHTML = `<div style="padding:20px; color:#111; font-family:Arial, sans-serif;">${html}</div>`;
+    // O "← Voltar" da tela de impressão leva à turma; para a gestão, volta aos Registros
+    // e depois devolve o botão como era (as outras impressões contam com ele).
+    const btn = document.querySelector('#relatorioImpressao > button.btn-secondary');
+    if (btn && voltarPara) {
+        const original = btn.getAttribute('onclick');
+        btn.onclick = () => { btn.setAttribute('onclick', original); showScreen(voltarPara); };
+    }
     showScreen('relatorioImpressao');
 }
 
@@ -312,7 +326,7 @@ function _acHtmlConselho() {
             const p = _acParecerDe(l.id, _ac.bim) || { situacao: '', parecer: '', encaminhamentos: [] };
             const id = _acEsc(String(l.id));
             const enc = new Set(p.encaminhamentos || []);
-            const sugEnc = new Set(acompSugerirEncaminhamentos(l));
+            const sugEnc = new Set(acompSugerirEncaminhamentos(l, _acLimites()));
             return `
             <div class="card" style="padding:12px; margin-bottom:10px; border-left:4px solid ${l.nivel === 'risco' ? '#e53e3e' : (l.nivel === 'atencao' ? '#d69e2e' : '#38a169')};">
                 <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center;">
@@ -360,11 +374,11 @@ function sugerirParecerAcomp(estId) {
     const l = _acLinhaDe(estId);
     if (!l) return;
     const p = _acParecerDe(estId, _ac.bim, true);
-    const texto = acompSugerirParecer(l.nome, l, _ac.bim);
+    const texto = acompSugerirParecer(l.nome, l, _ac.bim, _acLimites());
     if (p.parecer && p.parecer.trim() && p.parecer.trim() !== texto && !confirm('Trocar o parecer escrito pelo texto sugerido?')) return;
     p.parecer = texto;
     if (!p.situacao) p.situacao = acompSituacaoSugerida(l.nivel);
-    if (!(p.encaminhamentos || []).length) p.encaminhamentos = acompSugerirEncaminhamentos(l);
+    if (!(p.encaminhamentos || []).length) p.encaminhamentos = acompSugerirEncaminhamentos(l, _acLimites());
     _acGravar(true);
     renderAcompanhamento();
 }
@@ -375,9 +389,9 @@ function sugerirTodosPareceresAcomp() {
     r.linhas.forEach(l => {
         const p = _acParecerDe(l.id, _ac.bim, true);
         if (p.parecer && p.parecer.trim()) return;
-        p.parecer = acompSugerirParecer(l.nome, l, _ac.bim);
+        p.parecer = acompSugerirParecer(l.nome, l, _ac.bim, _acLimites());
         if (!p.situacao) p.situacao = acompSituacaoSugerida(l.nivel);
-        if (!(p.encaminhamentos || []).length) p.encaminhamentos = acompSugerirEncaminhamentos(l);
+        if (!(p.encaminhamentos || []).length) p.encaminhamentos = acompSugerirEncaminhamentos(l, _acLimites());
         n++;
     });
     _acGravar(true);
@@ -826,4 +840,182 @@ async function abrirAcompanhamentoDaTurma(turmaId) {
     _ac.sub = 'radar';
     const btn = document.querySelector('#turmaDetalhe nav .turma-nav-btn[data-aba="acompanhamento"]');
     if (btn) btn.click(); else showTurmaTab('acompanhamento');
+}
+
+// ============================================================================
+//  GESTÃO: limites do radar (Registros › Configurações) e conselho de classe
+//  consolidado (Registros › 🗳️ Conselho de classe).
+//
+//  - Os limites ficam em data.limitesRadar (CAMPOS_NUVEM: só números) e chegam ao
+//    professor como a presença mínima (app.js copia de gestorData).
+//  - Cada professor publica os SEUS pré-conselhos no recorte que já manda para a escola
+//    (listaescola.js, recorteDoProfessor), cifrado com a chave da escola e só das turmas
+//    ligadas à gestão. Aqui a gestão junta por turma e bimestre, vê todas as disciplinas
+//    e registra a deliberação do conselho em data.conselhoClasse (camada pessoal).
+// ============================================================================
+const ACOMP_CAMPOS_LIMITES = [
+    ['presencaRisco', '🔴 Presença abaixo de (%)', 1],
+    ['presencaAtencao', '🟡 Presença abaixo de (%)', 1],
+    ['consecRisco', '🔴 Aulas seguidas com falta (a partir de)', 1],
+    ['consecAtencao', '🟡 Aulas seguidas com falta (a partir de)', 1],
+    ['mediaRisco', '🔴 Média parcial abaixo de', 0.5],
+    ['mediaAtencao', '🟡 Média parcial abaixo de', 0.5],
+    ['ocorrRisco', '🔴 Ocorrências disciplinares no bimestre (a partir de)', 1],
+    ['compAtencao', '🟡 Compensações pendentes (a partir de)', 1],
+    ['semNotaAtencao', '🟡 Atividades sem nota (a partir de)', 1],
+    ['atencoesViramRisco', 'Pontos de atenção juntos que viram 🔴', 1]
+];
+
+function renderSecaoLimitesRadar() {
+    const alvo = (typeof alvoSecaoConfig === 'function') ? alvoSecaoConfig('cfgRadar') : document.getElementById('cfgRadar');
+    if (!alvo) return;
+    const L = _acLimites();
+    alvo.innerHTML = `
+        <h2>🧭 Radar de acompanhamento dos professores</h2>
+        <p style="color:#5f6b7f; font-size:14px; margin-top:0;">Na aba 🧭 Acompanhamento de cada turma, o professor vê os estudantes em 🔴 risco ou 🟡 atenção.
+        Estes são os limites que valem para todos os professores da escola. Os 75% de presença são o mínimo legal para aprovação.</p>
+        <form onsubmit="salvarLimitesRadar(event)">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px;">
+                ${ACOMP_CAMPOS_LIMITES.map(([k, rot, passo]) => {
+                    const f = ACOMP_LIMITES_FAIXA[k];
+                    return `<label style="margin:0;"><span style="font-size:12px; font-weight:bold;">${rot}</span><br>
+                        <input type="number" id="cfgRadar_${k}" min="${f[0]}" max="${f[1]}" step="${passo}" value="${L[k]}" style="width:110px; padding:8px;"></label>`;
+                }).join('')}
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+                <button type="submit" class="btn btn-primary">💾 Salvar limites do radar</button>
+                <button type="button" class="btn btn-secondary" onclick="voltarPadraoLimitesRadar()">Voltar ao padrão</button>
+            </div>
+        </form>
+        <p style="color:#5f6b7f; font-size:12px; margin:10px 0 0;">${data.limitesRadar ? 'Limites próprios da escola em uso.' : 'Em uso: o padrão do EdiProf.'} Os professores recebem a mudança na próxima vez que abrirem o aplicativo.</p>`;
+}
+
+async function salvarLimitesRadar(e) {
+    if (e) e.preventDefault();
+    const bruto = {};
+    ACOMP_CAMPOS_LIMITES.forEach(([k]) => { const el = document.getElementById('cfgRadar_' + k); if (el) bruto[k] = el.value; });
+    const L = acompNormalizarLimites(bruto);
+    const fora = ACOMP_CAMPOS_LIMITES.filter(([k]) => acompNumero(bruto[k]) !== L[k]).map(([, rot]) => rot);
+    data.limitesRadar = L;
+    await persistirDados();
+    alert('Limites do radar salvos.' + (fora.length ? '\nAjustei estes para ficarem coerentes: ' + fora.join('; ') : '') + '\nOs professores recebem na próxima abertura do aplicativo.');
+    renderSecaoLimitesRadar();
+}
+
+async function voltarPadraoLimitesRadar() {
+    if (!confirm('Voltar os limites do radar ao padrão do EdiProf?')) return;
+    delete data.limitesRadar;
+    data.limitesRadar = null;
+    await persistirDados();
+    renderSecaoLimitesRadar();
+}
+
+// --- Conselho de classe da gestão ---------------------------------------------
+const _acG = { turma: null, bim: null, contrib: null, carregando: false, filtro: 'todos', erro: '' };
+
+function _acDecisaoDe(turmaId, bim, estId, criar) {
+    if (!Array.isArray(data.conselhoClasse)) data.conselhoClasse = [];
+    let d = data.conselhoClasse.find(x => String(x.id_turma) === String(turmaId) && parseInt(x.bimestre) === parseInt(bim) && String(x.id_estudante) === String(estId));
+    if (!d && criar) {
+        d = { id: _acId(), id_turma: turmaId, bimestre: parseInt(bim), id_estudante: estId, situacao: '', deliberacao: '' };
+        data.conselhoClasse.push(d);
+    }
+    return d || null;
+}
+
+async function renderConselhoClasseGestor(forcar) {
+    const alvo = document.getElementById('registrosGestorContent');
+    if (!alvo) return;
+    const turmas = (typeof turmasDoAnoAtivo === 'function' ? turmasDoAnoAtivo() : (data.turmas || [])).slice().sort((a, b) => compararNomes(a.nome, b.nome));
+    if (_acG.bim == null) _acG.bim = _acBimHoje();
+    if (_acG.turma == null || !turmas.some(t => String(t.id) === String(_acG.turma))) _acG.turma = turmas.length ? turmas[0].id : null;
+    if ((!_acG.contrib || forcar) && !_acG.carregando && typeof lerContribuicoesDaEscola === 'function') {
+        _acG.carregando = true;
+        alvo.innerHTML = '<p class="empty-state">Buscando os pré-conselhos dos professores…</p>';
+        try {
+            const r = await lerContribuicoesDaEscola({ forcar: !!forcar });
+            _acG.contrib = r; _acG.erro = r.falhas ? `${r.falhas} professor(es) com recorte ilegível: a lista pode estar incompleta.` : '';
+        } catch (e) { _acG.contrib = { lista: [] }; _acG.erro = 'Não consegui ler os recortes dos professores agora.'; }
+        _acG.carregando = false;
+    }
+    const contrib = (_acG.contrib && _acG.contrib.lista) || [];
+    const cons = acompConsolidarConselho(contrib, _acG.turma, _acG.bim);
+    const ests = (data.estudantes || []).filter(e => String(e.id_turma) === String(_acG.turma) && estudanteAtivo(e))
+        .sort((a, b) => compararNomes(a.nome_completo, b.nome_completo));
+    const rot = {}; ACOMP_ENCAMINHAMENTOS.forEach(x => rot[x.id] = x.rotulo);
+    const cont = { critico: 0, atencao: 0, adequado: 0, '': 0 };
+    const linhas = ests.map(e => {
+        const itens = cons.porEstudante[String(e.id)] || [];
+        const pior = acompPiorSituacao(itens);
+        cont[pior || '']++;
+        return { e, itens, pior };
+    });
+    const vis = linhas.filter(l => _acG.filtro === 'todos' || (_acG.filtro === 'alerta' ? (l.pior === 'critico' || l.pior === 'atencao') : !l.itens.length));
+    const discs = new Set(); contrib.forEach(c => ((c.dados && c.dados.preConselho) || []).forEach(p => { if (String(p.id_turma) === String(_acG.turma) && parseInt(p.bimestre) === parseInt(_acG.bim)) discs.add(p.disciplina || c.autorNome); }));
+    const chip = (id, r) => `<button class="btn btn-sm ${_acG.filtro === id ? 'btn-primary' : 'btn-secondary'}" onclick="_acG.filtro='${id}'; renderConselhoClasseGestor()">${r}</button>`;
+    alvo.innerHTML = `
+        <h2 style="margin-top:0;">🗳️ Conselho de classe</h2>
+        <p style="font-size:13px; color:#5f6b7f; margin-top:0;">Junta o pré-conselho que cada professor preencheu na aba 🧭 Acompanhamento da turma (só turmas ligadas à gestão).
+        Aqui fica a deliberação do conselho para cada estudante.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+            <select style="width:auto; margin:0;" onchange="_acG.turma=this.value; renderConselhoClasseGestor()">
+                ${turmas.map(t => `<option value="${_acEsc(t.id)}" ${String(t.id) === String(_acG.turma) ? 'selected' : ''}>${_acEsc(t.nome)}</option>`).join('')}
+            </select>
+            <select style="width:auto; margin:0;" onchange="_acG.bim=parseInt(this.value); renderConselhoClasseGestor()">
+                ${(_acBimestres().length ? _acBimestres().map(c => parseInt(c.bim)) : [1, 2, 3, 4]).map(b => `<option value="${b}" ${b === parseInt(_acG.bim) ? 'selected' : ''}>${b}º bimestre</option>`).join('')}
+            </select>
+            <button class="btn btn-sm btn-secondary" onclick="renderConselhoClasseGestor(true)">↻ Atualizar</button>
+            <button class="btn btn-sm btn-primary" onclick="imprimirAtaConselhoGestor()">🖨️ Ata do conselho</button>
+        </div>
+        ${_acG.erro ? `<p style="font-size:12px; color:#c05621;">${_acEsc(_acG.erro)}</p>` : ''}
+        <p style="font-size:13px;">${ests.length} estudantes · ${discs.size} disciplina(s) com pré-conselho · 🔴 ${cont.critico} · 🟡 ${cont.atencao} · 🟢 ${cont.adequado} · sem parecer ${cont['']}
+        ${Object.keys(cons.encaminhamentos).length ? '<br><strong>Encaminhamentos pedidos:</strong> ' + Object.keys(cons.encaminhamentos).map(k => `${_acEsc(rot[k] || k)} (${cons.encaminhamentos[k]})`).join(' · ') : ''}</p>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">${chip('todos', 'Todos')}${chip('alerta', '🔴🟡 Com alerta')}${chip('sem', 'Sem parecer')}</div>
+        ${!turmas.length ? '<p class="empty-state">Nenhuma turma cadastrada.</p>' : ''}
+        ${vis.map(l => {
+            const d = _acDecisaoDe(_acG.turma, _acG.bim, l.e.id) || { situacao: '', deliberacao: '' };
+            return `
+            <div class="card" style="padding:12px; margin-bottom:10px; border-left:4px solid ${l.pior === 'critico' ? '#e53e3e' : (l.pior === 'atencao' ? '#d69e2e' : (l.pior ? '#38a169' : '#cbd5e0'))};">
+                <strong>${_acEsc(l.e.nome_completo)}</strong>
+                ${l.itens.length ? `<table style="font-size:12px; margin-top:6px;"><thead><tr><th>Disciplina</th><th>Situação</th><th>Parecer</th><th>Encaminhamentos</th></tr></thead><tbody>
+                    ${l.itens.map(x => `<tr><td>${_acEsc(x.disciplina)}<div style="color:#5f6b7f;">${_acEsc(x.autorNome)}</div></td><td>${_acEsc(ACOMP_SITUACOES[x.situacao] || '—')}</td><td style="white-space:pre-wrap;">${_acEsc(x.parecer)}</td><td>${x.encaminhamentos.map(e => _acEsc(rot[e] || e)).join(', ')}</td></tr>`).join('')}
+                </tbody></table>` : '<div style="font-size:12px; color:#5f6b7f;">Nenhum professor preencheu o pré-conselho ainda.</div>'}
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; margin-top:8px;">
+                    <label style="margin:0; font-size:13px;">Decisão do conselho
+                        <select style="width:auto; margin:0 0 0 4px;" onchange="salvarDecisaoConselhoGestor(${argOnclick(l.e.id)}, 'situacao', this.value)">
+                            ${Object.keys(ACOMP_SITUACOES).map(k => `<option value="${k}" ${d.situacao === k ? 'selected' : ''}>${ACOMP_SITUACOES[k]}</option>`).join('')}
+                        </select></label>
+                </div>
+                <textarea rows="2" style="margin-top:6px; font-size:13px;" placeholder="Deliberação / encaminhamento do conselho" onchange="salvarDecisaoConselhoGestor(${argOnclick(l.e.id)}, 'deliberacao', this.value)">${_acEsc(d.deliberacao)}</textarea>
+            </div>`;
+        }).join('')}
+        ${turmas.length && !vis.length ? '<p class="empty-state">Nenhum estudante neste filtro.</p>' : ''}`;
+}
+
+function salvarDecisaoConselhoGestor(estId, campo, valor) {
+    const d = _acDecisaoDe(_acG.turma, _acG.bim, estId, true);
+    d[campo] = valor;
+    _acGravar();
+}
+
+function imprimirAtaConselhoGestor() {
+    const t = (data.turmas || []).find(x => String(x.id) === String(_acG.turma));
+    const cons = acompConsolidarConselho((_acG.contrib && _acG.contrib.lista) || [], _acG.turma, _acG.bim);
+    const rot = {}; ACOMP_ENCAMINHAMENTOS.forEach(x => rot[x.id] = x.rotulo);
+    const ests = (data.estudantes || []).filter(e => String(e.id_turma) === String(_acG.turma) && estudanteAtivo(e))
+        .sort((a, b) => compararNomes(a.nome_completo, b.nome_completo));
+    const html = `
+        <h2 style="margin-bottom:4px;">Ata do conselho de classe · ${_acEsc(t ? t.nome : '')}</h2>
+        <p style="margin-top:0; color:#555;">${_acG.bim}º bimestre · ${_acEsc(_acNomeEscola())} · emitida em ${formatDate(_acHoje())}</p>
+        <table style="width:100%; border-collapse:collapse; font-size:11px;" border="1" cellpadding="4">
+            <thead><tr><th>Nº</th><th>Estudante</th><th>Pareceres das disciplinas</th><th>Decisão</th><th>Deliberação</th></tr></thead>
+            <tbody>${ests.map((e, i) => {
+                const itens = cons.porEstudante[String(e.id)] || [];
+                const d = _acDecisaoDe(_acG.turma, _acG.bim, e.id) || {};
+                return `<tr><td>${i + 1}</td><td>${_acEsc(e.nome_completo)}</td><td>${itens.map(x => `<div><strong>${_acEsc(x.disciplina)}</strong> (${_acEsc(ACOMP_SITUACOES[x.situacao] || '—')}): ${_acEsc(x.parecer)}${x.encaminhamentos.length ? ' <em>[' + x.encaminhamentos.map(k => _acEsc(rot[k] || k)).join(', ') + ']</em>' : ''}</div>`).join('') || '—'}</td><td>${_acEsc(ACOMP_SITUACOES[d.situacao || ''] || '—')}</td><td>${_acEsc(d.deliberacao || '')}</td></tr>`;
+            }).join('')}</tbody>
+        </table>
+        <p style="margin-top:40px;">Participantes: ____________________________________________________________</p>
+        <p style="margin-top:30px;">______________________________________<br>Coordenação pedagógica</p>`;
+    _acAbrirImpressao(html, 'registrosGestor');
 }

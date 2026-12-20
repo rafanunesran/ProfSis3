@@ -262,7 +262,8 @@ const CAMPOS_PESSOAIS = [
     'notasAvaliacoesGestor', 'notasBimestraisOficiais', 'lotesMapaoGestor',
     'historicoDocumentos',     // histórico do Estagiário: planos de aula e os Anexos III/IV gerados
     'preConselho',             // pré-conselho: situação, parecer e encaminhamentos por estudante (acompanhamento.js)
-    'acompanhamentos'          // contatos com a família, observações, intervenções e elogios (acompanhamento.js)
+    'acompanhamentos',         // contatos com a família, observações, intervenções e elogios (acompanhamento.js)
+    'conselhoClasse'           // gestão: decisão e deliberação do conselho por estudante (acompanhamento.js)
 ];
 
 // Não identifica estudante. Continua na nuvem, como sempre esteve.
@@ -277,6 +278,7 @@ const CAMPOS_NUVEM = [
     'configBimestres', 'feriadosEscolares', 'opcoesOcorrenciaRapida',
     'anoLetivoAtivo', 'viradasAno', // virada do ano (virada_ano.js): só o ano e quando virou
     'presencaMinima',          // % mínima de presença da escola (Faltoso A), definida pela gestão
+    'limitesRadar',            // limites do radar de acompanhamento (acompanhamento.js), definidos pela gestão: só números
     'configNotasSalaFuturo',   // regras da sugestão de notas (aba Trabalhos) que o professor escolheu
     'controleAgenda',          // datas das checagens da página Controle (só datas e bimestre)
     'controleRodada', 'controlePente', // andamento e relatório das macros do Controle (turma, disciplina, dia; sem estudante)

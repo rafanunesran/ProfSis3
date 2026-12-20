@@ -168,6 +168,56 @@ const ok = (c, m, x) => { console.log((c ? '  ok     ' : '  FALHOU ') + m + (x !
   ok(r4.visor === '01:00' && /^0[12]:[0-5]\d$/.test(r4.visor2) && r4.fechou, 'temporizador abre, soma minuto e fecha', [r4.visor, r4.visor2]);
   if (FOTOS) { await p.evaluate(() => { _ac.sub = 'sala'; renderAcompanhamento(); }); await p.screenshot({ path: FOTOS + '/acomp-sala.png' }); }
 
+  // Recorte do professor para a escola leva o pré-conselho com a turma da gestão
+  const r5 = await p.evaluate(() => {
+    data.turmas[0].masterId = 'G500';
+    const rec = recorteDoProfessor(data, { id: 'p1', nome: 'Prof Teste' });
+    // Limites da gestão chegam ao professor e mudam o radar
+    data.limitesRadar = { presencaRisco: 100, presencaAtencao: 100 };
+    const nivelBruno = _acIndicadoresTurma(500, 4).linhas.find(l => l.id === 2).nivel;
+    data.limitesRadar = null;
+    return { pc: rec.preConselho, nivelBruno, vazio: _contribuicaoVazia({ preConselho: [{}] }) };
+  });
+  ok(r5.pc.length === 3 && r5.pc.every(x => x.id_turma === 'G500' && x.disciplina === 'Matemática') && r5.pc.some(x => x.parecer === 'Participa muito bem.'), 'recorte para a escola leva o pré-conselho', r5.pc.length);
+  ok(r5.nivelBruno === 'risco', 'limite da gestão muda o radar do professor', r5.nivelBruno);
+  ok(r5.vazio === false, 'recorte só com pré-conselho não conta como vazio');
+
+  // Painel da gestão: limites e conselho de classe
+  const r6 = await p.evaluate(async () => {
+    const pc = recorteDoProfessor(data, { id: 'p1', nome: 'Prof Teste' }).preConselho;
+    currentViewMode = 'gestor';
+    data = Object.assign(getInitialData(), {
+      turmas: [ { id: 'G500', nome: '8A' } ],
+      configBimestres: data.configBimestres,
+      estudantes: [ { id: 1, id_turma: 'G500', nome_completo: 'ANA CLARA SANTOS', status: 'Ativo' }, { id: 2, id_turma: 'G500', nome_completo: 'Bruno Lima', status: 'Ativo' }, { id: 3, id_turma: 'G500', nome_completo: 'Carla Dias', status: 'Ativo' } ]
+    });
+    lerContribuicoesDaEscola = async () => ({ estado: 'ok', falhas: 0, lista: [ { autorId: 'p1', autorNome: 'Prof Teste', dados: { preConselho: pc } } ] });
+    if (!document.getElementById('registrosGestor')) { const d = document.createElement('div'); d.id = 'registrosGestor'; d.className = 'screen'; document.querySelector('#appContainer .container').appendChild(d); }
+    currentRegistrosTab = 'configuracoes'; renderRegistrosGestor();
+    const temSecao = !!document.getElementById('cfgRadar_presencaRisco');
+    document.getElementById('cfgRadar_presencaRisco').value = '80';
+    document.getElementById('cfgRadar_mediaAtencao').value = '4';
+    await salvarLimitesRadar();
+    const lim = JSON.parse(JSON.stringify(data.limitesRadar));
+    showScreen('registrosGestor');
+    currentRegistrosTab = 'conselho'; renderRegistrosGestor();
+    await new Promise(r => setTimeout(r, 300));
+    const txt = document.getElementById('registrosGestorContent').innerText;
+    salvarDecisaoConselhoGestor(1, 'deliberacao', 'Convocar a família e plano de recuperação.');
+    salvarDecisaoConselhoGestor(1, 'situacao', 'critico');
+    imprimirAtaConselhoGestor();
+    const ata = document.getElementById('conteudoRelatorio').innerText;
+    document.querySelector('#relatorioImpressao > button.btn-secondary').click();
+    const voltou = document.getElementById('registrosGestor').classList.contains('active');
+    const botaoRestaurado = document.querySelector('#relatorioImpressao > button.btn-secondary').getAttribute('onclick');
+    return { temSecao, lim, txt, ata, voltou, botaoRestaurado, decisoes: data.conselhoClasse.length };
+  });
+  ok(r6.temSecao && r6.lim.presencaRisco === 80 && r6.lim.mediaAtencao === 5, 'gestão salva os limites (média de atenção ajustada para não ficar abaixo do risco)', r6.lim);
+  ok(/Conselho de classe/.test(r6.txt) && /Matemática/.test(r6.txt) && /Participa muito bem/.test(r6.txt) && /1 disciplina/.test(r6.txt), 'conselho consolidado mostra os pareceres', r6.txt.slice(0, 300));
+  ok(r6.decisoes === 1 && /Ata do conselho de classe · 8A/.test(r6.ata) && /Convocar a família/.test(r6.ata), 'deliberação salva e sai na ata');
+  ok(r6.voltou && /turmaDetalhe/.test(r6.botaoRestaurado), 'voltar da ata leva aos Registros e o botão volta ao normal');
+  if (FOTOS) { await p.evaluate(() => { currentRegistrosTab = 'conselho'; renderRegistrosGestor(); }); await p.waitForTimeout(300); await p.screenshot({ path: FOTOS + '/acomp-gestao.png' }); }
+
   ok(!erros.length, 'sem erro de JavaScript na página', erros);
   await b.close();
   console.log(falhas ? `\n${falhas} falha(s)` : '\nTudo certo.');
