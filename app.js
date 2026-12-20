@@ -1979,6 +1979,11 @@ async function renderDashboard() {
     
     const elAvisos = document.getElementById('avisosGerais');
     if (elAvisos) elAvisos.innerHTML = htmlAvisos;
+
+    // Estudantes em atenção e retornos combinados com a família (acompanhamento.js)
+    if (typeof renderCardAcompDashboard === 'function') {
+        try { renderCardAcompDashboard(); } catch (e) { console.warn('[Acompanhamento] início:', e); }
+    }
 }
 
 // --- TURMAS ---
@@ -2502,6 +2507,7 @@ async function abrirTurma(id) {
         <button class="turma-nav-btn" onclick="showTurmaTab('caderno', event)"><span class="icon">📖</span><span class="label">Caderno</span></button>
         <button class="turma-nav-btn" onclick="showTurmaTab('ocorrencias', event)"><span class="icon">⚠️</span><span class="label">Ocorrências</span></button>
         <button class="turma-nav-btn" onclick="showTurmaTab('mapeamento', event)"><span class="icon">🗺️</span><span class="label">Mapeamento</span></button>
+        ${typeof renderAcompanhamento === 'function' ? `<button class="turma-nav-btn" data-aba="acompanhamento" onclick="showTurmaTab('acompanhamento', event)" title="Radar de risco, pré-conselho, família e sala de aula"><span class="icon">🧭</span><span class="label">Acompanhamento</span></button>` : ''}
     `;
     
     showScreen('turmaDetalhe');
@@ -2546,6 +2552,7 @@ function showTurmaTab(tab, evt) {
     if (tab === 'compensacoes') renderCompensacoes();
     if (tab === 'caderno') renderCaderno();
     if (tab === 'mapeamento') renderMapeamento();
+    if (tab === 'acompanhamento' && typeof renderAcompanhamento === 'function') renderAcompanhamento(); // acompanhamento.js
 }
 
 // Dentro da sala, toda lista de estudantes mostra só os ATIVOS (sem status conta como
@@ -10929,6 +10936,10 @@ function renderEstudanteGeral() {
     }
     if (!divComp.innerHTML || divComp.innerHTML.trim() === '') {
         divComp.innerHTML = '<p class="empty-state">Sem compensações.</p>';
+    }
+    // Contatos com a família, observações e pré-conselho (acompanhamento.js)
+    if (typeof renderAcompFichaEstudante === 'function') {
+        try { renderAcompFichaEstudante(); } catch (e) { console.warn('[Acompanhamento] ficha:', e); }
     }
 }
 

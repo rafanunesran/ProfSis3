@@ -27,6 +27,7 @@ cp quiz_operacoes.js quiz.js jogar.html _site/
 cp importar_notas_operacoes.js importar_notas.js _site/
 cp entregas_operacoes.js entregas.js entregas_worker.js baixar_no_app.js _site/
 cp atelie_operacoes.js atelie.js _site/
+cp acompanhamento_operacoes.js acompanhamento.js _site/
 cp equipamentos_operacoes.js equipamentos.js equipamento.html _site/
 cp tutoriais.js controle.js controle_pente.js controle_dias.js assistentes.js mudanca_endereco.js avisos_ia.js mapao.js genero_texto.js tutoria_lote.js _site/
 # A PASTA assinatura/ (webhook do Mercado Pago) NAO vai para o site:

@@ -260,7 +260,9 @@ const CAMPOS_PESSOAIS = [
     'registrosAdministrativos',// atestados, busca ativa
     'caderno', 'baixaFrequencia', 'faltososAutomaticos', // Faltoso A do dia (ids de estudante)
     'notasAvaliacoesGestor', 'notasBimestraisOficiais', 'lotesMapaoGestor',
-    'historicoDocumentos'      // histórico do Estagiário: planos de aula e os Anexos III/IV gerados
+    'historicoDocumentos',     // histórico do Estagiário: planos de aula e os Anexos III/IV gerados
+    'preConselho',             // pré-conselho: situação, parecer e encaminhamentos por estudante (acompanhamento.js)
+    'acompanhamentos'          // contatos com a família, observações, intervenções e elogios (acompanhamento.js)
 ];
 
 // Não identifica estudante. Continua na nuvem, como sempre esteve.

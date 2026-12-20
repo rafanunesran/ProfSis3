@@ -99,3 +99,5 @@ na raiz, que roda no emulador e compara duas versões lado a lado.
 entorta a "foto" e confere que as 12 são achadas e as notas lidas certas (sem marca e com duas
 marcas vão para revisão). Precisa de `pdftoppm` e das bibliotecas em `/tmp/libs`
 (`npm i jsqr@1.4.0 qrcode-generator@1.4.4 @cantoo/pdf-lib@2.11.1`) ou `LIBS=/pasta/node_modules`.
+| `teste-acompanhamento.js` | (Node, sem navegador) Lógica da aba 🧭 Acompanhamento: níveis do radar, faltas seguidas com atestado, parecer sem marca de gênero, encaminhamentos sugeridos, sorteio sem repetir. |
+| `teste-acompanhamento-tela.js` | Aba 🧭 Acompanhamento na turma: radar com presença/média/ocorrências, estado global da turma preservado, pré-conselho (sugerir, editar, ata), registro com a família (bilhete, retorno no Início, apagar marca `removido`), ficha do estudante, sorteio só com presentes e temporizador. |
