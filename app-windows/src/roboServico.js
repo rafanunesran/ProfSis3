@@ -2,8 +2,9 @@
 // com a mesma sessão (cookies) do login feito na janela da Sala do Futuro, e roda o script do
 // robô (sala-futuro-acoes.js). O professor pode usar o computador normalmente. Se a Sala do
 // Futuro pedir login, a rodada para e a janela de login abre; depois do login o robô recomeça.
-// Parada: menu da bandeja (⛔ Parar). Sem tempo máximo por rodada (o pente fino passa de 20 min):
-// só para se ficar SEM_AVANCO_MS sem nenhum passo novo (travado).
+// Parada: menu da bandeja (⛔ Parar). Sem tempo máximo por rodada (o pente fino passa de 20 min).
+// Travou (SEM_AVANCO_MS sem sinal do script)? Recarrega, depois recria a janela, continuando de
+// onde parou; se nada adiantar, encerra e agenda outra rodada sozinha (robo.agendarRetomada).
 'use strict';
 const path = require('path');
 const { BrowserWindow, powerSaveBlocker } = require('electron');
@@ -14,10 +15,12 @@ const avisos = require('./avisos');
 const pontes = require('./pontes');
 
 const INICIO = 'https://saladofuturoprofessor.educacao.sp.gov.br/';
-const SEM_AVANCO_MS = 8 * 60 * 1000;
+const SEM_AVANCO_MS = 3 * 60 * 1000;
+const MAX_RECUPERACOES = 3;
+let recuperacoes = 0, retomando = false;
 const VIGIA_MS = 60 * 1000;
 let ultimoAvanco = 0;
-function avancou() { ultimoAvanco = Date.now(); }
+function avancou() { ultimoAvanco = Date.now(); recuperacoes = 0; }
 
 const estado = { rodando: false, ultimaAcao: '' };
 let janela = null;
@@ -85,6 +88,8 @@ function comecar(vez, temNotas) {
   mudou('Abrindo a Sala do Futuro…');
   try { bloqueio = powerSaveBlocker.start('prevent-app-suspension'); } catch (e) { bloqueio = null; }
   avancou();
+  retomando = robo.ehRetomada();
+  if (!retomando) robo.guardarEstadoScript('');
   depois(VIGIA_MS, vigia);
   criarJanela();
 }
@@ -94,9 +99,19 @@ function vigia() {
   if (!estado.rodando) return;
   if (Date.now() - ultimoAvanco > SEM_AVANCO_MS) {
     const min = SEM_AVANCO_MS / 60000;
-    sync.guardarErro('Robô travado (' + min + ' min sem avançar) neste aparelho');
-    encerrar('O robô ficou ' + min + ' min sem avançar ("' + estado.ultimaAcao + '"). Parei esta rodada; o que faltou fica para a próxima.');
-    return;
+    if (recuperacoes < MAX_RECUPERACOES) {
+      recuperacoes++;
+      ultimoAvanco = Date.now();
+      robo.log('↻ Robô sem resposta há ' + min + ' min ("' + estado.ultimaAcao + '"); ' + (recuperacoes === 1 ? 'recarregando a Sala do Futuro' : 'reabrindo a janela do robô') + ' e continuando de onde parou (' + recuperacoes + '/' + MAX_RECUPERACOES + ').');
+      if (recuperacoes === 1 && janela && !janela.isDestroyed()) janela.loadURL(INICIO.replace(/\/$/, '') + '/diario-classe__home');
+      else recriarJanela();
+    } else {
+      const quando = robo.agendarRetomada(5);
+      sync.guardarErro('Robô travado neste aparelho mesmo depois de recarregar ' + MAX_RECUPERACOES + ' vezes');
+      if (quando) encerrar('O robô travou ("' + estado.ultimaAcao + '") e não voltou nem recarregando. Começa outra rodada sozinho às ' + new Date(quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ', de onde parou.');
+      else encerrar('O robô travou ("' + estado.ultimaAcao + '") de novo, já depois de 3 novas rodadas em 2 h. A Sala do Futuro pode estar fora do ar; o que faltou fica para a próxima aula.');
+      return;
+    }
   }
   depois(VIGIA_MS, vigia);
 }
@@ -117,6 +132,14 @@ function avisarParte(id, parte, motivo) {
     motivo == null ? 'Lançado na Sala do Futuro pelo aparelho ' + sync.nome() + '.' : motivo);
 }
 
+function recriarJanela() {
+  const w = janela;
+  janela = null;
+  if (w && !w.isDestroyed()) { pontes.remover(w.webContents); try { w.destroy(); } catch (e) { } }
+  retomando = true;
+  criarJanela();
+}
+
 function criarJanela() {
   injetado = false;
   geracao = 0; recargas = 0;
@@ -132,14 +155,18 @@ function criarJanela() {
   pontes.registrar(w.webContents, ponte, { silencioso: true });
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) w.loadURL(url); return { action: 'deny' }; });
   w.webContents.on('did-finish-load', () => aoCarregar());
-  w.webContents.on('render-process-gone', () => { if (janela === w) encerrar('A janela do robô fechou sozinha (falta de memória?). O que faltou fica para a próxima.'); });
+  w.webContents.on('render-process-gone', () => {
+    if (janela !== w) return;
+    // Antes encerrava a rodada; agora reabre a janela e continua de onde parou (até 3 vezes).
+    if (recuperacoes < MAX_RECUPERACOES) { recuperacoes++; robo.log('↻ A janela do robô fechou sozinha (falta de memória?); reabrindo e continuando de onde parou (' + recuperacoes + '/' + MAX_RECUPERACOES + ').'); ultimoAvanco = Date.now(); setTimeout(recriarJanela, 0); }
+    else encerrar('A janela do robô fechou sozinha várias vezes (falta de memória?). O que faltou fica para a próxima.');
+  });
   w.on('closed', () => { if (janela === w) janela = null; });
   w.loadURL(INICIO.replace(/\/$/, '') + '/diario-classe__home');
 }
 
 function aoCarregar() {
   if (!janela) return;
-  avancou();
   let host = '';
   try { host = new URL(janela.webContents.getURL()).host; } catch (e) { }
   if (!host.includes('saladofuturoprofessor') && !host.includes('acesso.gov.br')) return;
@@ -232,8 +259,10 @@ function cancelar() {
 // Ponte do script (window.RoboApp), chamada de forma síncrona pela página do robô.
 const ponte = {
   tarefas: () => soNotas ? '[]' : JSON.stringify(robo.pendentes()),
-  parado: () => robo.parado(),
-  log: (texto) => { avancou(); robo.log(texto); mudou(String(texto).slice(0, 150)); },
+  parado: () => { ultimoAvanco = Date.now(); return robo.parado(); }, // sinal de vida a cada passo
+  guardarEstado: (json) => robo.guardarEstadoScript(json),
+  lerEstado: () => retomando ? robo.lerEstadoScript() : '',
+  log: (texto) => { if (/^(Robô ativo nesta página|Continuando de onde)/.test(String(texto))) ultimoAvanco = Date.now(); else avancou(); robo.log(texto); mudou(String(texto).slice(0, 150)); },
   concluir: (id, parte) => { avancou(); robo.concluir(id, parte); avisarParte(id, parte, null); },
   falhou: (id, parte, motivo) => { avancou(); avisarParte(id, parte, motivo); robo.log('FALHA ' + parte + ' ' + id + ': ' + motivo); sync.guardarErro(parte + ' (' + id + '): ' + motivo); },
   diagnostico: (texto) => robo.diagnostico(texto),

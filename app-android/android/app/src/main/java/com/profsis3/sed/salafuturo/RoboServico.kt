@@ -29,7 +29,9 @@ import com.profsis3.sed.webview.ProfSisWebViewClient
  * apps ou bloquear o celular. Se a Sala do Futuro pedir login, o serviço para e a notificação
  * pede para entrar (abre a SalaFuturoActivity); depois do login o robô recomeça sozinho.
  * Chave de parada: botão "Parar" na notificação. Sem tempo máximo por rodada (o pente fino de
- * várias turmas passa de 20 min): só para se ficar SEM_AVANCO_MS sem nenhum passo novo (travado).
+ * várias turmas passa de 20 min). Travou (SEM_AVANCO_MS sem passo novo)? Recarrega a página e
+ * depois recria a WebView, continuando de onde parou; se nada disso adiantar, encerra e agenda
+ * outra rodada sozinha (RoboSalaFuturo.agendarRetomada).
  */
 class RoboServico : Service() {
 
@@ -126,7 +128,9 @@ class RoboServico : Service() {
         atualizar("Abrindo a Sala do Futuro…")
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ediprof:robo").apply { setReferenceCounted(false); acquire(VIGIA_MS * 3) }
-        ultimoAvanco = System.currentTimeMillis()
+        avancou()
+        retomando = RoboSalaFuturo.ehRetomada(this)
+        if (!retomando) RoboSalaFuturo.guardarEstadoScript(this, "")
         handler.postDelayed(vigia, VIGIA_MS)
         criarWebView()
     }
@@ -149,24 +153,68 @@ class RoboServico : Service() {
     }
 
     @Volatile private var ultimaAcao = ""
-    /** Última vez que o robô deu um passo (log, página carregada, parte concluída ou falha). */
+    /** Última vez que o script deu sinal (cada passo chama parado(); log, concluir, falhar). */
     @Volatile private var ultimoAvanco = 0L
+    /** Recuperações seguidas sem o robô voltar a andar (zera a cada passo novo). */
+    @Volatile private var recuperacoes = 0
+    /** O script pode continuar pelo estado guardado no app (WebView recriada ou rodada de
+     *  retomada). Numa rodada normal não: começa do zero, como sempre (falhas antigas não valem). */
+    @Volatile private var retomando = false
+    private fun avancou() { ultimoAvanco = System.currentTimeMillis(); recuperacoes = 0 }
 
-    /** Antes havia um limite fixo de 20 min por rodada, que cortava o pente fino no meio. Agora a
-     *  rodada segue enquanto houver avanço; só para se ficar SEM_AVANCO_MS parada (travada). */
+    /** Sem tempo máximo (o limite fixo de 20 min cortava o pente fino). Parou de andar?
+     *  1ª vez: recarrega a Sala do Futuro na mesma WebView (o script continua pelo estado
+     *  guardado). 2ª e 3ª: recria a WebView (estado guardado no app). Depois: encerra e agenda
+     *  outra rodada sozinha em 5 min. Pedido de 19/12: não travar nem simplesmente cortar. */
     private val vigia: Runnable = object : Runnable {
         override fun run() {
             if (!rodando) return
             val parado = System.currentTimeMillis() - ultimoAvanco
             if (parado > SEM_AVANCO_MS) {
                 val min = SEM_AVANCO_MS / 60_000
-                RoboSync.guardarErro(this@RoboServico, "Robô travado ($min min sem avançar) neste aparelho")
-                encerrar("O robô ficou $min min sem avançar (\"$ultimaAcao\"). Parei esta rodada; o que faltou fica para a próxima.")
-                return
+                if (recuperacoes < MAX_RECUPERACOES) {
+                    recuperacoes++
+                    ultimoAvanco = System.currentTimeMillis()
+                    val como = if (recuperacoes == 1) "recarregando a Sala do Futuro" else "reabrindo o navegador do robô"
+                    RoboSalaFuturo.log(this@RoboServico, "↻ Robô sem resposta há $min min (\"$ultimaAcao\"); $como e continuando de onde parou ($recuperacoes/$MAX_RECUPERACOES).")
+                    atualizar("↻ Retomando de onde parou ($recuperacoes/$MAX_RECUPERACOES)…")
+                    if (recuperacoes == 1) webView?.loadUrl(SalaFuturoActivity.INICIO.trimEnd('/') + "/diario-classe__home")
+                    else recriarWebView()
+                } else {
+                    val quando = RoboSalaFuturo.agendarRetomada(this@RoboServico, 5)
+                    RoboSync.guardarErro(this@RoboServico, "Robô travado neste aparelho mesmo depois de recarregar $MAX_RECUPERACOES vezes")
+                    if (quando > 0) {
+                        val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(quando))
+                        encerrar("O robô travou (\"$ultimaAcao\") e não voltou nem recarregando. Começa outra rodada sozinho às $hora, de onde parou.")
+                    } else encerrar("O robô travou (\"$ultimaAcao\") de novo, já depois de 3 novas rodadas em 2 h. A Sala do Futuro pode estar fora do ar; o que faltou fica para a próxima aula ou o ▶ do painel.")
+                    return
+                }
             }
             try { wakeLock?.acquire(VIGIA_MS * 3) } catch (e: Exception) { }
             handler.postDelayed(this, VIGIA_MS)
         }
+    }
+
+    /** A página do robô caiu (falta de memória): reabre e continua de onde parou, até 3 vezes. */
+    private fun aoCairPagina(v: WebView) {
+        if (!rodando || webView !== v) return
+        if (recuperacoes < MAX_RECUPERACOES) {
+            recuperacoes++
+            ultimoAvanco = System.currentTimeMillis()
+            RoboSalaFuturo.log(this, "↻ A página do robô caiu (falta de memória?); reabrindo e continuando de onde parou ($recuperacoes/$MAX_RECUPERACOES).")
+            recriarWebView()
+        } else encerrar("A página do robô caiu várias vezes (falta de memória?). O que faltou fica para a próxima.")
+    }
+
+    /** Joga fora a WebView travada e abre outra (mesmos cookies; o estado do script vem do app). */
+    private fun recriarWebView() {
+        webView?.let { w -> try { w.evaluateJavascript("window.__roboSF=true;", null); w.stopLoading(); w.destroy() } catch (e: Exception) { } }
+        webView = null
+        injetado = false
+        retomando = true
+        geracao++
+        recargas = 0
+        criarWebView()
     }
 
     /** Notificação de cada chamada e registro, deu certo ou não (pedido do professor, 09/12). */
@@ -207,7 +255,8 @@ class RoboServico : Service() {
         v.addJavascriptInterface(Ponte(), "RoboApp")
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(v, true)
-        v.webViewClient = ProfSisWebViewClient(onPageFinishedExtra = { w, url -> aoCarregar(w, url) })
+        v.webViewClient = ProfSisWebViewClient(onPageFinishedExtra = { w, url -> aoCarregar(w, url) },
+            onRenderProcessGoneExtra = { handler.post { aoCairPagina(v) } })
         v.resumeTimers()
         v.onResume()
         webView = v
@@ -224,7 +273,6 @@ class RoboServico : Service() {
     private fun aoCarregar(v: WebView, url: String) {
         val host = android.net.Uri.parse(url).host ?: ""
         if (!host.contains("saladofuturoprofessor") && !host.contains("acesso.gov.br")) return
-        ultimoAvanco = System.currentTimeMillis()
         val minha = ++geracao
         verificar(minha, 0)
     }
@@ -362,28 +410,33 @@ class RoboServico : Service() {
     /** Ponte do script (window.RoboApp). Chamadas chegam fora da thread principal. */
     private inner class Ponte {
         @JavascriptInterface fun tarefas(): String = if (soNotas) "[]" else RoboSalaFuturo.pendentes(this@RoboServico).toString()
-        @JavascriptInterface fun parado(): Boolean = RoboSalaFuturo.parado(this@RoboServico)
+        // Chamado a cada passo do script (3,5 s): sinal de que a página está viva. Não zera as
+        // recuperações (só passo de verdade zera), para não ficar recarregando em ciclo.
+        @JavascriptInterface fun parado(): Boolean { ultimoAvanco = System.currentTimeMillis(); return RoboSalaFuturo.parado(this@RoboServico) }
         @JavascriptInterface fun log(texto: String) {
             RoboSalaFuturo.log(this@RoboServico, texto)
             ultimaAcao = texto.take(150)
-            ultimoAvanco = System.currentTimeMillis()
+            // A linha de cada página nova não é passo de verdade (senão recarregar zeraria as recuperações).
+            if (texto.startsWith("Robô ativo nesta página") || texto.startsWith("Continuando de onde")) ultimoAvanco = System.currentTimeMillis() else avancou()
             handler.post { atualizar(texto.take(120)) }
         }
         @JavascriptInterface fun concluir(id: String, parte: String) {
             RoboSalaFuturo.concluir(this@RoboServico, id, parte)
-            ultimoAvanco = System.currentTimeMillis()
+            avancou()
             avisarParte(id, parte, null)
         }
         @JavascriptInterface fun falhou(id: String, parte: String, motivo: String) {
             avisarParte(id, parte, motivo)
-            ultimoAvanco = System.currentTimeMillis()
+            avancou()
             RoboSalaFuturo.log(this@RoboServico, "FALHA $parte $id: $motivo")
             RoboSync.guardarErro(this@RoboServico, "$parte ($id): $motivo")
         }
         @JavascriptInterface fun diagnostico(texto: String) = RoboSalaFuturo.diagnostico(this@RoboServico, texto)
         @JavascriptInterface fun notas(): String = RoboSalaFuturo.notasPendentes(this@RoboServico).toString()
+        @JavascriptInterface fun guardarEstado(json: String) = RoboSalaFuturo.guardarEstadoScript(this@RoboServico, json)
+        @JavascriptInterface fun lerEstado(): String = if (retomando) RoboSalaFuturo.lerEstadoScript(this@RoboServico) else ""
         @JavascriptInterface fun marcarNotas(id: String, indice: Int, campo: String) {
-            ultimoAvanco = System.currentTimeMillis()
+            avancou()
             RoboSalaFuturo.marcarNotas(this@RoboServico, id, indice, campo)
         }
         @JavascriptInterface fun concluirNotas(id: String, resultado: String) =
@@ -404,8 +457,10 @@ class RoboServico : Service() {
         private const val NOTIF_FIM = 7322
         private const val NOTIF_AVISO = 7323
         private const val CANAL_RESULTADO = "robo_sala_futuro_resultado"
-        /** Sem nenhum passo novo por este tempo = travado; a rodada para. */
-        private const val SEM_AVANCO_MS = 8L * 60 * 1000
+        /** Script sem dar sinal por este tempo = página travada; o robô recarrega e continua.
+         *  (Script vivo mas sem sair do lugar já falha sozinho pelo limite de tentativas.) */
+        private const val SEM_AVANCO_MS = 3L * 60 * 1000
+        private const val MAX_RECUPERACOES = 3
         private const val VIGIA_MS = 60_000L
 
         @Volatile var rodando = false

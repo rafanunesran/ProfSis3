@@ -46,11 +46,13 @@ const roboApp = `window.RoboApp={
  tarefas(){return '[]'}, parado(){return false}, log(t){var l=this._g('log','[]');l.push(t);this._s('log',l)}, diagnostico(t){this._s('diag',t)},
  notas(){return JSON.stringify(this._g('pedidos','[]'))},
  concluirNotas(id,r){var p=this._g('pedidos','[]');this._s('pedidos',p.filter(x=>x.id!==id));var R=this._g('res','{}');R[id]=JSON.parse(r);this._s('res',R)},
- concluir(){},falhou(){},terminou(r){this._s('fim',r)} };`;
+ concluir(){},falhou(){},terminou(r){this._s('fim',r)},
+ guardarEstado(j){localStorage.setItem('nativo',j)}, lerEstado(){return localStorage.getItem('retomando')?(localStorage.getItem('nativo')||''):''} };`;
 
 (async () => {
   const b = await chromium.launch({ executablePath: process.env.PROFSIS_CHROMIUM || '/opt/pw-browsers/chromium' });
-  const pg = await b.newPage({ viewport: { width: 1080, height: 1600 } });
+  const ctx = await b.newContext({ viewport: { width: 1080, height: 1600 } });
+  const pg = await ctx.newPage();
   await pg.route(ORIG + '/**', r => { const u = new URL(r.request().url()); r.fulfill({ contentType: 'text/html', body: paginas[u.pathname] || head + 'nada</body></html>' }); });
   await pg.addInitScript(roboApp);
   pg.on('load', () => pg.evaluate(SCRIPT).catch(() => {}));
@@ -73,5 +75,28 @@ const roboApp = `window.RoboApp={
   ok(s8 && s8.linhas[0].horario === '07:00 - 07:50' && s8.linhas[1].celulas.length === 0, 'horário da linha; célula vazia não vira aula');
   ok(p && p.amostras && p.amostras.length && /bi-check/.test(p.amostras[0]) && /amostra das células/.test(out.diag || ''), 'guarda amostras das células para calibrar');
   ok(/Pente fino lido \(2 turma/.test(out.log.join('\n')) && /Lançamentos concluídos/.test(out.fim || ''), 'log e fim da rodada');
+
+  // RETOMAR (20/12): a página do robô morre depois da 1ª turma; o app abre outra (aba nova =
+  // sessionStorage vazio) e o robô continua da 2ª turma pelo estado guardado no app.
+  await pg.evaluate(() => { localStorage.clear(); localStorage.setItem('pedidos', JSON.stringify([{ id: 'P2', tipo: 'pente', turmaId: 'pente', turma: 'Pente fino', disciplina: '', bimestre: '', datas: ['2026-12-04', '2026-12-09'] }])); sessionStorage.clear(); });
+  await pg.reload();
+  for (let i = 0; i < 240; i++) { await pg.waitForTimeout(200); const g = await pg.evaluate(() => localStorage.getItem('gerados') || '').catch(() => ''); if (g.indexOf('0@2026-12-09') >= 0) break; }
+  await pg.waitForTimeout(400);
+  const pg2 = await ctx.newPage(); // mesmo localStorage ("o app"), sessionStorage novo
+  await pg.evaluate(() => { window.RoboApp = null; document.body.innerHTML = 'morta'; }).catch(() => {});
+  await pg.goto('about:blank');
+  await pg2.route(ORIG + '/**', r => { const u = new URL(r.request().url()); r.fulfill({ contentType: 'text/html', body: paginas[u.pathname] || head + 'nada</body></html>' }); });
+  await pg2.addInitScript(roboApp);
+  pg2.on('load', () => pg2.evaluate(SCRIPT).catch(() => {}));
+  await pg2.goto(ORIG + '/diario-classe__home');
+  await pg2.evaluate(() => localStorage.setItem('retomando', '1'));
+  await pg2.reload();
+  for (let i = 0; i < 240; i++) { await pg2.waitForTimeout(400); const f = await pg2.evaluate(() => localStorage.getItem('fim')).catch(() => null); if (f) break; }
+  const o2 = await pg2.evaluate(() => ({ res: JSON.parse(localStorage.getItem('res') || '{}'), log: JSON.parse(localStorage.getItem('log') || '[]'), gerados: localStorage.getItem('gerados') || '', nativo: localStorage.getItem('nativo') }));
+  const p2 = o2.res.P2 && o2.res.P2.pente;
+  ok(/Continuando de onde o robô parou/.test(o2.log.join('\n')), 'página nova continua pelo estado guardado no app');
+  ok((o2.gerados.match(/0@/g) || []).length === 2 && (o2.gerados.match(/1@/g) || []).length === 2, 'não refaz a 1ª turma, só segue para a 2ª: ' + o2.gerados);
+  ok(p2 && p2.turmas.length === 2 && p2.turmas[0].semanas.length === 2 && p2.turmas[1].semanas.length === 2, 'resultado final tem as 2 turmas completas');
+  ok(o2.nativo === '', 'no fim o estado guardado no app é apagado');
   await b.close();
 })();

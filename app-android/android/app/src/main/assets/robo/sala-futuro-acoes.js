@@ -41,7 +41,7 @@
     function sessaoRuim(erro) { return String(erro).indexOf(SESSAO_RUIM) === 0; }
     function encerrarPorSessao(erro) {
         log('⛔ Rodada parada: ' + SESSAO_RUIM);
-        clearInterval(timer); sessionStorage.removeItem(CHAVE);
+        clearInterval(timer); limparEstado();
         app('terminou', '⚠️ ' + SESSAO_RUIM);
     }
     function esperar(motivo) {
@@ -102,8 +102,17 @@
         return true;
     }
 
-    function estado() { try { return JSON.parse(sessionStorage.getItem(CHAVE)) || {}; } catch (e) { return {}; } }
-    function salvarEstado(s) { sessionStorage.setItem(CHAVE, JSON.stringify(s)); }
+    // O estado (em que aula/turma/semana o robô está) fica na página e também no app (RoboApp
+    // guardarEstado/lerEstado, APK de 20/12). Se o app recriar a WebView travada, ou começar uma
+    // rodada de retomada, o robô continua de onde parou em vez de recomeçar (pente fino: turma 5
+    // continua na 5). App antigo sem essas funções: só a página, como antes.
+    function estado() {
+        var t = sessionStorage.getItem(CHAVE);
+        if (!t) { t = app('lerEstado'); if (t) { sessionStorage.setItem(CHAVE, t); log('Continuando de onde o robô parou.'); } }
+        try { return JSON.parse(t) || {}; } catch (e) { return {}; }
+    }
+    function salvarEstado(s) { var t = JSON.stringify(s); sessionStorage.setItem(CHAVE, t); app('guardarEstado', t); }
+    function limparEstado() { sessionStorage.removeItem(CHAVE); app('guardarEstado', ''); }
 
     // ---- Turma: "9º A" + "Arte" do EdiProf  x  "9° Ano A Integral 9H Anual 1813 - Arte ..." da SED
     function serieLetra(t) {
@@ -1202,7 +1211,7 @@
                 var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : j.tipo === 'media' ? { ok: true, media: s.resultado }
                     : j.tipo === 'renomear' ? { ok: true, tabela: s.resultado, renomeadas: s.ren.feitas, naoAchadas: s.ren.naoAchadas, jaCertas: s.ren.jaCertas } : { ok: true, soCadastro: !NOTAS_PELO_ROBO };
                 app('concluirNotas', j.id, JSON.stringify(res));
-                if (j.tipo === 'abrir') { log((j.atividades[0] || {}).nome === '__media__' ? '✅ Fechamento aberto: ' + j.turma + '. Lançar a média é com o professor.' : (j.atividades[0] || {}).nome === '__fechamento__' ? '✅ Notas e Edição aberta para o fechamento: ' + j.turma + '. Calcular Média, arredondar e Salvar Média é com o professor.' : '✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); sessionStorage.removeItem(CHAVE); return; }
+                if (j.tipo === 'abrir') { log((j.atividades[0] || {}).nome === '__media__' ? '✅ Fechamento aberto: ' + j.turma + '. Lançar a média é com o professor.' : (j.atividades[0] || {}).nome === '__fechamento__' ? '✅ Notas e Edição aberta para o fechamento: ' + j.turma + '. Calcular Média, arredondar e Salvar Média é com o professor.' : '✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); limparEstado(); return; }
                 log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : j.tipo === 'media' ? 'Média do Fechamento lida' : j.tipo === 'renomear' ? 'Nomes conferidos (' + s.ren.feitas.length + ' corrigido(s))' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
                 s = { falhas: s.falhas };
                 irParaHome();
@@ -1251,7 +1260,7 @@
             if (pedidos.length) { passoPedidoNotas(pedidos[0], s); return; }
             var nFalhas = Object.keys(falhas).length;
             app('terminou', nFalhas ? '⚠️ Rodada terminou com ' + nFalhas + ' falha(s). Veja as últimas ações no Perfil do EdiProf.' : '✅ Lançamentos concluídos.');
-            clearInterval(timer); sessionStorage.removeItem(CHAVE); return;
+            clearInterval(timer); limparEstado(); return;
         }
         if (s.atual !== t.id + ':' + parte) { esperas = 0; s = { atual: t.id + ':' + parte, tentativas: 0, falhas: s.falhas || {} }; log('Início: ' + parte + ' ' + t.turma + ' ' + t.data + ' ' + t.inicio); }
         s.tentativas++;

@@ -492,6 +492,47 @@ object RoboSalaFuturo {
 
     fun limparEspera(ctx: Context) { prefs(ctx).edit().remove("esperando").apply() }
 
+    // Onde o script parou (o mesmo que ele guarda na página), fora da WebView: se for preciso
+    // recriar a WebView ou começar outra rodada, ele continua dali (ex.: pente fino na turma 5,
+    // em vez de voltar para a 1ª). Vale 2 h.
+    fun guardarEstadoScript(ctx: Context, json: String) {
+        prefs(ctx).edit().putString("estado_script", json).putLong("estado_script_em", System.currentTimeMillis()).apply()
+    }
+    /** Rodada que começa agora é a retomada agendada por agendarRetomada? (lê e apaga a marca) */
+    fun ehRetomada(ctx: Context): Boolean {
+        val p = prefs(ctx)
+        val ate = p.getLong("retomar_ate", 0)
+        p.edit().remove("retomar_ate").apply()
+        return System.currentTimeMillis() < ate
+    }
+    fun lerEstadoScript(ctx: Context): String {
+        val p = prefs(ctx)
+        if (System.currentTimeMillis() - p.getLong("estado_script_em", 0) > 2 * 3600_000L) return ""
+        return p.getString("estado_script", "") ?: ""
+    }
+
+    /**
+     * Rodada que travou e não voltou nem recarregando: outra rodada sozinha daqui a [minutos],
+     * até 3 vezes em 2 h (para não ficar num ciclo se a Sala do Futuro estiver fora do ar).
+     * Devolve a hora (ms) da nova tentativa, ou 0 se já tentou demais.
+     */
+    fun agendarRetomada(ctx: Context, minutos: Int): Long {
+        val agora = System.currentTimeMillis()
+        val p = prefs(ctx)
+        val antes = (p.getString("retomadas", "") ?: "").split(",").mapNotNull { it.toLongOrNull() }.filter { agora - it < 2 * 3600_000L }
+        if (antes.size >= 3) return 0
+        p.edit().putString("retomadas", (antes + agora).joinToString(",")).apply()
+        val quando = agora + minutos * 60_000L
+        p.edit().putLong("retomar_ate", quando + 15 * 60_000L).apply()
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = PendingIntent.getBroadcast(ctx, 7306, Intent(ctx, RoboAlarme::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val exato = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        if (exato) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, quando, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, quando, pi)
+        return quando
+    }
+
     /** Abre a Sala do Futuro em modo executar; se o Android barrar, avisa por notificação. */
     fun disparar(ctx: Context) {
         // O ⛔ da notificação para só a rodada em curso; quem segura os próximos é a pausa.

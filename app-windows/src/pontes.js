@@ -5,7 +5,7 @@
 const { ipcMain } = require('electron');
 
 const porJanela = new Map();
-const METODOS = ['tarefas', 'parado', 'log', 'concluir', 'falhou', 'diagnostico', 'notas', 'marcarNotas', 'concluirNotas', 'terminou', 'itensCola'];
+const METODOS = ['tarefas', 'parado', 'log', 'concluir', 'falhou', 'diagnostico', 'notas', 'marcarNotas', 'concluirNotas', 'terminou', 'itensCola', 'guardarEstado', 'lerEstado'];
 
 // silencioso: janela invisível do robô. alert/confirm/prompt não podem abrir janela (travariam a
 // página sem ninguém para clicar); ficam mudos, como na WebView do APK sem WebChromeClient.

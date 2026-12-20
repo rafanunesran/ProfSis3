@@ -315,11 +315,29 @@ function esperarOutro(nome, quando) {
 }
 function limparEspera() { p().remove('esperando'); }
 
+// Onde o script parou, fora da janela (cópia de RoboSalaFuturo.kt): janela recriada ou rodada de
+// retomada continuam dali. Vale 2 h.
+function guardarEstadoScript(json) { p().set({ estado_script: json || '', estado_script_em: Date.now() }); }
+function lerEstadoScript() { return Date.now() - (p().get('estado_script_em', 0) || 0) > 2 * 3600000 ? '' : (p().get('estado_script', '') || ''); }
+let alarmeRetomada = 0;
+// Rodada travada que não voltou nem recarregando: outra rodada sozinha em N min, até 3 vezes em 2 h.
+function agendarRetomada(minutos) {
+  const agora = Date.now();
+  const antes = String(p().get('retomadas', '') || '').split(',').map(Number).filter(x => x && agora - x < 2 * 3600000);
+  if (antes.length >= 3) return 0;
+  const quando = agora + minutos * 60000;
+  p().set({ retomadas: antes.concat([agora]).join(','), retomar_ate: quando + 15 * 60000 });
+  alarmeRetomada = quando;
+  return quando;
+}
+function ehRetomada() { const ate = p().get('retomar_ate', 0) || 0; p().remove('retomar_ate'); return Date.now() < ate; }
+
 function conferirAlarmes() {
   const agora = Date.now();
   let tocar = false;
   if (alarmeAula && agora >= alarmeAula) { alarmeAula = 0; tocar = true; }
   if (alarmeEspera && agora >= alarmeEspera) { alarmeEspera = 0; tocar = true; }
+  if (alarmeRetomada && agora >= alarmeRetomada) { alarmeRetomada = 0; tocar = true; }
   if (tocar) disparar();
 }
 
@@ -338,4 +356,5 @@ module.exports = {
   pedirNotas, notasPendentes, marcarNotas, concluirNotas, resultadosNotas, apagarResultadoNotas, cancelarNotas,
   temTrabalho, recomecarHoje, refazer, limparVisao, logPainel, log, diagnostico, diagnosticos, estado,
   agendarProximo, esperarOutro, limparEspera, conferirAlarmes, disparar,
+  guardarEstadoScript, lerEstadoScript, agendarRetomada, ehRetomada,
 };
