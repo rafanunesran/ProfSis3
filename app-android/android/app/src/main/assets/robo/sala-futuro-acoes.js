@@ -112,6 +112,9 @@
         try { return JSON.parse(t) || {}; } catch (e) { return {}; }
     }
     function salvarEstado(s) { var t = JSON.stringify(s); sessionStorage.setItem(CHAVE, t); app('guardarEstado', t); }
+    // Estado novo para o próximo trabalho, levando o que é da rodada inteira: falhas, pedidos em
+    // pausa (pente fino) e o tipo do último trabalho (para revezar).
+    function novoEstado(s, mais) { return Object.assign({ falhas: s.falhas || {}, pausados: s.pausados || {}, ultimo: s.ultimo }, mais || {}); }
     function limparEstado() { sessionStorage.removeItem(CHAVE); app('guardarEstado', ''); }
 
     // ---- Turma: "9º A" + "Arte" do EdiProf  x  "9° Ano A Integral 9H Anual 1813 - Arte ..." da SED
@@ -1195,7 +1198,14 @@
 
     // Roda um passo do pedido de notas e cuida do fim (concluir) e das falhas.
     function passoPedidoNotas(j, s) {
-        if (s.atual !== 'notas:' + j.id) { esperas = 0; s = { atual: 'notas:' + j.id, tentativas: 0, falhas: s.falhas || {} }; log(j.tipo === 'pente' ? 'Início: pente fino (' + (j.datas || []).length + ' semana(s))' : 'Início: notas (' + j.tipo + ') ' + j.turma + ' ' + j.disciplina + ' ' + j.bimestre + 'º bim.'); }
+        var emPausa = (s.pausados || {})[j.id];
+        if (s.atual !== 'notas:' + j.id && emPausa) {
+            esperas = 0;
+            delete s.pausados[j.id];
+            s = novoEstado(s, Object.assign({}, emPausa, { atual: 'notas:' + j.id, tentativas: 0, ultimo: 'notas' }));
+            log('▶ Continuando o pente fino de onde parou.');
+        }
+        if (s.atual !== 'notas:' + j.id) { esperas = 0; s = novoEstado(s, { atual: 'notas:' + j.id, tentativas: 0, ultimo: 'notas' }); log(j.tipo === 'pente' ? 'Início: pente fino (' + (j.datas || []).length + ' semana(s))' : 'Início: notas (' + j.tipo + ') ' + j.turma + ' ' + j.disciplina + ' ' + j.bimestre + 'º bim.'); }
         s.tentativas++;
         try {
             if (s.tentativas % 20 === 0) diagnostico('notas: ' + s.tentativas + ' passos sem concluir (fase ' + s.fase + ')');
@@ -1205,7 +1215,7 @@
             if (r === 'atividadeFeita') {
                 app('marcarNotas', j.id, s.k, 'lancada');
                 log('✅ Notas lançadas: ' + j.turma + ' "' + j.atividades[s.k].nome + '"');
-                s = { atual: s.atual, tentativas: 0, falhas: s.falhas, fase: 'notas' };
+                s = novoEstado(s, { atual: s.atual, tentativas: 0, fase: 'notas' });
                 irParaHome();
             } else if (r === 'feito') {
                 var res = j.tipo === 'pente' ? { ok: true, pente: s.res } : j.tipo === 'ler' ? { ok: true, tabela: s.resultado } : j.tipo === 'media' ? { ok: true, media: s.resultado }
@@ -1213,7 +1223,7 @@
                 app('concluirNotas', j.id, JSON.stringify(res));
                 if (j.tipo === 'abrir') { log((j.atividades[0] || {}).nome === '__media__' ? '✅ Fechamento aberto: ' + j.turma + '. Lançar a média é com o professor.' : (j.atividades[0] || {}).nome === '__fechamento__' ? '✅ Notas e Edição aberta para o fechamento: ' + j.turma + '. Calcular Média, arredondar e Salvar Média é com o professor.' : '✅ Tela de notas aberta: ' + j.turma + ' "' + (j.atividades[0] || {}).nome + '". Agora é com o professor.'); clearInterval(timer); limparEstado(); return; }
                 log('✅ ' + (j.tipo === 'pente' ? 'Pente fino lido (' + ((s.res || {}).turmas || []).length + ' turma(s))' : j.tipo === 'ler' ? 'Notas lidas' : j.tipo === 'media' ? 'Média do Fechamento lida' : j.tipo === 'renomear' ? 'Nomes conferidos (' + s.ren.feitas.length + ' corrigido(s))' : NOTAS_PELO_ROBO ? 'Notas lançadas' : 'Atividades cadastradas (as notas são digitadas pelo professor)') + ': ' + j.turma + ' ' + j.disciplina);
-                s = { falhas: s.falhas };
+                s = novoEstado(s);
                 irParaHome();
             }
         } catch (erro) {
@@ -1221,14 +1231,14 @@
             var jaSalvou = s.salvouCad || s.salvouNotas;
             if (!s.repetiu && !jaSalvou && !sessaoRuim(erro) && String(erro).indexOf('Não sei qual turma') < 0 && String(erro).indexOf('engajamento') < 0) {
                 log('↻ notas ' + j.turma + ': ' + erro + ' Recarregando para tentar de novo.');
-                s = { atual: s.atual, tentativas: 0, falhas: s.falhas, repetiu: true };
+                s = novoEstado(s, { atual: s.atual, tentativas: 0, repetiu: true });
                 salvarEstado(s); esperas = 0; irParaHome();
                 return;
             }
             if (sessaoRuim(erro)) { log('❌ notas ' + j.turma + ': ' + erro); encerrarPorSessao(erro); return; }
             app('concluirNotas', j.id, JSON.stringify({ ok: false, erro: String(erro) }));
             log('❌ notas ' + j.turma + ': ' + erro);
-            s = { falhas: s.falhas };
+            s = novoEstado(s);
         }
         salvarEstado(s);
     }
@@ -1239,30 +1249,46 @@
         var tarefas = [];
         try { tarefas = JSON.parse(app('tarefas') || '[]'); } catch (e) { }
         var s = estado();
-        // Pedido de notas (o professor tocou num botão e está esperando) vem antes das aulas.
-        // Se uma aula estiver no meio, termina ela primeiro.
-        if (!s.atual || String(s.atual).indexOf('notas:') === 0) {
-            var pedidosAntes = [];
-            try { pedidosAntes = JSON.parse(app('notas') || '[]'); } catch (e) { }
-            if (pedidosAntes.length) { passoPedidoNotas(pedidosAntes[0], s); return; }
+        // VÁRIOS COMANDOS, UMA SESSÃO SÓ (23/12): o professor pode mandar vários comandos juntos e o
+        // robô reveza entre eles. Um trabalho começado vai até o fim (nunca larga um formulário no
+        // meio), menos o pente fino, que dá passagem entre uma semana e outra e depois continua
+        // de onde parou. Quem vai primeiro:
+        //  1) chamada; 2) registro e pedidos de notas (cadastrar, ler...), um de cada vez, na ordem
+        //  em que foram pedidos; 3) pente fino.
+        var pedidos = [], falhas = s.falhas || {}, atual = String(s.atual || '');
+        try { pedidos = JSON.parse(app('notas') || '[]'); } catch (e) { }
+        Object.keys(s.pausados || {}).forEach(function (id) { if (!pedidos.some(function (p) { return p.id === id; })) delete s.pausados[id]; });
+        var partes = [];
+        ['chamada', 'registro'].forEach(function (pp) {
+            tarefas.forEach(function (x) { if (!(x.feito || {})[pp] && !falhas[x.id + ':' + pp]) partes.push({ t: x, parte: pp }); });
+        });
+        var pedidoAtual = pedidos.filter(function (p) { return atual === 'notas:' + p.id; })[0];
+        var parteAtual = partes.filter(function (x) { return atual === x.t.id + ':' + x.parte; })[0];
+        var curto = pedidos.filter(function (p) { return p.tipo !== 'pente'; })[0];
+        var pente = pedidos.filter(function (p) { return p.tipo === 'pente'; })[0];
+        if (pedidoAtual && pedidoAtual.tipo === 'pente' && s.listou && !s.pedido && (partes.length || curto)) {
+            log('⏸ Pente fino em pausa para atender outro comando; depois continua de onde parou.');
+            var guardado = Object.assign({}, s);
+            ['falhas', 'pausados', 'ultimo', 'atual'].forEach(function (k) { delete guardado[k]; });
+            s = novoEstado(s);
+            s.pausados[pedidoAtual.id] = guardado;
+            salvarEstado(s); esperas = 0;
+            irParaHome();
+            return;
         }
-        // Próxima parte pendente: primeiro a chamada, depois o registro de cada aula.
-        var t = null, parte = null, falhas = s.falhas || {};
-        for (var i = 0; i < tarefas.length && !t; i++) {
-            var feito = tarefas[i].feito || {};
-            ['chamada', 'registro'].forEach(function (pp) {
-                if (!t && !feito[pp] && !falhas[tarefas[i].id + ':' + pp]) { t = tarefas[i]; parte = pp; }
-            });
-        }
+        var pedido = null, escolhida = null;
+        if (pedidoAtual) pedido = pedidoAtual;
+        else if (parteAtual) escolhida = parteAtual;
+        else if (partes.length && (partes[0].parte === 'chamada' || !curto || s.ultimo === 'notas')) escolhida = partes[0];
+        else pedido = curto || pente;
+        if (pedido) { passoPedidoNotas(pedido, s); return; }
+        var t = escolhida && escolhida.t, parte = escolhida && escolhida.parte;
         if (!t) {
-            var pedidos = [];
-            try { pedidos = JSON.parse(app('notas') || '[]'); } catch (e) { }
-            if (pedidos.length) { passoPedidoNotas(pedidos[0], s); return; }
             var nFalhas = Object.keys(falhas).length;
             app('terminou', nFalhas ? '⚠️ Rodada terminou com ' + nFalhas + ' falha(s). Veja as últimas ações no Perfil do EdiProf.' : '✅ Lançamentos concluídos.');
             clearInterval(timer); limparEstado(); return;
         }
-        if (s.atual !== t.id + ':' + parte) { esperas = 0; s = { atual: t.id + ':' + parte, tentativas: 0, falhas: s.falhas || {} }; log('Início: ' + parte + ' ' + t.turma + ' ' + t.data + ' ' + t.inicio); }
+        if (s.atual !== t.id + ':' + parte) { esperas = 0; s = novoEstado(s, { atual: t.id + ':' + parte, tentativas: 0, ultimo: 'aula' }); log('Início: ' + parte + ' ' + t.turma + ' ' + t.data + ' ' + t.inicio); }
         s.tentativas++;
         try {
             if (s.tentativas > LIMITE_TENTATIVAS) throw 'Muitas tentativas sem concluir';
@@ -1270,7 +1296,7 @@
             if (r === 'feito') {
                 app('concluir', t.id, parte);
                 log('✅ ' + (parte === 'chamada' ? 'Chamada lançada' : 'Registro de aula lançado') + ': ' + t.turma + ' ' + t.data + ' ' + t.inicio);
-                s = { falhas: s.falhas };
+                s = novoEstado(s);
                 irParaHome();
             }
         } catch (erro) {
@@ -1281,7 +1307,7 @@
             var podeRepetir = !s.repetiu && !sessaoRuim(erro) && !(parte === 'registro' && s.salvou) && String(erro).indexOf('Não sei qual turma') < 0;
             if (podeRepetir) {
                 log('↻ ' + parte + ' ' + t.turma + ' ' + t.inicio + ': ' + erro + ' Recarregando para tentar de novo.');
-                s = { atual: s.atual, tentativas: 0, falhas: s.falhas, repetiu: true };
+                s = novoEstado(s, { atual: s.atual, tentativas: 0, repetiu: true });
                 salvarEstado(s);
                 esperas = 0;
                 irParaHome();
@@ -1291,7 +1317,7 @@
             app('falhou', t.id, parte, String(erro));
             log('❌ ' + parte + ' ' + t.turma + ' ' + t.inicio + ': ' + erro);
             if (sessaoRuim(erro)) { encerrarPorSessao(erro); return; }
-            s = { falhas: s.falhas };
+            s = novoEstado(s);
         }
         salvarEstado(s);
     }

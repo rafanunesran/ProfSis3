@@ -38,7 +38,7 @@ function limparTimers() { timers.forEach(clearTimeout); timers = []; }
 
 function iniciar() {
   if (preparando && Date.now() - preparandoDesde > 90000) { robo.log('Preparação anterior travou; recomeçando.'); preparando = false; }
-  if (janela || preparando) { robo.log('Robô já está rodando neste aparelho; o pedido novo entra nesta rodada.'); return; }
+  if (janela || preparando) { robo.log('Robô já está rodando neste aparelho; o pedido novo entra nesta rodada.'); if (janela && soNotas) assumirAulas(); return; }
   robo.parar(false);
   if (robo.pausado()) { encerrar('⏸ Robô pausado. Retome no painel do robô (Perfil do EdiProf).'); return; }
   estado.rodando = true;
@@ -57,6 +57,26 @@ function iniciar() {
     preparando = false;
     comecar(vez, temNotas);
   })();
+}
+
+// Rodada que começou só com pedidos de notas e chegou uma aula (professor salvou a chamada):
+// pega a vez agora e o script passa a ver as aulas, sem esperar os pedidos acabarem.
+let pegandoVez = false;
+async function assumirAulas() {
+  if (pegandoVez) return;
+  pegandoVez = true;
+  let vez = null;
+  try {
+    if (sync.outroLanca() == null) {
+      try { await sync.sincronizarFeitos(); } catch (e) { }
+      if (robo.pendentes().length > 0) { try { vez = await sync.pegarTrava(); } catch (e) { vez = { tipo: 'semSync', motivo: e.name }; } }
+    }
+  } finally { pegandoVez = false; }
+  if (!vez) return;
+  if (!estado.rodando || !soNotas) { if (vez.tipo === 'minha' && !temTrava) sync.soltarTrava().catch(() => { }); return; }
+  if (vez.tipo === 'ocupada') { robo.esperarOutro(vez.nome, vez.ate + 30000); return; }
+  soNotas = false;
+  if (vez.tipo === 'minha') { temTrava = true; robo.limparEspera(); depois(sync.RENOVA_MS, renovar); }
 }
 
 function comecar(vez, temNotas) {

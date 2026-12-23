@@ -65,6 +65,7 @@ class RoboServico : Service() {
         }
         if (webView != null || preparando) {
             RoboSalaFuturo.log(this, "Robô já está rodando neste aparelho; o pedido novo entra nesta rodada.")
+            if (webView != null && soNotas) assumirAulas()
             return START_NOT_STICKY
         }
         RoboSalaFuturo.parar(this, false)
@@ -95,6 +96,37 @@ class RoboServico : Service() {
     private var temTrava = false
     /** Rodada só de pedidos de notas (as aulas estão com outro aparelho): o script não vê aulas. */
     @Volatile private var soNotas = false
+
+    private var pegandoVez = false
+    /** Rodada que começou só com pedidos de notas e chegou uma aula (professor salvou a chamada):
+     *  pega a vez agora e o script passa a ver as aulas, sem esperar os pedidos acabarem. */
+    private fun assumirAulas() {
+        if (pegandoVez) return
+        pegandoVez = true
+        val app = applicationContext
+        Thread {
+            val vez: RoboSync.Vez? = if (RoboSync.outroLanca(app) != null) null else {
+                try { RoboSync.sincronizarFeitos(app) } catch (e: Exception) { }
+                if (RoboSalaFuturo.pendentes(app).length() == 0) null
+                else try { RoboSync.pegarTrava(app) } catch (e: Exception) { RoboSync.Vez.SemSync(e.javaClass.simpleName) }
+            }
+            handler.post {
+                pegandoVez = false
+                if (!rodando || !soNotas) return@post
+                when (vez) {
+                    null -> { }
+                    is RoboSync.Vez.Ocupada -> RoboSalaFuturo.esperarOutro(this, vez.nome, vez.ate + 30_000)
+                    is RoboSync.Vez.SemSync -> { soNotas = false }
+                    is RoboSync.Vez.Minha -> {
+                        temTrava = true
+                        soNotas = false
+                        RoboSalaFuturo.limparEspera(this)
+                        handler.postDelayed(renovar, RoboSync.RENOVA_MS)
+                    }
+                }
+            }
+        }.start()
+    }
 
     private fun comecar(vez: RoboSync.Vez?, temNotas: Boolean) {
         if (!rodando) return

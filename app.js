@@ -3494,11 +3494,12 @@ function renderPainelRobo() {
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">
             ${e.pausado ? `<button class="btn btn-success" onclick="pausarRoboPainel(false)">▶️ Retomar</button>`
                         : `<button class="btn btn-warning" onclick="pausarRoboPainel(true)">⏸ Pausar robô</button>`}
-            <button class="btn btn-primary" onclick="rodarRoboSalaFuturoAgora(); setTimeout(renderPainelRobo, 1500);" ${e.pausado || e.rodando ? 'disabled' : ''}>🤖 Lançar agora</button>
+            <button class="btn btn-primary" onclick="rodarRoboSalaFuturoAgora(); setTimeout(renderPainelRobo, 1500);" ${e.pausado ? 'disabled' : ''}>${e.rodando ? '➕ Pôr as aulas na fila' : '🤖 Lançar agora'}</button>
             ${e.rodando && typeof window.EdiProfApp.cancelarRodadaSalaFuturo === 'function' ? `<button class="btn btn-danger" onclick="cancelarRodadaRoboPainel()" title="Para só o que está rodando agora; o robô continua ativo">⏹ Cancelar rodada</button>` : ''}
             <button class="btn btn-secondary" onclick="recomecarRoboPainel()" ${e.rodando ? 'disabled' : ''}>↺ Recomeçar hoje</button>
             <button class="btn btn-secondary" onclick="limparLogRoboPainel()">🧹 Limpar a tela</button>
         </div>
+        ${_filaPedidosRoboHtml()}
         ${e.sincronizado === false ? '<p style="font-size:12px; color:#c05621; margin:0 0 8px;">⚠️ Este aparelho ainda não confere os outros. Feche e abra o EdiProf com a internet ligada.</p>' : ''}
         <div style="font-size:12px; margin:0 0 10px;">${_roboAparelhosHtml()}</div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 4px;">
@@ -3509,7 +3510,7 @@ function renderPainelRobo() {
         ${!ehHoje && tarefas.length ? `<div style="background:#ebf8ff; border:1px solid #90cdf4; border-radius:6px; padding:6px 10px; font-size:12px; margin:4px 0;">
             Dia anterior: o robô lança a chamada e o registro destas aulas que ainda não estão ✅ (use ↺ para lançar de novo uma que já está).
             Na chamada, se a Sala do Futuro já tiver a chamada gravada, ele não mexe.<br>
-            <button class="btn btn-primary" style="margin-top:6px;" onclick="lancarDiaRoboPainel('${dataPainel}')" ${e.pausado || e.rodando ? 'disabled' : ''}>🤖 Lançar ${new Date(dataPainel + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} agora</button>
+            <button class="btn btn-primary" style="margin-top:6px;" onclick="lancarDiaRoboPainel('${dataPainel}')" ${e.pausado ? 'disabled' : ''}>🤖 Lançar ${new Date(dataPainel + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} agora</button>
             ${naFila ? ' <span style="color:#2b6cb0;">Na fila do robô.</span>' : ''}</div>` : ''}
         ${tarefas.length ? `<table style="width:100%; font-size:13px;"><thead><tr><th>Horário</th><th>Turma</th><th>Faltosos</th><th>Chamada</th><th>Registro</th></tr></thead><tbody>${linhasAulas}</tbody></table>
             <p style="font-size:11px; color:#5f6b7f; margin:4px 0;">✅ lançado (↺ para lançar de novo) · ⏳ falta lançar · 🕒 ainda não é hora (lança 2 min depois do início, ou quando você salva a chamada) · ❌ deu falha (toque para ver o motivo; a próxima rodada tenta de novo; ✔ se já está lançado)</p>`
@@ -3542,6 +3543,17 @@ function renderPainelRobo() {
     if (caixa) caixa.scrollTop = topo;
     const logDepois = corpo.querySelector('.painel-robo-log');
     if (logDepois) logDepois.scrollTop = topoLog;
+}
+
+// Pedidos na fila do robô (cadastrar atividades, ler notas, pente fino...). Ele reveza sozinho:
+// chamada na frente, pente fino por último (dá passagem e continua de onde parou).
+function _filaPedidosRoboHtml() {
+    let pend = [];
+    try { pend = JSON.parse(window.EdiProfApp.resultadosNotasSalaFuturo() || '{}').pendentes || []; } catch (x) { }
+    if (!pend.length) return '';
+    const nomes = { lancar: 'Cadastrar atividades', ler: 'Ler notas', media: 'Ler média', renomear: 'Acertar nomes', pente: 'Pente fino', abrir: 'Abrir tela' };
+    const itens = pend.map(p => `<li>${nomes[p.tipo] || 'Pedido'}${p.tipo === 'pente' ? '' : ': ' + escapeHtmlColar([p.turma, p.disciplina].filter(Boolean).join(' '))}</li>`).join('');
+    return `<div style="background:#ebf8ff; border:1px solid #90cdf4; border-radius:6px; padding:6px 10px; font-size:12px; margin:0 0 10px;"><b>Outros comandos na fila (${pend.length})</b><ul style="margin:4px 0 0 16px; padding:0;">${itens}</ul>Pode mandar mais: a chamada passa na frente e o pente fino continua de onde parou.</div>`;
 }
 
 function pausarRoboPainel(sim) {
